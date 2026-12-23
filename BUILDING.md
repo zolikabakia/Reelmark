@@ -54,7 +54,7 @@ The app needs Android 11 (API 30) or newer.
 ## Tests and checks
 
 ```
-gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 163): clip notes (incl. the move out of the
+gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 170): clip notes (incl. the move out of the
                             settings file and one save per burst), presets and lens limits, frame
                             watch, audio meter (incl. who releases the microphone), orientation,
                             lens rules (frame rates, correction, listing, LEGACY stream cap),
@@ -67,7 +67,7 @@ gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 163): clip notes (i
                             barycentric reference, 10-bit tables (LoaderAndTableTest); codec rate
                             limits, the 8/10-bit rule, time left, frame-rate clamp and fallback,
                             multi-lens capabilities and the shipped licence texts (FormatsCapsTest);
-                            review-cycle tests (Cycle6Test ... Cycle12Test: the HLG fallback, the
+                            review-cycle tests (Cycle6Test ... Cycle13Test: the HLG fallback, the
                             take's real proxy, taps during a set-up, face boxes, the codec wait), Look in proxy (ProxyLookTest)
 gradlew lintDebug           lint; fails the build on any new error, and a call newer than
                             Android 11 (NewApi) is always one. Release builds run it too.
@@ -187,7 +187,9 @@ several screenshots for comparison. Screenshots are full device resolution (2160
   the first prepare reopens the camera as an HLG10 decision does: the test must wait for the
   reopened camera, #243), `--ez a11y_click_media true` (any launch: 2 s after camera-ready the
   Media tab's accessibility node is clicked, as TalkBack does, #242), `--ez a11y_ruler_step true`
-  (any launch: the ISO readout's node is clicked and its ruler scrolled forward one tick, #242), `--ez test_faces true` (any
+  (any launch: the ISO readout's node is clicked and its ruler scrolled forward one tick, #242),
+  `--ez a11y_slate_take true` (any launch: the slate is opened and its 'Take …, increase' node
+  clicked, #250), `--ez test_faces true` (any
   launch, with Show detected faces on: two test faces drawn as detected ones, mapped by the
   engine's own matrix, #225). Every hook is reset at each fresh start (#193). A test running when Reelmark
   rebuilds its own screen for the other bit depth goes on in the rebuilt one (#204). Before cycle

@@ -150,7 +150,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
      *  the frame rate had to change (the camera must then be reopened). */
     internal fun settingsReplaced(): Boolean {
         val fpsChanged = LensLimits.clampToLens(currentLens)
-        currentLens?.let { saveLensId(it) }
+        keepCurrentLens()
         applyLensOutputs()
         applyTint()
         if (::audio.isInitialized)
@@ -166,6 +166,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private fun saveLensId(l: LensCatalog.Lens) =
             Prefs.edit().putInt(Prefs.CAMERA_ID, l.cameraIndex).putString(Prefs.PHYSICAL_ID, l.physicalId ?: "")
 
+    /** Settings replaced (Reset, a preset): the lens in use stays the lens in use, now and at the
+     *  next start (#251); saved at once, before a bit-depth rebuild can read the settings. */
+    internal fun keepCurrentLens() {
+        currentLens?.let { saveLensId(it).apply() }
+    }
+
     // Android equivalents of the desktop --screenshot / --self-test options (intent extras)
     private var screenshotPath: String? = null
     private var selfTestPath: String? = null
@@ -176,6 +182,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     internal var testProxyRace = false
     private var a11yClickMediaForTest = false
     private var a11yRulerStepForTest = false
+    private var a11ySlateTakeForTest = false
     private var reopenOnceForTest = false
     /** Record test: also take a still half way through (the still_format extra). */
     internal var testStills = 0
@@ -245,9 +252,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         recorder = ClipRecorder(this, pipeline, recListener, ui)
 
         lenses = LensCatalog(this)
-        currentLens = lenses.find(Prefs.integer(Prefs.CAMERA_ID), Prefs.str(Prefs.PHYSICAL_ID))
-        if (Prefs.integer(Prefs.CAMERA_ID) < 0 || currentLens == null)
-            currentLens = lenses.firstBack()
+        // the stored lens; none stored (a fresh install): the main back lens; stored but not found:
+        // the main lens, never the widest (#240, #254)
+        currentLens = LensCatalog.toOpen(lenses.all(), Prefs.integer(Prefs.CAMERA_ID), Prefs.str(Prefs.PHYSICAL_ID))
         for (l in lenses.all())
             Log.i(TAG, "lens " + l + if (l === currentLens) "  <- selected" else "")
         // each lens's full capability list, read off the UI thread while the camera opens (the
@@ -512,6 +519,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         a11yClickMediaForTest = intent.getBooleanExtra("a11y_click_media", false)
         // any launch: the ISO readout's node clicked and its ruler scrolled one tick (#242)
         a11yRulerStepForTest = intent.getBooleanExtra("a11y_ruler_step", false)
+        // any launch: the slate opened and its 'Take, increase' node clicked (#250)
+        a11ySlateTakeForTest = intent.getBooleanExtra("a11y_slate_take", false)
         // any test: the first prepare reopens the camera, as an HLG10 decision does (#243)
         reopenOnceForTest = intent.getBooleanExtra("reopen_once", false)
         // any test: two test faces drawn as detected ones, with Show detected faces on (#225)
@@ -913,6 +922,29 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             settings?.view()?.visibility = View.GONE
         }
         root.requestLayout()
+        refreshAccessibilityCover()
+    }
+
+    /** The views hidden from TalkBack while another screen covers them, and how each was (#250). */
+    private val a11yHidden = HashMap<View, Int>()
+
+    /** TalkBack reaches only what is on top (#250): while Media, Settings or the Slate card covers
+     *  the camera screen, everything else but the tabs is hidden from it; on the camera screen
+     *  everything is back as it was. */
+    internal fun refreshAccessibilityCover() {
+        for ((v, was) in a11yHidden) v.importantForAccessibility = was
+        a11yHidden.clear()
+        val top: View = when (tab) {
+            TAB_MEDIA -> media?.view()
+            TAB_SETTINGS -> settings?.view()
+            else -> slate?.takeIf { it.isShowing }?.view()
+        } ?: return
+        for (i in 0 until root.childCount) {
+            val v = root.getChildAt(i)
+            if (v === top || v === tabs) continue
+            a11yHidden[v] = v.importantForAccessibility
+            v.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
     }
 
     // ------------------------------------------------------------------------------------------
@@ -1296,7 +1328,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             showToast(why)
             return
         }
-        if (ClipRecorder.freeBytes() < ClipRecorder.STORAGE_RESERVE) {
+        // the reserve, and the proxy bytes ended takes still have to write out (#88, #256)
+        if (ClipRecorder.storageFull(ClipRecorder.freeBytes(), recorder.pendingProxyBytes())) {
+            Log.i(TAG, "press refused: the storage is full (${ClipRecorder.freeBytes() / 1_000_000} MB free, " +
+                    "${recorder.pendingProxyBytes() / 1000} KB of proxy still to write, #256)")
+            lastPressRefusal = "The storage is full"
             showToast("The storage is full")   // no tiny clip that stops at once (#88)
             return
         }
@@ -1618,11 +1654,17 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             val fs = StatFs(if (dir.exists()) dir.path else Environment.getExternalStorageDirectory().path)
             val free = fs.availableBytes
             val total = fs.totalBytes
-            // the bitrates the next (or current) clip really uses, proxy included (#170)
+            // the bitrates the next (or current) clip really uses, proxy included (#170); during a
+            // take whether it really has a proxy (#252). Counted from what the storage guard lets a
+            // take use: less the reserve and the proxy bytes still to be written (#252, #256)
             val s = lastSpec
-            val left = if (s != null) Formats.secondsLeft(free, s.bitrate, if (s.audio) s.audioBitrate else 0, s.proxy)
-            else free * 8 / 20_000_000L
+            val usable = ClipRecorder.usableBytes(free, recorder.pendingProxyBytes())
+            val proxy = if (rec) recorder.recordingWithProxy() else s?.proxy == true
+            val left = if (s != null) Formats.secondsLeft(usable, s.bitrate, if (s.audio) s.audioBitrate else 0, proxy)
+            else usable * 8 / 20_000_000L
             storage.set(left, if (total > 0) 1f - free / total.toFloat() else 0f, free, rec)
+            if (BuildConfig.DEBUG && rec)   // the readout against the guard, for the #252 check
+                Log.d(TAG, "time left ${left} s: ${free / 1_000_000} MB free, ${recorder.pendingProxyBytes() / 1000} KB of proxy to write")
         } catch (e: Exception) {
             Log.w(TAG, "storage stat failed", e)
         }
@@ -1695,6 +1737,19 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         if (!firstFrameLogged) {
             firstFrameLogged = true
             Log.i(TAG, "camera ready " + (SystemClock.uptimeMillis() - startUptime) + " ms after onCreate")
+            if (a11ySlateTakeForTest) {
+                // test hook (#250): the slate opened, then its 'Take …, increase' node clicked as
+                // TalkBack does
+                a11ySlateTakeForTest = false
+                ui.postDelayed({
+                    onToolTapped(T_SLATE)
+                    val before = Prefs.integer(Prefs.S_TAKE)
+                    ui.postDelayed({
+                        val clicked = slate?.clickNodeForTest("Take ", "increase")
+                        Log.i(TAG, "accessibility click on the slate's node '$clicked': take $before -> ${Prefs.integer(Prefs.S_TAKE)} (#250)")
+                    }, 600)
+                }, 2000)
+            }
             if (a11yRulerStepForTest) {
                 // test hook (#242): the ISO readout's node clicked, then its ruler scrolled forward
                 // one tick, as TalkBack does

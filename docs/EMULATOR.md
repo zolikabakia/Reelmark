@@ -62,6 +62,12 @@ screen's edges; it keeps its size across restarts.
   crashes it.
 - **Many quick camera opens still freeze it** (qemu at 0 % CPU), e.g. after about 25 cold starts
   in a row. Stop it and start again.
+- **After a stuck instance (2026-12-23, fix round after review cycle 13):** when `adb emu kill`
+  doesn't end a frozen emulator, stopping qemu by force was needed; the next normal start then
+  crashed (exit 139) or stayed `offline` loading its snapshot. A cold boot
+  (`-no-snapshot-load`) started it every time. A cold-booted emulator stays busy for many minutes
+  (load about 2), so cold-start figures from it are noisy: compare builds side by side
+  (`build/r14_ab.py`) rather than with an earlier round's numbers.
 - **A hidden crash-report prompt**: after a forced stop the next start may wait on an invisible
   "send crash report?" window (the log ends with "Showing crashdialog to get consent"). Start it
   with `-crash-report-mode never` (with `-qt-hide-window`) to skip that.

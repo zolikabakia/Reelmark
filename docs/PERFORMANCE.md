@@ -3,6 +3,35 @@
 Measured on the Android emulator "Blackmagic" (Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
 RAM), debug build, back camera unless noted.
 
+## Fix round after review cycle 13 (2026-12-23, version 0.3.1)
+
+Same emulator, back camera, portrait, debug builds. The emulator froze twice this round (its
+known freeze after many camera opens) and was cold-booted; after a cold boot it stays busy for a
+long time (load about 2), so plain cold-start runs were noisy (launch medians 610-751 ms). The
+fair comparison is **0.3.0 against 0.3.1 side by side** (`build/r14_ab.py`; 0.3.0 built from the
+last commit in a temporary worktree), installed in turn, an uncounted start after each install,
+then three cold starts, two rounds:
+
+| | 0.3.0 | 0.3.1 |
+|---|---|---|
+| Launch, round 1 | 523, 516, 484 ms | 729, 527, 530 ms |
+| Launch, round 2 | 1194, 775, 787 ms | 621, 547, 540 ms |
+| Camera ready, round 1 | 560, 518, 473 ms | 722, 551, 561 ms |
+| Camera ready, round 2 | 1219, 788, 886 ms | 603, 580, 556 ms |
+
+Within a round the builds trade places by more than any difference between them: no change
+beyond the emulator's drift. Nothing new runs at start: the lens to open is the same few
+comparisons (#251, #254), and the accessibility descriptions are a few short strings set when a
+readout changes.
+
+**Record start** (codec HEVC, recorded as H.264 here, proxy on, sound off), press to first
+recorded frame: 68, 55, 37, 51 ms (median 55); a second set 33, 54, 77, 78 ms. As before.
+
+- **Storage (#252, #256):** the time-left readout and the press check add one subtraction and
+  one atomic read per tick or press.
+- **TalkBack (#250, #253):** nodes are built only when an accessibility service asks; the tiles'
+  and rows' descriptions are set only when they change.
+
 ## Fix round after review cycle 12 (2026-12-23, version 0.3.0)
 
 Same emulator, back camera, portrait, debug build (`build/r10_perf.py`), measured three times

@@ -232,8 +232,18 @@ internal class SettingsScreen(private val a: CineActivity) {
         }
         frame.removeView(p)
         page = null
+        topPageOnly()
         refresh()
         return true
+    }
+
+    /** TalkBack reaches only the page on top (#250's round): the rows under an open choice page,
+     *  or a page under another, are hidden from it until the page closes. */
+    private fun topPageOnly() {
+        val n = frame.childCount
+        for (i in 0 until n)
+            frame.getChildAt(i).importantForAccessibility = if (i == n - 1) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
 
     private fun currentValue(item: Item, key: String): String = when {
@@ -383,6 +393,7 @@ internal class SettingsScreen(private val a: CineActivity) {
             col.addView(c, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dpi(54f)))
         }
         frame.addView(p)
+        topPageOnly()
     }
 
     private fun set(item: Item, key: String, value: String) {
@@ -486,6 +497,7 @@ internal class SettingsScreen(private val a: CineActivity) {
         })
         fill(col)
         frame.addView(p)
+        topPageOnly()
     }
 
     private fun text(col: LinearLayout, s: String, size: Float, color: Int, bold: Boolean = false, top: Float = 0f) =
@@ -645,6 +657,8 @@ internal class SettingsScreen(private val a: CineActivity) {
 
     /** The camera after a preset or a reset replaced the settings. */
     private fun reapply() {
+        // the lens in use stays in use, also through a rebuild and at the next start (#251)
+        a.keepCurrentLens()
         // a preset or Reset that changes the codec between 8 and 10 bits needs new GL surfaces (#161)
         if (a.rebuildIfBitDepthChanged()) return
         a.settingsReplaced()   // within this lens; lens outputs, meter, cue, lens ids (#80)
@@ -689,6 +703,8 @@ internal class SettingsScreen(private val a: CineActivity) {
 
         init {
             contentDescription = item.title
+            // a row that does something is clickable, so TalkBack's click opens or flips it (#253)
+            isClickable = item.action != null || item.key != null
         }
 
         override fun onDraw(c: Canvas) {
@@ -698,6 +714,10 @@ internal class SettingsScreen(private val a: CineActivity) {
             c.drawLine(0f, h - 1, w, h - 1, line)
             val key = item.key
             val active = item.action != null || key != null
+            // what TalkBack reads: the title with the value, or with on / off (#253)
+            val desc = rowDescription(item.title, if (key != null && !item.toggle) currentLabel(item, key) else null,
+                    item.toggle && key != null, item.toggle && key != null && Prefs.bool(key))   // only a switch is a boolean
+            if (contentDescription != desc) contentDescription = desc
             title.color = if (active) Theme.TEXT else Theme.TEXT_DIM
             var right = w
             if (item.toggle && key != null) {
@@ -728,14 +748,21 @@ internal class SettingsScreen(private val a: CineActivity) {
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
-            if (e.actionMasked == MotionEvent.ACTION_UP) {
-                val key = item.key
-                when {
-                    item.toggle && key != null -> flip(key)
-                    key != null -> openChoices(item, key)
-                    else -> item.action?.invoke()
-                }
+            if (e.actionMasked == MotionEvent.ACTION_UP)
+                performClick()
+            return true
+        }
+
+        /** A tap, or TalkBack's click (#253). */
+        override fun performClick(): Boolean {
+            super.performClick()
+            val key = item.key
+            when {
+                item.toggle && key != null -> flip(key)
+                key != null -> openChoices(item, key)
+                else -> item.action?.invoke()
             }
+            invalidate()
             return true
         }
     }
@@ -751,6 +778,7 @@ internal class SettingsScreen(private val a: CineActivity) {
 
         init {
             contentDescription = if (ok) label else "$label, not available: $why"
+            isSelected = on   // TalkBack says which option is current (#253)
         }
 
         override fun onDraw(c: Canvas) {
@@ -839,6 +867,14 @@ internal class SettingsScreen(private val a: CineActivity) {
     }
 
     companion object {
+        /** What TalkBack reads for a settings row (#253): "title, value" for a row with a value,
+         *  "title, on" or "title, off" for a switch, the title alone for a page link. Pure. */
+        fun rowDescription(title: String, value: String?, toggle: Boolean, on: Boolean): String = when {
+            toggle -> title + if (on) ", on" else ", off"
+            !value.isNullOrEmpty() -> "$title, $value"
+            else -> title
+        }
+
         /** Manage LUTs' charts are made one at a time on this one thread, never one thread per
          *  LUT at every open (#167). */
         private val chartWork = java.util.concurrent.Executors.newSingleThreadExecutor { r ->

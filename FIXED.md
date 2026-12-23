@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(86).md](ISSUES(86).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(75).md](ISSUES(75).md); the rules for
 both lists are there.
 
 
@@ -274,3 +274,26 @@ both lists are there.
 | 324 | Tests | A JPEG XL failure in run 3's log: 'rmjxl encode failed (1)' (Low) | 2026-12-23 | 2026-12-23 | Cycle 14: SelfTest logs the deliberate low-memory line; run 3 saved 3/3 JPEG XL. |
 | 327 | Tests | Real-phone run 3's results (docs/phone-runs/2026-12-23-phone-run3, kept out of the repository) | 2026-12-22 | 2026-12-23 | Cycle 14: run 3 logged as #318-#326, folder git-ignored. |
 | 328 | Tests | A self-test started while the app was left in the Photo mode ran there and couldn't record: 'act' failed with 'recorded 0 ms' and the colour step read a black frame (Low) | 2026-12-23 | 2026-12-23 | Cycle 14: applyTestExtras switches to Video for a self-test; dated emulator run; phone-test passes capture_mode video. |
+| 285 | Feature | Photo presets ('Night photo', 'Landscape RAW', 'Portrait' and so on). Asked 2026-12-23. | 2026-12-23 | 2026-12-23 | Cycle 15: completed by #343 (verified). |
+| 288 | Feature | Camera modes A / P / M / C1 / C2 from the person's other app (ISO or shutter by hand: M; all automatic: A; C1/C2 keep settings). Asked 2026-12-23. | 2026-12-23 | 2026-12-23 | Cycle 15: completed by #342 (verified). |
+| 311 | Layout | A hide/show button for the controls, and auto-hide while recording, so the controls aren't over the picture all the time | 2026-12-23 | 2026-12-23 | Cycle 15: completed by #339 (verified); the tour shows the recording and hidden screens. |
+| 313 | Camera | A rotate button for people who keep the system's auto-rotate off: Reelmark turns between upright and landscape (both ways) by itself, and the recording follows | 2026-12-23 | 2026-12-23 | Cycle 15: completed by #334 (verified). |
+| 329 | Photo | A RAW burst, bracket or HDR crashes the app: the RAW reader holds only 2 pictures (High) | 2026-12-23 | 2026-12-23 | Cycle 15: getMaxRawImages from RawRules; groups over the reader save JPEG; the test fails reverted; emulator RAW+JPEG bracket of 3 saved 6 files (crashes with the old reader of 2). Full-size brackets of 5/7 on the phone still worthwhile; back-to-back presses: #355. |
+| 330 | Photo | With RAW chosen, a lens without RAW saves nothing and gives no message (High) | 2026-12-23 | 2026-12-23 | Cycle 15: effective() uses caps.raw; test fails reverted; emulator no_raw hook saved a JPEG with the note. |
+| 331 | Photo | After direct takes, the Photo session keeps the released encoder surface: dead preview or a crashing shutter (High) | 2026-12-23 | 2026-12-23 | Cycle 15: dropDirect('the Photo mode') clears the take's surface and flags; emulator then_photo run logged 'direct route left' and saved a JPEG (the unit test of keepsExtraSurface doesn't discriminate; the run does). |
+| 332 | Recording | A reopen or new screen after a direct take uses the released encoder surface and stale direct flags (Medium) | 2026-12-23 | 2026-12-23 | Cycle 15: dropDirect in onPause, onDestroy and applyLensOutputs, flags reset in onCreate; emulator take, Home, back: no 'Surface was abandoned'. |
+| 333 | Layout | During a direct take held upright the screen switches to a landscape 16:9 box (Medium) | 2026-12-23 | 2026-12-23 | Cycle 15: TakeKind.playsVertical at the press; test fails reverted; screenshot of the vertical box during an upright direct take. |
+| 334 | Recording | A direct take's orientation is fixed when prepared: turned to the other landscape side, it plays upside down (Medium) | 2026-12-23 | 2026-12-23 | Cycle 15: listener, rotate button and press re-prepare when the tag is stale; turn_before_press run gives clips 180° apart; a press during the re-prepare: #359. |
+| 335 | Stills | The Still tool during direct takes saves an old or black frame (Medium) | 2026-12-23 | 2026-12-23 | Cycle 15: Stills.shoot refuses while direct; emulator log with 0 saved. |
+| 336 | Camera | A lens tap during a Photo capture, long exposure or interval run changes the app's lens but not the camera's, or mixes lenses (Medium) | 2026-12-23 | 2026-12-23 | Cycle 15: LensTaps.select with capturing, chips greyed; test fails reverted (too wide while saves run: #364). |
+| 339 | Layout | Sideways, an open panel covers the pause button during a take; a tap there changes a setting (Medium) | 2026-12-23 | 2026-12-23 | Cycle 15: ControlRules.pauseRight in the layout, round buttons above panels; test fails reverted; tour screenshots both sides. |
+| 341 | Tools | phone-test never downloads the release APK, so the release cold start never runs (Medium) | 2026-12-23 | 2026-12-23 | Cycle 15: the new pattern finds reelmark-0.5.2.apk on the live release, the old one nothing; fake adb writes '-- release'. |
+| 342 | Photo | C1 and C2 never show as lit while the focus distance is a whole number (Low) | 2026-12-23 | 2026-12-23 | Cycle 15: slotMatches compares numbers; test fails reverted. |
+| 343 | Settings | Settings > Reset brings back the shipped presets the person deleted (Low) | 2026-12-23 | 2026-12-23 | Cycle 15: reset keeps SHIPPED_PRESETS, MIGRATED and speed figures; test fails reverted. |
+| 344 | Photo | If the long exposure's read-back fails, the frozen stack stays over the live picture (Low) | 2026-12-23 | 2026-12-23 | Cycle 15: showStack(false) in a finally; emulator stack_fail run shows the live picture back. |
+| 346 | Recording | Slow motion checks the encoder at the playback rate, not the 120/240 fps it really runs at (Low) | 2026-12-23 | 2026-12-23 | Cycle 15: encoderFps used by directCodec/whyDirect; test fails reverted. |
+| 347 | Speed | A direct take can build the encoder list on the UI thread at start-up (Low) | 2026-12-23 | 2026-12-23 | Cycle 15: prepareDirect waits for the encoder list for every direct take; encoder_delay_ms run names rm-codecs. |
+| 348 | Tools | phone-test's timelapse check passes a clip that plays in real time (Low) | 2026-12-23 | 2026-12-23 | Cycle 15: fake ffprobe 20 frames over 10 s gives FAIL, 0.833 s PASS. |
+| 350 | Tools | phone-test's cold-start step clears the phone's log, so logcat-full.txt holds only the last starts (Low) | 2026-12-23 | 2026-12-23 | Cycle 15: full logcat dumped before the first cold-start clear (fake adb log). |
+| 351 | Tools | An interrupted phone run leaves the phone's auto-rotate off and the screen forced (Low) | 2026-12-23 | 2026-12-23 | Cycle 15: TERM during the screen step restored rotation and settings (exit 130); cable-pull claim: #365. |
+| 352 | Privacy | Every public commit carries the person's email address (Low) | 2026-12-23 | 2026-12-23 | Cycle 15: commits since a5d546c use the noreply address; BUILDING.md note. |

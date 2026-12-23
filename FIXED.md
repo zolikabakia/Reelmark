@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(31).md](ISSUES(31).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(32).md](ISSUES(32).md); the rules for
 both lists are there.
 
 
@@ -223,3 +223,12 @@ both lists are there.
 | 237 | Layout | Onboarding rows overflow the screen after it turns (Low) | 2026-12-23 | 2026-12-23 | Cycle 12: layout-change listener re-sizes rows when the width changes (no loop: acts only on a change); dated r12_onb run at both sizes logs the fitted width. |
 | 238 | Slate | 'Reset all settings' also resets the slate: reel, scene, take and production names (Low) | 2026-12-23 | 2026-12-23 | Cycle 12: Prefs.reset keeps the slate keys; dialog names the slate; PresetsTest.resetKeepsTheSlate fails without it. |
 | 239 | Media | Deleting a clip in Media leaves its proxy files behind, where Reelmark never shows them (Low) | 2026-12-23 | 2026-12-23 | Cycle 12: proxyNameOf matches how proxies and parts are named, exact-name delete in Movies/Reelmark/Proxy; dated Media delete removed only that take's proxy. Proxy still being made: #244. |
+| 230 | Colour | A press made while a Proxy-on prepare is still running records the proxy without its look (Low) | 2026-12-23 | 2026-12-23 | Cycle 13: completed by #236 and #246 (both verified this cycle). |
+| 234 | Tools | The phone run's end-of-run reset keeps the lens chosen by hand, so the cold starts are timed on the widest lens (Low) | 2026-12-23 | 2026-12-23 | Cycle 13: fake-adb run with the real lens order (UW 13, W 24, T 70, front): the manual and reset launches pass the W lens's index, not 0. |
+| 236 | Colour | The proxy flag cleared for a pending prepare can be overwritten by a build already running (Low) | 2026-12-23 | 2026-12-23 | Cycle 13: completed by #246; slot setter and 'nothing new' branch both publish through ProxyFlag. |
+| 240 | Tools | The phone run's 'lens 0' takes, reset and cold starts use the ultra-wide, and a fresh install opens on it (Medium) | 2026-12-23 | 2026-12-23 | Cycle 13: app: LensCatalog.mainBack (W nearest 26 mm, else back nearest 26 mm, else first) used for a fresh install and main_lens; Cycle12Test.aFreshInstallOpensTheMainBackLens fails with the old rule; script: fake-adb run with the real order uses index 1 (Back W 24mm) for all 23 later launches. A real multi-lens phone still worth a look. List-take failure and stored-lens fallbacks: #248, #254. |
+| 241 | Recording | A take that runs until the storage is full loses its whole proxy (Medium) | 2026-12-23 | 2026-12-23 | Cycle 13: storageFull used in guardStorage and prepareNextPart, pieces in a CopyOnWriteArrayList; Cycle12Test fails with the reserve alone; dated emulator run stopped at 203 MB free and the proxy was written. Readout and next-take gaps: #252, #256. |
+| 243 | Tools | A record test starts while the camera is being reopened for HLG10, so its press can be lost (Low) | 2026-12-23 | 2026-12-23 | Cycle 13: Cycle12Test.aTestWaitsWhileTheCameraIsReopened fails without the camera check; the log line 'test waits: the camera is being reopened' only the fixed wiring prints. |
+| 244 | Media | A clip deleted in Media while its proxy is still being made leaves that proxy behind (Low) | 2026-12-23 | 2026-12-23 | Cycle 13: stillThere(part) before IS_PENDING is cleared, pending proxy deleted in finally; dated run (no sound, clip deleted during a 10 s hold) logs the drop and leaves nothing. |
+| 245 | Layout | Drawn bars act wherever the finger lifts, even off the bar (Low) | 2026-12-23 | 2026-12-23 | Cycle 13: all four bars record the item on DOWN, clear on CANCEL, act on UP only via itemOnLift and inside(); pure test fails with the old rule; dated drag runs in all three orientations. |
+| 246 | Colour | The proxy flag can still be overwritten by a build finishing at the same moment (Low) | 2026-12-23 | 2026-12-23 | Cycle 13: ProxyFlag request/publish synchronized, no nesting; the stress test found 1,796 wrong flags with the lock removed and none with it. |

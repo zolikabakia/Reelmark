@@ -63,7 +63,20 @@ object Prefs {
     const val MIC_ADDR = "mic_addr"            // its address (ids change on reboot)
 
     // camera behaviour
-    const val VERTICAL = "vertical"
+    const val VERTICAL = "vertical"              // before 0.4.0: always vertical clips (now CLIP_SHAPE)
+    const val CLIP_SHAPE = "clip_shape"          // auto | landscape | vertical (ClipShape.Mode)
+    const val LEVEL_STYLE = "level_style"        // Level.Style (B12)
+    // the look of the screen (B13)
+    const val ACCENT_COLOR = "accent_color"      // Theme.ACCENTS key
+    const val OVERLAY_OPACITY = "overlay_opacity" // percent
+    const val HISTO_STYLE = "histogram_style"    // colour | luma | outline
+    const val READOUTS = "readouts_shown"        // all | exposure | minimal
+    const val LEFT_HANDED = "left_handed"        // landscape controls on the left
+    const val PICTURE_STYLE = "picture_style"    // PictureStyle key, the last one applied
+    const val SHIPPED_PRESETS = "shipped_presets" // int: the shipped presets added once (0.4.0)
+    const val TOUCH_ON = "touch_on"              // touch on the picture does anything at all (B11)
+    const val TAP_ACTION = "tap_action"          // TouchRules.Tap
+    const val HOLD_ACTION = "hold_action"        // TouchRules.Hold
     const val INDICATOR = "indicator"          // none | beep | beep_flash
     const val VOLUME_RECORD = "volume_record"
     const val LOCK_WB_REC = "lock_wb_rec"
@@ -71,6 +84,7 @@ object Prefs {
     const val ANTIFLICKER = "antiflicker"      // auto | off | 50 | 60
     const val FLIP = "flip"                    // rotate 180 for adapters that invert
     const val LOCK_ORIENT = "lock_orient"
+    const val LOCK_ORIENT_ROT = "lock_orient_rot"   // the display rotation (0-3) kept by the lock (B8)
     const val MIRROR_FRONT = "mirror_front"
 
     // audio
@@ -126,6 +140,24 @@ object Prefs {
     fun init(c: Context) {
         if (!::sp.isInitialized)
             sp = c.applicationContext.getSharedPreferences("reelmark", Context.MODE_PRIVATE)
+        migrate()
+    }
+
+    /** Settings saved by an older version, in today's keys: 'Record vertical video' on becomes
+     *  Clip shape 'Always vertical'; off becomes the new default, following the phone (0.4.0). */
+    internal fun migrate() {
+        // the shipped presets, once (0.4.0); deleted ones stay deleted until restored in Settings
+        if (sp.getInt(SHIPPED_PRESETS, 0) < 1) {
+            val all = try {
+                org.json.JSONObject(sp.getString(PRESETS, "{}") ?: "{}")
+            } catch (_: Exception) {
+                org.json.JSONObject()
+            }
+            ShippedPresets.addMissing(all)
+            sp.edit().putString(PRESETS, all.toString()).putInt(SHIPPED_PRESETS, 1).apply()
+        }
+        if (sp.contains(VERTICAL) && !sp.contains(CLIP_SHAPE))
+            sp.edit().putString(CLIP_SHAPE, if (sp.getBoolean(VERTICAL, false)) "vertical" else "auto").apply()
     }
 
     /** For JVM unit tests: use an in-memory preferences store. */
@@ -137,7 +169,7 @@ object Prefs {
 
     fun boolDefault(k: String): Boolean = when (k) {
         SHUTTER_AUTO, ISO_AUTO, WB_AUTO, FOCUS_AUTO, LOCK_WB_REC, MIRROR_FRONT, LENS_CORR,
-        SHOW_METERS, SHOW_HISTOGRAM, SHOW_STORAGE, SAVE_LOCATION, S_INTERIOR, S_DAY, LOOK_IN_PROXY -> true
+        SHOW_METERS, SHOW_HISTOGRAM, SHOW_STORAGE, SAVE_LOCATION, S_INTERIOR, S_DAY, LOOK_IN_PROXY, TOUCH_ON -> true
         else -> false
     }
 
@@ -145,6 +177,14 @@ object Prefs {
 
     fun strDefault(k: String): String = when (k) {
         CODEC -> "hevc"
+        CLIP_SHAPE -> "auto"
+        TAP_ACTION -> "focus_exposure"
+        LEVEL_STYLE -> "horizon"
+        ACCENT_COLOR -> "amber"
+        OVERLAY_OPACITY -> "70"
+        HISTO_STYLE -> "colour"
+        READOUTS -> "all"
+        HOLD_ACTION -> "lock"
         COLOR -> "rec709"
         COLOUR_MODE -> "none"
         LUT -> "b:rm709"

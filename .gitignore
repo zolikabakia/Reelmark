@@ -11,3 +11,5 @@ __pycache__/
 keystore.env
 # results pulled from a phone by tools/phone-test.sh
 phone-results/
+# real-phone run results stay on this PC: they hold details of the person's phone
+docs/phone-runs/

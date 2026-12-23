@@ -225,7 +225,7 @@ class CineAppInterface internal constructor(private val activity: CineActivity, 
 
     override fun getVideoLogProfileStrength() = 10f
 
-    override fun getLockOrientationPref() = if (Prefs.bool(Prefs.VERTICAL)) "portrait" else "landscape"
+    override fun getLockOrientationPref() = if (activity.clipVertical()) "portrait" else "landscape"
 
     override fun getRecordAudioPref() = Prefs.str(Prefs.AUDIO_SRC) != "none" &&
             activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED

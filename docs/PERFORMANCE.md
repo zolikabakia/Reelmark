@@ -3,6 +3,44 @@
 Measured on the Android emulator "Blackmagic" (Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
 RAM), debug build, back camera unless noted.
 
+## 0.4.0 (2026-12-23): the real-phone run's fixes, the vertical picture, looks and presets
+
+Same emulator (2160x3840, 640 dpi), back camera, upright, debug builds.
+
+**0.3.1 against 0.4.0 side by side** (`build/r15_ab.py`, `build/r15_ab2.py`; 0.3.1 built from the
+last commit in a temporary worktree), installed in turn, an uncounted start after each install:
+
+| | 0.3.1 | 0.4.0 (first build) |
+|---|---|---|
+| Launch, 8 cold starts | 567, 535, 547, 551, 518, 535, 527, 682 ms (median 547) | 859, 592, 960, 675, 773, 665, 582, 590 ms (median 675) |
+| Camera ready | 577, 548, 551, 564, 531, 583, 539, 747 ms (median 564) | 807, 569, 897, 656, 775, 640, 630, 576 ms (median 656) |
+| Record start, press to first frame | 46, 45 ms | 67, 47 ms |
+| Still tool shutter lag (press to frame grabbed, JPEG) | 40, 29, 19, 21 ms (median 29) | 23, 43, 20, 23 ms (median 23) |
+
+The first 0.4.0 build was slower to start. Two changes followed: the level's sensor now starts
+600 ms after the screen resumes (it was registered during the start), and the cost of the upright
+picture was measured on its own (`build/r15_shapestart.py`, the same 0.4.0 build, 4 starts each,
+alternating):
+
+| | Upright, vertical picture (the new default) | 'Always landscape' (0.3.x's box) |
+|---|---|---|
+| Launch | 599, 690, 607, 597 ms (median 607) | 541, 531, 534, 516 ms (median 534) |
+| Camera ready | 603, 710, 619, 596 ms (median 619) | 590, 567, 532, 516 ms (median 567) |
+
+With the old box 0.4.0 starts as 0.3.1 did (534 / 567 against 547 / 564 ms): the rest of 0.4.0 costs
+nothing at start. The vertical picture costs about 70 ms to the first frame and 50 ms to
+camera-ready on this emulator: the preview fills 2160x3840 pixels instead of a 2160x1215 box, a
+larger surface for the first frame. That is the bigger picture the person asked for; a phone's
+screen (1080x2400) has a quarter of the pixels, so the cost should be smaller there (to measure on
+the test phone with tools/phone-test.sh's cold starts).
+
+- **Stills (#263):** the Still tool is held only for the grab (20-43 ms here); encoding waits in a
+  queue on its own thread, so a slow HEIC or AVIF never holds the next still.
+- **Tap marker, level, accessibility:** drawn with the overlay at no measurable cost; the level's
+  sensor reports at the UI rate.
+- The emulator froze and lost its camera twice this round after many camera opens (docs/EMULATOR.md);
+  one run's lost settings were a test script's fault (it broke the settings file), not the app's.
+
 ## Fix round after review cycle 13 (2026-12-23, version 0.3.1)
 
 Same emulator, back camera, portrait, debug builds. The emulator froze twice this round (its

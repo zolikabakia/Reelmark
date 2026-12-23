@@ -43,6 +43,98 @@ class OverlayDrawer {
     private val faceRects = FaceBoxes.FaceRects(IntArray(4), IntArray(4))
     private val faceBox = FloatArray(4)
     private var facesLogged = -1
+
+    // the level (B12): roll and tilt in degrees, set by the activity's gravity listener
+    @Volatile var levelRoll = 0f
+    @Volatile var levelTilt = 0f
+    @Volatile var levelKnown = false
+    private val levelLine = Theme.stroke(Color.WHITE, 2f)
+    private val levelDim = Theme.stroke(0x99FFFFFF.toInt(), 1.4f)
+    private val levelFill = Theme.fill(Theme.ACCENT)
+
+    // the tap marker and the AE/AF lock label (B11)
+    @Volatile private var tapX = 0f
+    @Volatile private var tapY = 0f
+    @Volatile private var tapUptime = -TAP_MARK_MS
+    @Volatile private var lockLabel: String? = null
+    private val lockText = Theme.text(13f, Theme.ACCENT_INK, Theme.BOLD)
+    private val lockBg = Theme.fill(Theme.ACCENT)
+
+    /** The level (B12), centred on the visible picture, in the style chosen. */
+    private fun drawLevel(c: Canvas, w: Int, h: Int) {
+        val style = app.reelmark.camera.Level.Style.of(Prefs.str(Prefs.LEVEL_STYLE))
+        if (style == app.reelmark.camera.Level.Style.OFF || !levelKnown) return
+        val cx = w / 2f
+        val cy = h / 2f
+        val roll = levelRoll
+        val tilt = levelTilt
+        val flat = app.reelmark.camera.Level.flat(tilt)
+        val level = app.reelmark.camera.Level.isLevel(roll)
+        val col = if (level) Theme.ACCENT else Color.WHITE
+        levelLine.color = col
+        levelLine.setShadowLayer(Theme.dp(2f), 0f, 0f, 0xAA000000.toInt())
+        when (style) {
+            app.reelmark.camera.Level.Style.HORIZON, app.reelmark.camera.Level.Style.HORIZON_TILT -> {
+                if (!flat) {
+                    // the horizon line stays level with the world: turned against the roll
+                    val half = minOf(w, h) * 0.28f
+                    val a = Math.toRadians(-roll.toDouble())
+                    val dx = (kotlin.math.cos(a) * half).toFloat()
+                    val dy = (kotlin.math.sin(a) * half).toFloat()
+                    c.drawLine(cx - dx, cy - dy, cx - dx * 0.15f, cy - dy * 0.15f, levelLine)
+                    c.drawLine(cx + dx * 0.15f, cy + dy * 0.15f, cx + dx, cy + dy, levelLine)
+                    // the fixed reference marks at the ends
+                    c.drawLine(cx - half - Theme.dp(10f), cy, cx - half + Theme.dp(4f), cy, levelDim)
+                    c.drawLine(cx + half - Theme.dp(4f), cy, cx + half + Theme.dp(10f), cy, levelDim)
+                }
+                if (style == app.reelmark.camera.Level.Style.HORIZON_TILT || flat) {
+                    // tilt: a short bar that moves up and down from the centre
+                    val off = (tilt.coerceIn(-30f, 30f) / 30f) * minOf(w, h) * 0.2f
+                    levelLine.color = if (app.reelmark.camera.Level.isLevel(tilt)) Theme.ACCENT else Color.WHITE
+                    c.drawLine(cx - Theme.dp(14f), cy + off, cx + Theme.dp(14f), cy + off, levelLine)
+                    c.drawCircle(cx, cy, Theme.dp(3f), levelDim)
+                }
+            }
+            app.reelmark.camera.Level.Style.BUBBLE -> {
+                val r = Theme.dp(34f)
+                c.drawCircle(cx, cy, r, levelDim)
+                c.drawCircle(cx, cy, Theme.dp(6f), levelDim)
+                val bx = (kotlin.math.sin(Math.toRadians(roll.toDouble())) * r).toFloat().coerceIn(-r, r)
+                val by = ((tilt.coerceIn(-30f, 30f) / 30f) * r)
+                levelFill.color = if (level && app.reelmark.camera.Level.isLevel(tilt)) Theme.ACCENT else 0xCCFFFFFF.toInt()
+                c.drawCircle(cx + bx, cy + by, Theme.dp(7f), levelFill)
+            }
+            app.reelmark.camera.Level.Style.TICKS -> if (!flat) {
+                val a = Math.toRadians(-roll.toDouble())
+                val len = Theme.dp(26f)
+                val dy = (kotlin.math.tan(a) * (w / 2f - len)).toFloat().coerceIn(-h / 3f, h / 3f)
+                c.drawLine(len * 0.2f, cy - dy, len * 1.2f, cy - dy, levelLine)
+                c.drawLine(w - len * 1.2f, cy + dy, w - len * 0.2f, cy + dy, levelLine)
+                c.drawLine(0f, cy, len * 0.5f, cy, levelDim)
+                c.drawLine(w - len * 0.5f, cy, w.toFloat(), cy, levelDim)
+            }
+            else -> Unit
+        }
+    }
+
+    /** A tap on the picture at ([x], [y]) in the preview view's pixels: a marker for a moment. */
+    fun markTap(x: Float, y: Float) {
+        tapX = x
+        tapY = y
+        tapUptime = android.os.SystemClock.uptimeMillis()
+    }
+
+    /** Focus and exposure locked by a long press at ([x], [y]): the marker stays, with [label]. */
+    fun setLock(x: Float, y: Float, label: String) {
+        tapX = x
+        tapY = y
+        lockLabel = label
+    }
+
+    fun clearLock() {
+        lockLabel = null
+        tapUptime = -TAP_MARK_MS
+    }
     private val testRect = RectF()
     private var peakFilterColor = 0
 
@@ -135,6 +227,22 @@ class OverlayDrawer {
                     c.drawLine(cx, cy - s, cx, cy + s, line)
                 }
                 "dot" -> c.drawCircle(frame.centerX(), frame.centerY(), Theme.dp(3f), line)
+                "quarters" -> for (i in 1..3) {
+                    val x = frame.left + frame.width() * i / 4f
+                    val y = frame.top + frame.height() * i / 4f
+                    c.drawLine(x, frame.top, x, frame.bottom, line)
+                    c.drawLine(frame.left, y, frame.right, y, line)
+                }
+                "golden" -> for (f in floatArrayOf(0.382f, 0.618f)) {
+                    val x = frame.left + frame.width() * f
+                    val y = frame.top + frame.height() * f
+                    c.drawLine(x, frame.top, x, frame.bottom, line)
+                    c.drawLine(frame.left, y, frame.right, y, line)
+                }
+                "diagonal" -> {
+                    c.drawLine(frame.left, frame.top, frame.right, frame.bottom, line)
+                    c.drawLine(frame.right, frame.top, frame.left, frame.bottom, line)
+                }
                 else -> for (i in 1..2) {
                     val x = frame.left + frame.width() * i / 3f
                     val y = frame.top + frame.height() * i / 3f
@@ -181,17 +289,34 @@ class OverlayDrawer {
                             faceBox.joinToString(",") { it.toInt().toString() } + " on a ${w}x$h canvas")
             }
         }
-        if (p.hasFocusArea()) {
-            p.focusPos?.let { pos ->
-                val s = Theme.dp(28f)
-                val fx = pos.first - offX
-                val fy = pos.second - offY
-                focusP.color = when {
-                    p.isFocusRecentFailure -> Theme.REC
-                    p.isFocusWaiting -> Theme.TEXT
-                    else -> Theme.ACCENT
-                }
-                c.drawRect(fx - s, fy - s, fx + s, fy + s, focusP)
+        drawLevel(c, w, h)
+        // the tap marker (B11): drawn where the finger touched, for a moment, or held with its label
+        // while focus and exposure are locked; its colour follows the focus (waiting, failed, found)
+        val lock = lockLabel
+        val sinceTap = android.os.SystemClock.uptimeMillis() - tapUptime
+        if (lock != null || sinceTap in 0 until TAP_MARK_MS) {
+            val s = Theme.dp(30f)
+            val fx = tapX - offX
+            val fy = tapY - offY
+            focusP.color = when {
+                lock != null -> Theme.ACCENT
+                p.isFocusRecentFailure -> Theme.REC
+                p.isFocusWaiting -> Theme.TEXT
+                else -> Theme.ACCENT
+            }
+            c.drawRect(fx - s, fy - s, fx + s, fy + s, focusP)
+            val tick = s * 0.35f
+            c.drawLine(fx, fy - s, fx, fy - s + tick, focusP)
+            c.drawLine(fx, fy + s, fx, fy + s - tick, focusP)
+            c.drawLine(fx - s, fy, fx - s + tick, fy, focusP)
+            c.drawLine(fx + s, fy, fx + s - tick, fy, focusP)
+            if (lock != null) {
+                lockText.textSize = Theme.dp(13f)
+                val tw = lockText.measureText(lock) + Theme.dp(12f)
+                val ty = fy - s - Theme.dp(8f)
+                lockBg.color = Theme.ACCENT
+                c.drawRoundRect(fx - tw / 2, ty - Theme.dp(20f), fx + tw / 2, ty, Theme.dp(4f), Theme.dp(4f), lockBg)
+                c.drawText(lock, fx - tw / 2 + Theme.dp(6f), ty - Theme.dp(6f), lockText)
             }
         }
     }
@@ -267,6 +392,9 @@ class OverlayDrawer {
     }
 
     companion object {
+        /** How long a tap's marker stays on the picture. */
+        const val TAP_MARK_MS = 1500L
+
         /** Debug test hook (test_faces): two test faces drawn as detected ones (#225). */
         @Volatile var testFacesForTest = false
 
@@ -278,6 +406,10 @@ class OverlayDrawer {
             "red" -> 0xFFFF3B30.toInt()
             "green" -> 0xFF34C759.toInt()
             "blue" -> 0xFF3D8BFF.toInt()
+            "yellow" -> 0xFFFFE53B.toInt()
+            "cyan" -> 0xFF3BE8FF.toInt()
+            "magenta" -> 0xFFFF3BD8.toInt()
+            "orange" -> 0xFFFF8A1F.toInt()
             "amber" -> Theme.ACCENT
             else -> Color.WHITE
         }

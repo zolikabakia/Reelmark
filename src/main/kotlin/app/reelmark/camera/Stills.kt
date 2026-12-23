@@ -25,6 +25,12 @@ internal class Stills(private val a: CineActivity) {
     private var dngName = ""
     private val giveUp = Runnable { finishDng("The DNG wasn't taken") }
 
+    /** Stills grabbed and waiting to be encoded and saved (A4). */
+    private val pending = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** Stills still being encoded and saved (the record test waits for them, A4). */
+    fun pendingCount() = pending.get()
+
     fun shoot() {
         if (busy) return
         val fmt = Formats.Still.of(Prefs.str(Prefs.STILL_FORMAT))
@@ -42,7 +48,15 @@ internal class Stills(private val a: CineActivity) {
             a.showToast("Stills aren't available: the video pipeline isn't running")
             return
         }
+        // only the grab holds the Still tool; encoding waits in a queue, so a slow HEIC or AVIF
+        // (5 s each on the test phone) no longer turns the next still away (A4: 1 of 3 saved)
+        if (!queueAccepts(pending.get())) {
+            Log.i(TAG, "still refused: ${pending.get()} still being saved")
+            a.showToast("Still not taken: ${pending.get()} stills are still being saved")
+            return
+        }
         busy = true
+        pending.incrementAndGet()
         val sideways = (lens?.sensorOrientation ?: 90) % 180 == 90
         val nw = if (sideways) pl.inputHeight else pl.inputWidth
         val nh = if (sideways) pl.inputWidth else pl.inputHeight
@@ -62,31 +76,47 @@ internal class Stills(private val a: CineActivity) {
         io.execute {
             // nothing a still does may stop the app or the take being recorded, not even running
             // out of memory with a large still during a 4K take (#176)
-            var uri: android.net.Uri? = null
-            try {
-                val t0 = SystemClock.uptimeMillis()
-                val bmp = pl.grab(w, h, FramePipeline.mapping(nw, nh, rot, mirror, w, h), plan.active, applyLut)
-                val t1 = SystemClock.uptimeMillis()
-                val bytes = try {
-                    if (oomForTest) throw OutOfMemoryError("still_oom test hook")
-                    bmp?.let { StillWriter.encode(it, fmt, recording = recording) }
-                } finally {
-                    bmp?.recycle()
-                }
-                val t2 = SystemClock.uptimeMillis()
-                uri = bytes?.let { b -> StillWriter.save(a, name, fmt) { it.write(b) } }
-                Log.i(TAG, "still ${fmt.title} ${w}x$h: grab ${t1 - t0} ms, encode ${t2 - t1} ms, " +
-                        "${bytes?.size ?: 0} bytes" + if (uri == null) " (failed)" else "")
+            val t0 = SystemClock.uptimeMillis()
+            val bmp = try {
+                pl.grab(w, h, FramePipeline.mapping(nw, nh, rot, mirror, w, h), plan.active, applyLut)
             } catch (e: Throwable) {
-                Log.w(TAG, "still ${fmt.title} ${w}x$h failed: $e")
+                Log.w(TAG, "still ${fmt.title} ${w}x$h: grab failed: $e")
+                null
             }
-            val ok = uri != null
-            a.ui.post {
-                if (ok) saved++ else failed++
-                busy = false
-                a.showToast(if (ok) "Still saved: ${fmt.title}, ${w}x$h" + (if (smaller) " (smaller while recording)" else "")
-                else "The ${fmt.title} still couldn't be made")
+            val t1 = SystemClock.uptimeMillis()
+            a.ui.post { busy = false }   // the next still can be grabbed now
+            if (bmp == null) {
+                done(false, fmt, w, h, smaller)
+                return@execute
             }
+            encodeWork.execute {
+                var uri: android.net.Uri? = null
+                try {
+                    val t2 = SystemClock.uptimeMillis()
+                    val bytes = try {
+                        if (oomForTest) throw OutOfMemoryError("still_oom test hook")
+                        StillWriter.encode(bmp, fmt, recording = recording)
+                    } finally {
+                        bmp.recycle()
+                    }
+                    val t3 = SystemClock.uptimeMillis()
+                    uri = bytes?.let { b -> StillWriter.save(a, name, fmt) { it.write(b) } }
+                    Log.i(TAG, "still ${fmt.title} ${w}x$h: grab ${t1 - t0} ms, waited ${t2 - t1} ms, encode ${t3 - t2} ms, " +
+                            "${bytes?.size ?: 0} bytes" + if (uri == null) " (failed)" else "")
+                } catch (e: Throwable) {
+                    Log.w(TAG, "still ${fmt.title} ${w}x$h failed: $e")
+                }
+                done(uri != null, fmt, w, h, smaller)
+            }
+        }
+    }
+
+    private fun done(ok: Boolean, fmt: Formats.Still, w: Int, h: Int, smaller: Boolean) {
+        pending.decrementAndGet()
+        a.ui.post {
+            if (ok) saved++ else failed++
+            a.showToast(if (ok) "Still saved: ${fmt.title}, ${w}x$h" + (if (smaller) " (smaller while recording)" else "")
+            else "The ${fmt.title} still couldn't be made")
         }
     }
 
@@ -126,6 +156,15 @@ internal class Stills(private val a: CineActivity) {
 
     companion object {
         private const val TAG = "Reelmark"
+
+        /** Stills that may wait to be encoded at once: a few frames' memory (a 4K frame is 33 MB). */
+        const val QUEUE_MAX = 3
+
+        /** Whether another still may be grabbed while [pending] are being encoded (A4). Pure. */
+        fun queueAccepts(pending: Int) = pending < QUEUE_MAX
+
+        /** One encoder thread: stills are encoded one after another, never side by side. */
+        private val encodeWork = Executors.newSingleThreadExecutor { r -> Thread(r, "rm-still-encode").apply { priority = Thread.MIN_PRIORITY } }
 
         /** The most pixels a JPEG XL still taken during a take gets: libjxl needs about 25 bytes
          *  a pixel while encoding (a float copy and coefficient planes), so 4.2 MP stays within

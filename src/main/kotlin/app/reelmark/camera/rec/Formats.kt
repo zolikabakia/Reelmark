@@ -103,7 +103,10 @@ object Formats {
         // HLG that can't be recorded (no HLG lens, or the GPU refused its tag) falls back as the
         // recorder does on 10-bit surfaces: HEVC 10-bit where it takes the clip, so a refusal
         // never flips the screen's bit depth back and forth (#199, #213); then H.264
-        val order = listOf(wanted) + (if (wanted == VideoCodec.HDR_HLG) listOf(VideoCodec.HEVC10) else emptyList()) + VideoCodec.H264
+        // (an HEVC codec falls back to HEVC 8-bit before H.264: the real-phone run's 10-bit and
+        // HLG takes on a GPU with no 10-bit surfaces came out H.264, A2)
+        val order = listOf(wanted) + (if (wanted == VideoCodec.HDR_HLG) listOf(VideoCodec.HEVC10) else emptyList()) +
+                (if (wanted.mime == MIME_HEVC) listOf(VideoCodec.HEVC) else emptyList()) + VideoCodec.H264
         return order.firstOrNull { opts[it.key]?.available == true }
     }
 
@@ -112,7 +115,8 @@ object Formats {
      *  HLG falls back to HEVC 10-bit, never to H.264 (#199). */
     fun fallbacks(wanted: VideoCodec, pipelineTenBit: Boolean): List<VideoCodec> =
             if (pipelineTenBit) listOf(wanted, VideoCodec.HEVC10).filter { it.tenBit }.distinct()
-            else listOf(wanted, VideoCodec.H264).distinct()
+            // an 8-bit pipeline: HEVC 10-bit or HLG fall back to HEVC 8-bit, then H.264 (A2)
+            else (listOf(wanted) + (if (wanted.mime == MIME_HEVC) listOf(VideoCodec.HEVC) else emptyList()) + VideoCodec.H264).distinct()
 
     /** The proxy's codec: H.264, or HEVC 10-bit on a 10-bit pipeline where the encoder takes the
      *  proxy's size; null = no proxy here (#199). */

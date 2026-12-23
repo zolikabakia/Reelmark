@@ -88,7 +88,7 @@ internal class SelfTest(private val a: CineActivity, private val path: String) {
                             if (third)
                                 a.toggleRecording()
                         }
-                        later(2500) {
+                        later(2500) { afterStills(SystemClock.uptimeMillis() + 25_000) {
                             val clip = ClipNotes.lastClip()
                             val size = if (clip != null && clip != before) clipSizeAs(clip, "$path.png") else null
                             try {
@@ -115,15 +115,26 @@ internal class SelfTest(private val a: CineActivity, private val path: String) {
                                         .put("stills_failed", a.stills.failed - failedBefore)
                                         .put("still_format", Prefs.str(Prefs.STILL_FORMAT))
                                         .put("fps", Prefs.integer(Prefs.FPS))
+                                        // 0.4.0: the clip's shape, and the level as the app read it
+                                        .put("clip_shape", Prefs.str(Prefs.CLIP_SHAPE))
+                                        .put("level_roll", a.levelNow()?.first ?: JSONObject.NULL)
+                                        .put("level_tilt", a.levelNow()?.second ?: JSONObject.NULL)
                                 writeJson("$path.json", o)
                             } catch (e: Exception) {
                                 Log.e(TAG, "record test failed", e)
                             }
-                        }
+                        } }
                     }
                 }
             }
         }
+    }
+
+    /** Runs [then] once the take's stills are encoded and saved (A4: a HEIC or AVIF takes about
+     *  5 s on the test phone), or at [deadline]. */
+    private fun afterStills(deadline: Long, then: () -> Unit) {
+        if (a.stills.pendingCount() == 0 || SystemClock.uptimeMillis() > deadline) then()
+        else later(250) { afterStills(deadline, then) }
     }
 
     fun start() {
@@ -219,6 +230,7 @@ internal class SelfTest(private val a: CineActivity, private val path: String) {
         val before = ClipNotes.lastClip()
         later(1500) {   // give the recorder a moment to finish preparing
             a.toggleRecording()
+            val shapeAtPress = a.clipVertical()   // (kept for the whole take)
             later(2600) {
                 val rec = a.isRecording
                 val started = a.recorder.elapsedMs()
@@ -226,7 +238,7 @@ internal class SelfTest(private val a: CineActivity, private val path: String) {
                 later(2500) {
                     val clip = ClipNotes.lastClip()
                     val size = clipSizeAs(clip, "selftest_frame.png")
-                    val wide = !Prefs.bool(Prefs.VERTICAL)
+                    val wide = !shapeAtPress   // the shape the take was recorded in (ClipShape)
                     val shapeOk = size != null && (if (wide) size.matches(Regex("\\d+x\\d+")) && isWide(size) else !isWide(size))
                     val ok = rec && !a.isRecording && clip != null && clip != before && shapeOk
                     add("act", ok, "recorded " + started + " ms, clip " + size + " (" + (if (wide) "16:9 wanted" else "9:16 wanted") +
@@ -302,9 +314,12 @@ internal class SelfTest(private val a: CineActivity, private val path: String) {
                 pl.setColour(ColourPlan.Convert.NONE, invert, interp)
                 val inv = pl.grab(w, h, tex, true, true)
                 pl.setColour(ColourPlan.Convert.NONE, identity, interp)
-                // the live picture drifts (noise, exposure): each comparison takes its own plain grab
-                val before = pl.grab(w, h, tex, false, false)
-                val same = pl.grab(w, h, tex, true, true)
+                // the same frame without and with the identity LUT, in one GL task: the difference is
+                // the LUT's own precision, not the live picture's change between two grabs (A5: on
+                // the test phone's GPU two grabs of a dark, noisy picture differed by about 3-4)
+                val pair = pl.grabPairForTest(w, h, tex)
+                val before = pair?.first
+                val same = pair?.second
                 if (plain == null || inv == null || same == null || before == null) {
                     ok = false
                     continue

@@ -59,8 +59,11 @@ bash tools/phone-test.sh
 - Then leave the phone **unlocked, screen on, still** (on a table or tripod), pointed at something
   with detail and normal light. The run takes about 15 minutes: the self-test, one take per lens,
   every codec, the LUT modes, a take with the look in the proxy only (the clip stays RM Log, the
-  proxy carries RM Rich; both files are pulled), stills in every format during takes, a 60 s
-  take, and five cold starts.
+  proxy carries RM Rich; both files are pulled), stills in every format during takes, a 4K take,
+  a take kept landscape while the phone is upright (`clip_shape landscape`), a 60 s take, and
+  five cold starts. Since 0.4.0 the takes follow how the phone is held: on a table (flat) they
+  use the screen's orientation, and every take's JSON carries `clip_shape`, `level_roll` and
+  `level_tilt`.
 - Near the end it asks you to work three controls by hand, because no script can judge them:
   the torch (on, then off: does the light go out?), AE lock (on, move from a bright to a dark area,
   off: does the brightness follow again?) and Settings > Correct lens distortion (off and on).

@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.util.Log
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -94,13 +95,31 @@ internal class SettingsScreen(private val a: CineActivity) {
                 Formats.BITRATES.toTypedArray())
         choice("RECORDING", "Container", Prefs.CONTAINER)   // MP4; MOV greyed out with the reason
         action("RECORDING", "Key-frame interval: chosen by Android") { info("Key-frame interval", Formats.keyFrameNote) }
+        choice("RECORDING", "Picture style", Prefs.PICTURE_STYLE, PictureStyle.ALL.map { it.title }.toTypedArray(),
+                PictureStyle.ALL.map { it.key }.toTypedArray())
         choice("RECORDING", "Colour", Prefs.COLOR, arrayOf("Standard (Rec.709)", "Flat (for grading)"), arrayOf("rec709", "flat"))
         choice("RECORDING", "When frames drop", Prefs.DROP_ACTION, arrayOf("Show a warning", "Stop recording"), arrayOf("warn", "stop"))
         toggle("RECORDING", "Also record a small proxy copy", Prefs.PROXY)
 
-        toggle("CAMERA", "Record vertical video", Prefs.VERTICAL)
+        choice("CAMERA", "Clip shape", Prefs.CLIP_SHAPE, ClipShape.Mode.entries.map { it.title }.toTypedArray(),
+                ClipShape.Mode.entries.map { it.key }.toTypedArray())
         choice("CAMERA", "Record start / stop cue", Prefs.INDICATOR, arrayOf("None", "Beep", "Beep and screen flash"), arrayOf("none", "beep", "beep_flash"))
         toggle("CAMERA", "Volume keys start and stop recording", Prefs.VOLUME_RECORD)
+        choice("SCREEN", "Accent colour", Prefs.ACCENT_COLOR, Theme.ACCENTS.values.map { it.first }.toTypedArray(),
+                Theme.ACCENTS.keys.toTypedArray())
+        choice("SCREEN", "Overlay opacity", Prefs.OVERLAY_OPACITY, arrayOf("40%", "55%", "70%", "85%", "100%"),
+                arrayOf("40", "55", "70", "85", "100"))
+        choice("SCREEN", "Histogram", Prefs.HISTO_STYLE, arrayOf("Colour", "Brightness", "Outlines"), arrayOf("colour", "luma", "outline"))
+        choice("SCREEN", "Readouts shown", Prefs.READOUTS, arrayOf("All seven", "Exposure (shutter, ISO, white balance)",
+                "Minimal (frame rate, shutter, ISO)"), arrayOf("all", "exposure", "minimal"))
+        toggle("SCREEN", "Left-handed (controls on the left when sideways)", Prefs.LEFT_HANDED)
+        choice("CAMERA", "Level", Prefs.LEVEL_STYLE, Level.Style.entries.map { it.title }.toTypedArray(),
+                Level.Style.entries.map { it.key }.toTypedArray())
+        toggle("CAMERA", "Touch on the picture", Prefs.TOUCH_ON)
+        choice("CAMERA", "A tap on the picture", Prefs.TAP_ACTION, TouchRules.Tap.entries.map { it.title }.toTypedArray(),
+                TouchRules.Tap.entries.map { it.key }.toTypedArray())
+        choice("CAMERA", "A long press on the picture", Prefs.HOLD_ACTION, TouchRules.Hold.entries.map { it.title }.toTypedArray(),
+                TouchRules.Hold.entries.map { it.key }.toTypedArray())
         toggle("CAMERA", "Hold white balance while recording", Prefs.LOCK_WB_REC)
         choice("CAMERA", "Show shutter as", Prefs.SHUTTER_ANGLE, arrayOf("Speed (1/50)", "Angle (180°)"), arrayOf("false", "true"))
         choice("CAMERA", "Anti-flicker", Prefs.ANTIFLICKER, arrayOf("Auto", "Off", "50 Hz", "60 Hz"), arrayOf("auto", "off", "50", "60"))
@@ -154,6 +173,8 @@ internal class SettingsScreen(private val a: CineActivity) {
 
         action("PRESETS", "Save these settings as a preset", ::savePreset)
         action("PRESETS", "Load a preset", ::loadPreset)
+        action("PRESETS", "Delete a preset", ::deletePreset)
+        action("PRESETS", "Restore the shipped presets", ::restoreShipped)
 
         action("RESET", "Reset all settings", ::confirmReset)
 
@@ -223,6 +244,9 @@ internal class SettingsScreen(private val a: CineActivity) {
     }
 
     /** Close an open choice page; false when none was open. */
+    /** Whether a choice or sub page is open (the back gesture closes it first, B9). */
+    fun hasPage() = page != null
+
     fun back(): Boolean {
         val p = page ?: return false
         pageUp?.let { up ->
@@ -322,7 +346,7 @@ internal class SettingsScreen(private val a: CineActivity) {
                 }
             }
             Prefs.QUALITY -> {
-                names.add("Best available")
+                names.add("Default (1080p where offered)")   // what the engine picks when none is chosen
                 try {
                     for (q in a.preview.getSupportedVideoQuality(Prefs.integer(Prefs.FPS).toString())) {
                         ids.add(q)
@@ -433,7 +457,23 @@ internal class SettingsScreen(private val a: CineActivity) {
                 a.preview.reopenCamera()
             }
             Prefs.CODEC -> a.codecChanged()   // 8 <-> 10 bits rebuilds the GL surfaces; HLG changes the session
-            Prefs.VERTICAL, Prefs.PROXY, Prefs.SAMPLE_RATE, Prefs.BITRATE -> a.prepareRecorder()
+            Prefs.CLIP_SHAPE -> a.clipShapeChanged()   // the picture and the next clip take the new shape
+            Prefs.PICTURE_STYLE -> PictureStyle.of(Prefs.str(Prefs.PICTURE_STYLE))?.let { style ->
+                // the style's parts, set together; the camera reopens for its curve (D)
+                val codecBefore = Prefs.str(Prefs.CODEC)
+                val e = Prefs.edit()
+                for ((k, v) in PictureStyle.settings(style)) e.putString(k, v)
+                e.apply()
+                a.colour.refresh()
+                a.applyRequestKeys()
+                if (Prefs.str(Prefs.CODEC) != codecBefore) a.codecChanged() else a.preview.reopenCamera()
+            }
+            Prefs.ACCENT_COLOR, Prefs.OVERLAY_OPACITY -> a.recreate()   // every view takes the new look
+            Prefs.HISTO_STYLE, Prefs.READOUTS, Prefs.LEFT_HANDED -> {
+                a.refreshAll()
+                a.relayout()
+            }
+            Prefs.PROXY, Prefs.SAMPLE_RATE, Prefs.BITRATE -> a.prepareRecorder()
             Prefs.COLOUR_MODE, Prefs.LUT, Prefs.LUT_INTERP, Prefs.LUT_MEASURE, Prefs.LOOK_IN_PROXY -> {
                 if (key == Prefs.LUT) a.colour.retryIfFailed(Prefs.str(Prefs.LUT))   // (#200)
                 a.colour.refresh()
@@ -461,7 +501,11 @@ internal class SettingsScreen(private val a: CineActivity) {
                 a.restartAudio()   // the meter listens with the new input (#50)
             }
             Prefs.METER, Prefs.SHOW_METERS -> a.restartAudio()
-            Prefs.LOCK_ORIENT -> applyOrientationLock(a)
+            Prefs.LOCK_ORIENT -> {
+                // the orientation the screen has now is the one kept (B8)
+                if (Prefs.bool(Prefs.LOCK_ORIENT)) Prefs.put(Prefs.LOCK_ORIENT_ROT, a.display?.rotation ?: 0)
+                applyOrientationLock(a)
+            }
             Prefs.FLIP, Prefs.MIRROR_FRONT -> applyPreviewTransform(a)
             Prefs.INDICATOR -> a.updateTone()   // a beep chosen now sounds at the next press (#86)
         }
@@ -635,6 +679,38 @@ internal class SettingsScreen(private val a: CineActivity) {
                     }
                 }
                 .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun deletePreset() {
+        try {
+            val all = JSONObject(Prefs.str(Prefs.PRESETS))
+            val names = all.keys().asSequence().toList()
+            if (names.isEmpty()) {
+                a.showToast("No presets saved")
+                return
+            }
+            dialog().setTitle("Delete preset")
+                    .setItems(names.toTypedArray()) { _, which ->
+                        all.remove(names[which])
+                        Prefs.put(Prefs.PRESETS, all.toString())
+                        a.showToast("Preset deleted: " + names[which])
+                    }
+                    .setNegativeButton("Cancel", null).show()
+        } catch (_: Exception) {
+            a.showToast("Could not read presets")
+        }
+    }
+
+    /** The presets that come with Reelmark, back where deleted; the person's own stay (D). */
+    private fun restoreShipped() {
+        val all = try {
+            JSONObject(Prefs.str(Prefs.PRESETS))
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        val n = ShippedPresets.addMissing(all)
+        Prefs.put(Prefs.PRESETS, all.toString())
+        a.showToast(if (n == 0) "The shipped presets are all there" else "$n shipped preset${if (n == 1) "" else "s"} restored")
     }
 
     private fun loadPreset() {
@@ -918,9 +994,20 @@ internal class SettingsScreen(private val a: CineActivity) {
             return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
         }
 
+        /** The lock keeps the orientation the screen had when it was turned on, also after a
+         *  restart (B8: 'locked' alone took whatever orientation the app happened to start in). */
         fun applyOrientationLock(a: CineActivity) {
-            a.requestedOrientation = if (Prefs.bool(Prefs.LOCK_ORIENT)) ActivityInfo.SCREEN_ORIENTATION_LOCKED
+            a.requestedOrientation = if (Prefs.bool(Prefs.LOCK_ORIENT)) lockedOrientation(Prefs.integer(Prefs.LOCK_ORIENT_ROT))
             else ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+            Log.i("Reelmark", "orientation lock " + if (Prefs.bool(Prefs.LOCK_ORIENT)) "on: rotation ${Prefs.integer(Prefs.LOCK_ORIENT_ROT) * 90}" else "off")
+        }
+
+        /** The screen orientation that keeps display rotation [rotation] (0-3). Pure. */
+        fun lockedOrientation(rotation: Int): Int = when (rotation) {
+            1 -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            2 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+            3 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
 
         /** Upside-down picture for inverting lens adapters; front camera shown unmirrored if asked. */

@@ -142,8 +142,10 @@ pull_proxy() {  # name: copy the proxy of the take rec-<name> made (Movies/Reelm
 
 # Every take starts from the same everyday settings, then adds its own (#220): record-test settings
 # stay saved, so without this a 60 fps or vertical take would leak into the takes after it.
+# (0.4.0: the clip's shape follows how the phone is held, and the size is 1080p; older APKs ignore
+# clip_shape and resolution)
 BASE=(--es codec hevc --es colour_mode none --es lut b:rm709 --ez proxy false --ez look_in_proxy true
-      --ez vertical false --ei fps 24 --es still_format jpeg)
+      --ez vertical false --es clip_shape auto --es resolution 1080 --ei fps 24 --es still_format jpeg)
 
 rec() {  # name lens hold_ms [extras...]: one take with the given settings
   local name=$1 lens=$2 hold=$3; shift 3
@@ -211,6 +213,10 @@ rec proxy-look  "$MAIN" 6000 --es codec hevc --es colour_mode log --es lut b:rmr
 pull_proxy rec-proxy-look
 rec fps60       "$MAIN" 4000 --es codec hevc --es colour_mode none --ei fps 60
 rec vertical    "$MAIN" 4000 --es codec hevc --es colour_mode none --ez vertical true
+# 0.4.0: 4K where the phone has it (by its short side), and a landscape clip while the phone is
+# upright or flat: the 16:9 part of the upright picture, recorded at that size, never scaled up
+rec 4k          "$MAIN" 4000 --es codec hevc --es colour_mode none --es resolution 2160
+rec landscape-upright "$MAIN" 4000 --es codec hevc --es colour_mode none --es clip_shape landscape
 
 say "Stills during a take (10 s, 3 stills each)"
 for f in jpeg heic avif png webp jxl dng; do

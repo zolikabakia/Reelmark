@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -26,9 +27,13 @@
 
         <!-- Rotation is handled in code (configChanges) so the camera keeps running and the
              layout swaps between portrait and landscape without restarting the activity.
-             A density change is not in the list: Android rebuilds the screen at the new size (#45). -->
+             A density change is not in the list: Android rebuilds the screen at the new size (#45).
+             enableOnBackInvokedCallback is read on Android 13+ only (the back gesture, #266);
+             older phones ignore it and use onBackPressed, which does the same steps. -->
         <activity
             android:name="app.reelmark.camera.CineActivity"
+            android:enableOnBackInvokedCallback="true"
+            tools:ignore="UnusedAttribute"
             android:exported="true"
             android:launchMode="singleTask"
             android:screenOrientation="fullUser"

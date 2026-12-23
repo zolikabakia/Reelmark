@@ -54,7 +54,7 @@ The app needs Android 11 (API 30) or newer.
 ## Tests and checks
 
 ```
-gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 170): clip notes (incl. the move out of the
+gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 184): clip notes (incl. the move out of the
                             settings file and one save per burst), presets and lens limits, frame
                             watch, audio meter (incl. who releases the microphone), orientation,
                             lens rules (frame rates, correction, listing, LEGACY stream cap),
@@ -68,7 +68,12 @@ gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 170): clip notes (i
                             limits, the 8/10-bit rule, time left, frame-rate clamp and fallback,
                             multi-lens capabilities and the shipped licence texts (FormatsCapsTest);
                             review-cycle tests (Cycle6Test ... Cycle13Test: the HLG fallback, the
-                            take's real proxy, taps during a set-up, face boxes, the codec wait), Look in proxy (ProxyLookTest)
+                            take's real proxy, taps during a set-up, face boxes, the codec wait), Look in proxy (ProxyLookTest);
+                            0.4.0 (Release040Test): the clip shape and full-frame size, the HEVC
+                            8-bit fallback, frame rate while reopening, the landscape record
+                            slots, orientation lock, back steps, tap and long press, the level,
+                            resolution names, the stills queue, the screen's look, looks, picture
+                            styles and shipped presets
 gradlew lintDebug           lint; fails the build on any new error, and a call newer than
                             Android 11 (NewApi) is always one. Release builds run it too.
 ```
@@ -80,7 +85,7 @@ real ones. Each test written for a fix was checked to fail with that fix reverte
 `lint-baseline.xml` lists the 32 lint warnings that came with the Open Camera engine and the build
 setup; they are known and don't fail the build. It holds nothing of Reelmark's own code, manifest
 or resources (`grep -cE 'app/reelmark|AndroidManifest|ic_flash|mipmap' lint-baseline.xml` is 0):
-Reelmark's few deliberate exceptions are in `lint.xml`, each with its reason. Fix any other finding rather than adding it to either file.
+Reelmark's few deliberate exceptions are in `lint.xml`, each with its reason (one more sits in the manifest: `enableOnBackInvokedCallback`, read only from Android 13, with the reason beside it). Fix any other finding rather than adding it to either file.
 
 ## Install and run on the emulator
 
@@ -146,7 +151,9 @@ too), `start`, `stop`, `top`, `sh`. `tools/step.py` does one tap + screenshot + 
 several screenshots for comparison. Screenshots are full device resolution (2160x3840).
 
 - `tools/rectest.py <name> [lens] [out] [am extras]`: starts Reelmark with `--es record_test
-  <name>` (optionally `--ei lens N` or `--ez main_lens true` (the main back lens, role W or nearest
+  <name>` (optionally `--es clip_shape auto|landscape|vertical` (0.4.0: the clip's shape; `--ez
+  vertical true` still means always vertical), `--es resolution 2160|1080|720` (0.4.0: the size by
+  its short side, where the lens has it), `--ei lens N` or `--ez main_lens true` (the main back lens, role W or nearest
   26 mm, whatever its index on the phone, #240), `--ez vertical true`, `--ez proxy true`, `--ez look_in_proxy true|false` (#212), `--ez flip true`,
   `--ez mirror false`, `--ei fps N`, `--es audio_src none|camcorder|mic|unprocessed`,
   `--el hold_ms N` (take length, default 2500)), records,

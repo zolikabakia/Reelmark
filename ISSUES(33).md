@@ -11,9 +11,9 @@ themselves; a separate review or the person checks the proof and moves it.
 
 | | Count |
 |---|---|
-| Open | 13 |
+| Open | 9 |
 | Fixed in part | 9 |
-| Fixed, not yet verified by a separate check | 11 |
+| Fixed, not yet verified by a separate check | 15 |
 | Total here | 33 |
 
 Review cycle 1 (2026-12-22, four medium-depth reviews of Reelmark's own code, its engine changes, tools and build; see [REVIEW.md](REVIEW.md)) added #27-#74: 4 High, 19 Medium, 25 Low.
@@ -116,10 +116,10 @@ Look in proxy (2026-12-23, the person's request): the main clip keeps the log wh
 | 215 | Colour | The press rule and the notes go by the Proxy setting, not by whether the take really has a proxy (Low). Found 2026-12-23, review cycle 9. | Open |
 | 216 | Tools | A test carried into the rebuilt screen loses its hold time, stills and hooks (Low). Found 2026-12-23, review cycle 9. | Open |
 | 217 | Speed | With a 10-bit codec saved, the first prepare builds the encoder list on the UI thread (Low). Found 2026-12-23, review cycle 9. | Open |
-| 218 | Tools | phone-test.sh never finds the self-test result and waits 4 minutes for nothing (Medium). Found 2026-12-23, review cycle 9. | Open |
-| 219 | Tools | phone-test.sh carries on after a failed install and tests the old app, or nothing (Medium). Found 2026-12-23, review cycle 9. | Open |
-| 220 | Tools | phone-test.sh takes leak their settings into later takes (stills and the 60 s take run at 60 fps, vertical, with the proxy) (Medium). Found 2026-12-23, review cycle 9. | Open |
-| 221 | Tools | The phone test can't show AE lock, torch or lens correction, which the issue list waits on (Low). Found 2026-12-23, review cycle 9. | Open |
+| 218 | Tools | phone-test.sh never finds the self-test result and waits 4 minutes for nothing (Medium). Found 2026-12-23, review cycle 9. | Fixed 2026-12-23 (outside the builder, since the person is about to run the script): each run passes self_test 'selftest_<time>.json' and saves it as selftest.json. To verify: Emulator dry run 2026-12-23 07:01-07:27 (local debug APK, extra offline adb entry present): selftest.json with all 10 steps passed. |
+| 219 | Tools | phone-test.sh carries on after a failed install and tests the old app, or nothing (Medium). Found 2026-12-23, review cycle 9. | Fixed 2026-12-23 (outside the builder, since the person is about to run the script): the install's own output must contain Success, otherwise the script stops with the uninstall hint (set -o pipefail as well). To verify: code read; a mismatched-key install on a phone shows the hint. |
+| 220 | Tools | phone-test.sh takes leak their settings into later takes (stills and the 60 s take run at 60 fps, vertical, with the proxy) (Medium). Found 2026-12-23, review cycle 9. | Fixed 2026-12-23 (outside the builder, since the person is about to run the script): every take starts from one baseline (codec hevc, colour none, LUT b:rm709, proxy off, look in proxy on, landscape, 24 fps, JPEG) plus its own extras; the end puts the same defaults back, and the doc says so. To verify: Emulator dry run 2026-12-23 07:01-07:27 (local debug APK, extra offline adb entry present): after fps60 and vertical, rec-stills-*.json and rec-long60.json show 1280x720 at 24 fps. |
+| 221 | Tools | The phone test can't show AE lock, torch or lens correction, which the issue list waits on (Low). Found 2026-12-23, review cycle 9. | Fixed 2026-12-23 (outside the builder, since the person is about to run the script): a guided by-hand step (torch, AE lock, lens correction) saves by-hand.txt and controls-log.txt; Reelmark's log is captured for the whole run; adb is pinned to the one phone (ANDROID_SERIAL), with time limits on the final calls; the doc notes ffmpeg-free and HEVC. To verify: Emulator dry run 2026-12-23 07:01-07:27 (local debug APK, extra offline adb entry present): by-hand.txt and controls-log.txt written, the run finished and made its archive. The real torch, AE lock and lens-correction answers come with the first phone run. |
 | 222 | Tests | #210's unit test can't fail without its fix (Low). Found 2026-12-23, review cycle 9. | Open |
 
 ## Reference folder
@@ -356,41 +356,49 @@ Back key leaves the app.
 
 **Fix:** Have rm-codecs build the encoder cache too; while it is null use the saved per-codec decision and check again next prepare (or decide on the recorder thread and post the rebuild). **Test:** Cold starts with --es codec hevc10 vs h264: camera-ready within noise and no 'codec list built on thread main' line.
 
-### - [ ] 218. phone-test.sh never finds the self-test result and waits 4 minutes for nothing (Medium)
+### - [x] 218. phone-test.sh never finds the self-test result and waits 4 minutes for nothing (Medium)
 
-- **Status:** Open
+- **Status:** Fixed 2026-12-23: each run passes self_test 'selftest_<time>.json' and saves it as selftest.json.
 - **Found:** 2026-12-23, review cycle 9
 
 `tools/phone-test.sh:84-85; SelfTest.kt:435`: The script passes self_test 'selftest' and waits for selftest.json, but SelfTest writes exactly the name given (no extension), so the archive never has the self-test; a fixed name also lets a second run pull the previous result, and firstRunOf ignores a name used within the last 20 tests.
 
 **Fix:** Use a fresh name with .json per run and save it as selftest.json in the archive. **Test:** Two runs in a row each produce a selftest.json with that run's steps and no '(no result for selftest)'.
 
-### - [ ] 219. phone-test.sh carries on after a failed install and tests the old app, or nothing (Medium)
+**To verify:** Emulator dry run 2026-12-23 07:01-07:27 (local debug APK, extra offline adb entry present): selftest.json with all 10 steps passed.
 
-- **Status:** Open
+### - [x] 219. phone-test.sh carries on after a failed install and tests the old app, or nothing (Medium)
+
+- **Status:** Fixed 2026-12-23: the install's own output must contain Success, otherwise the script stops with the uninstall hint (set -o pipefail as well).
 - **Found:** 2026-12-23, review cycle 9
 
 `tools/phone-test.sh:42-43`: The install's status comes from tee (no pipefail), so INSTALL_FAILED_UPDATE_INCOMPATIBLE (a locally built Reelmark on the phone) never shows the uninstall hint and the run tests the old build; with no Reelmark at all every step times out for ~30 minutes.
 
 **Fix:** Check the install's own output for Success and stop with the hint otherwise; compare the installed versionName with the APK's. **Test:** Install a build signed with another key, run the script: it stops at once with the uninstall hint.
 
-### - [ ] 220. phone-test.sh takes leak their settings into later takes (stills and the 60 s take run at 60 fps, vertical, with the proxy) (Medium)
+**To verify:** code read; a mismatched-key install on a phone shows the hint.
 
-- **Status:** Open
+### - [x] 220. phone-test.sh takes leak their settings into later takes (stills and the 60 s take run at 60 fps, vertical, with the proxy) (Medium)
+
+- **Status:** Fixed 2026-12-23: every take starts from one baseline (codec hevc, colour none, LUT b:rm709, proxy off, look in proxy on, landscape, 24 fps, JPEG) plus its own extras; the end puts the same defaults back, and the doc says so.
 - **Found:** 2026-12-23, review cycle 9
 
 `tools/phone-test.sh:157-174; CineActivity.kt:423-437`: Record-test settings stay saved and each take sets only its own extras, so after fps60, vertical and proxy-look the stills takes and long60 inherit 60 fps, vertical and proxy; the lens-list takes use whatever was saved, and the final reset leaves LUT, colour mode and look-in-proxy changed, while the doc says nothing changes.
 
 **Fix:** Pass the full baseline (codec, colour_mode, lut, proxy, look_in_proxy, vertical, fps, still_format) on every take plus its overrides; reset all of them at the end and say in the doc that Reelmark's own settings are reset to defaults. **Test:** After a run rec-stills-jpeg.json and rec-long60.json show fps 24 and landscape frames.
 
-### - [ ] 221. The phone test can't show AE lock, torch or lens correction, which the issue list waits on (Low)
+**To verify:** Emulator dry run 2026-12-23 07:01-07:27 (local debug APK, extra offline adb entry present): after fps60 and vertical, rec-stills-*.json and rec-long60.json show 1280x720 at 24 fps.
 
-- **Status:** Open
+### - [x] 221. The phone test can't show AE lock, torch or lens correction, which the issue list waits on (Low)
+
+- **Status:** Fixed 2026-12-23: a guided by-hand step (torch, AE lock, lens correction) saves by-hand.txt and controls-log.txt; Reelmark's log is captured for the whole run; adb is pinned to the one phone (ANDROID_SERIAL), with time limits on the final calls; the doc notes ffmpeg-free and HEVC.
 - **Found:** 2026-12-23, review cycle 9
 
 `tools/phone-test.sh; docs/PHONE-TESTING.md:3-5`: There is no step or hook for the torch, AE lock or distortion correction, so #3, #25 and #165 stay unverified after a phone run although the doc lists them; ffmpeg-free may also lack an HEVC decoder for the frame grabs.
 
 **Fix:** Add a guided manual step (torch on/off, AE lock on/off with Enter between) and grep logcat for the keys given back and distortionCorrection; note RPM Fusion's ffmpeg if HEVC decoding is missing. **Test:** A phone run whose logcat-reelmark.txt shows flash.mode and aeLock given back, and the distortion mode on a lens that lists it.
+
+**To verify:** Emulator dry run 2026-12-23 07:01-07:27 (local debug APK, extra offline adb entry present): by-hand.txt and controls-log.txt written, the run finished and made its archive. The real torch, AE lock and lens-correction answers come with the first phone run.
 
 ### - [ ] 222. #210's unit test can't fail without its fix (Low)
 

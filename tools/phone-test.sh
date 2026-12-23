@@ -224,10 +224,11 @@ adb shell dumpsys gfxinfo $PKG > "$OUT/gfxinfo.txt" 2>&1
 
 # ---- 8. logs and the archive ----------------------------------------------------------------------
 kill $LOGCAT_PID 2>/dev/null; wait $LOGCAT_PID 2>/dev/null
-adb logcat -d > "$OUT/logcat-full.txt" 2>&1
+# time limits here: a phone that stopped answering must not keep the archive from being made
+timeout 60 adb logcat -d > "$OUT/logcat-full.txt" 2>&1
 # the lines the real-phone checks look for (#165 keys given back, #3 lens correction)
 grep -E "given back|request keys|distortion|aeLock|flash" "$OUT/logcat-reelmark.txt" > "$OUT/controls-log.txt" 2>/dev/null || true
-adb shell am force-stop $PKG
+timeout 20 adb shell am force-stop $PKG
 # the clips can be big: keep their ffprobe text and drop the video unless REELMARK_KEEP_CLIPS=1
 if [ "${REELMARK_KEEP_CLIPS:-0}" != "1" ]; then rm -f "$OUT"/clips/*.mp4; fi
 tar -czf "phone-results/$STAMP.tar.gz" -C phone-results "$STAMP"

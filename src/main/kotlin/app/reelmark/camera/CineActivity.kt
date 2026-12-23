@@ -78,6 +78,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private lateinit var meters: Hud.Meters
     private lateinit var storage: Hud.Storage
     private lateinit var record: Hud.RecordButton
+    private lateinit var rotateBtn: Hud.RoundButton
+    private lateinit var hideBtn: Hud.RoundButton
+    private lateinit var pauseBtn: Hud.RoundButton
     private lateinit var tools: Hud.IconBar
     internal lateinit var tabs: Hud.TabBar
     private lateinit var battery: TextView
@@ -192,6 +195,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private var recordTestPath: String? = null
     private var photoTestPath: String? = null
     internal var testHoldMs = 2500L
+    /** Record test: a pause this long a third of the way into the take (0.5.1). */
+    internal var testPauseMs = 0L
     internal var testDoublePress = false
     internal var testProxyOnAtPress = false
     internal var testProxyRace = false
@@ -315,9 +320,23 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
         if (!hasCameraPermission() || !Prefs.bool(Prefs.ONBOARDED))
             showOnboarding()
-        Prefs.put(Prefs.TORCH, false)   // the torch never comes back on by itself at start
+        // the torch, the AE lock and a long press's AE/AF lock never come back by themselves at
+        // start (0.5.1, real-phone run 2: a lock kept every later take dark)
+        StartRules.clearLocks().takeIf { it.isNotEmpty() }?.let { Log.i(TAG, "cleared at start: ${it.joinToString()}") }
         colour.refresh()
         refreshAll()
+        // back to the tab a rebuild left (0.5.1)
+        savedInstanceState?.let { st ->
+            val t = st.getInt(STATE_TAB, TAB_CAMERA)
+            if (t != TAB_CAMERA) {
+                showTab(t)
+                if (t == TAB_SETTINGS) settings?.let {
+                    it.panelShown = SettingsScreen.Panel.entries.getOrElse(st.getInt(STATE_SETTINGS_PANEL, 0)) { SettingsScreen.Panel.VIDEO }
+                    it.scrollY = st.getInt(STATE_SETTINGS_Y, 0)
+                }
+                Log.i(TAG, "screen rebuilt: back to tab $t")
+            }
+        }
     }
 
     /** Whether the pipeline was built with 10-bit surfaces (see onCreate). */
@@ -488,7 +507,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // A test name runs once: Recents can replay the launch that started a test without any
         // flag saying so (under 'Don't keep activities', #137), so a name already run is ignored.
         // rectest.py and the launcher give every run a new name.
-        val testName = intent?.run { getStringExtra("record_test") ?: getStringExtra("self_test") ?: getStringExtra("photo_test") ?: getStringExtra("screenshot") }
+        val testName = intent?.run { getStringExtra("record_test") ?: getStringExtra("self_test") ?: getStringExtra("photo_test") ?: getStringExtra("screen_tour") ?: getStringExtra("screenshot") }
         val replay = testName != null && !firstRunOf(testName)
         if (replay)
             Log.i(TAG, "test '$testName' already ran: this launch is a replay, ignored")
@@ -522,6 +541,19 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         selfTestPath = plainName(intent.getStringExtra("self_test"))
         recordTestPath = plainName(intent.getStringExtra("record_test"))
         photoTestPath = plainName(intent.getStringExtra("photo_test"))
+        // the screen tour (0.5.1): every screen and main panel, a screenshot each
+        tourTag = plainName(intent.getStringExtra("screen_tour"))
+        // the rotate button's choice for the run (-1: follow the phone)
+        if (intent.hasExtra("rotate_to")) Prefs.put(Prefs.ROTATE_TO, intent.getIntExtra("rotate_to", -1))
+        // any test: exposure, white balance and focus automatic and no lock (phone-test's
+        // baseline before every take, 0.5.1: a long press's lock kept run 2's takes dark)
+        if (intent.getBooleanExtra("exposure_auto", false)) {
+            Prefs.edit().putBoolean(Prefs.ISO_AUTO, true).putBoolean(Prefs.SHUTTER_AUTO, true).putBoolean(Prefs.WB_AUTO, true)
+                    .putBoolean(Prefs.FOCUS_AUTO, true).putInt(Prefs.EV, 0).putBoolean(Prefs.AE_LOCK, false)
+                    .putBoolean(Prefs.AEAF_LOCKED, false).putBoolean(Prefs.ISO_LOCK, false).putBoolean(Prefs.SHUTTER_LOCK, false)
+                    .putBoolean(Prefs.WB_LOCK, false).putString(Prefs.CAM_SLOT, "").apply()
+            Log.i(TAG, "test: exposure, white balance and focus automatic, no lock")
+        }
         // any test: the mode to start in (photo | video), and the Photo mode's settings (#273)
         intent.getStringExtra("capture_mode")?.let { ModeSettings.switchTo(ModeSettings.Mode.of(it)) }
         if (photoTestPath != null) with(intent) {
@@ -577,6 +609,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             FramePipeline.badShaderForTest = getBooleanExtra("bad_shader", false)
             FramePipeline.delayForTestMs = getLongExtra("gl_delay_ms", 0)
             CameraController2.test_no_extra = getBooleanExtra("no_surface", false)
+            // the phone taken to be held this way (90: sideways), lying on a table (0.5.1)
+            testOrientation = getIntExtra("test_orientation", -1)
             // every take straight from the camera, whatever the codec (#261's path on the emulator)
             directForTest = getBooleanExtra("direct", false)
             // a timelapse: seconds between frames (timelapse video)
@@ -608,6 +642,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 ClipRecorder.hlgPrepareFailOnceForTest = true
             }
             testHoldMs = getLongExtra("hold_ms", 2500)
+            testPauseMs = getLongExtra("pause_ms", 0)   // 0.5.1
             testDoublePress = getBooleanExtra("double_press", false)
             testProxyOnAtPress = getBooleanExtra("proxy_on_at_press", false)   // #230
             testProxyRace = getBooleanExtra("proxy_race", false)   // #236
@@ -657,6 +692,18 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }
         root.addView(tools)
         root.addView(record)
+
+        // 0.5.1: turn Reelmark without the system's auto-rotate; hide or show the controls; pause
+        rotateBtn = Hud.RoundButton(this, Icons.ROTATE, "Turn the screen")
+        rotateBtn.setOnClickListener { rotateNext() }
+        hideBtn = Hud.RoundButton(this, Icons.EYE_OFF, "Hide the controls")
+        hideBtn.setOnClickListener { toggleCleanUi() }
+        pauseBtn = Hud.RoundButton(this, Icons.PAUSE, "Pause the take")
+        pauseBtn.setOnClickListener { if (recorder.isPaused) recorder.resume() else recorder.pause() }
+        pauseBtn.visibility = View.GONE
+        root.addView(rotateBtn)
+        root.addView(hideBtn)
+        root.addView(pauseBtn)
 
         panel = ControlPanel(this)
         root.addView(panel.view())
@@ -714,10 +761,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         refreshReadouts()
     }
 
-    private fun applySystemBars() {
+    internal fun applySystemBars() {
         val c = window.insetsController ?: return
         c.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        c.hide(WindowInsets.Type.navigationBars())
+        // the navigation bar stays (0.5.1): hidden, the first swipe from the edge only brings it
+        // back, so the back gesture worked only at the second try; hiding it is a setting
+        if (Prefs.bool(Prefs.HIDE_NAV)) c.hide(WindowInsets.Type.navigationBars()) else c.show(WindowInsets.Type.navigationBars())
         if (landscape) c.hide(WindowInsets.Type.statusBars()) else c.show(WindowInsets.Type.statusBars())
     }
 
@@ -767,6 +816,17 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 lastRotation = r
                 keepPictureUpright()
             }
+        }
+    }
+
+    /** A rebuild of the screen (a new accent colour or overlay opacity, a density change) comes back
+     *  to the tab that was open, Settings at the same place (0.5.1: an accent change left Settings). */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(STATE_TAB, tab)
+        settings?.let {
+            outState.putInt(STATE_SETTINGS_Y, it.scrollY)
+            outState.putInt(STATE_SETTINGS_PANEL, it.panelShown.ordinal)
         }
     }
 
@@ -1041,6 +1101,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             showToast("Stop recording first")
             return
         }
+        val wasTab = tab
         tab = t
         tabs.setCurrent(tabBar(t, photo.on))
         // Back on the camera: a reopen asked for from another tab (Reset, a preset, a resolution
@@ -1068,6 +1129,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 root.addView(it.view(), root.indexOfChild(tabs))
                 settings = it
             }
+            // the panel of the mode in use, when Settings is opened (0.5.1)
+            if (wasTab != TAB_SETTINGS) s.openFor(photo.on)
             s.view().visibility = View.VISIBLE
             s.refresh()
         } else {
@@ -1075,6 +1138,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }
         root.requestLayout()
         refreshAccessibilityCover()
+        refreshButtons()
     }
 
     /** The views hidden from TalkBack while another screen covers them, and how each was (#250). */
@@ -1137,7 +1201,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }
     }
 
-    private fun anyMonitorToolOn() = ControlPanel.TOOL_KEYS.any { Prefs.bool(it) }
+    // the level is on by default: it doesn't light the tools icon by itself
+    private fun anyMonitorToolOn() = ControlPanel.TOOL_KEYS.any { it != Prefs.LEVEL_ON && Prefs.bool(it) }
 
     /** The tools shown, by mode and orientation (#273). */
     private fun toolOrder(): IntArray = toolOrderFor(photo.on, landscape)
@@ -1376,11 +1441,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             panel.refresh()
         // the controls hidden by a touch action show only the picture, the button and the tabs (0.5.0)
         val camera = tab == TAB_CAMERA && !cleanUi
-        histogram.visibility = visibleIf(Prefs.bool(Prefs.SHOW_HISTOGRAM) && camera)
-        // the Photo mode has no sound, timecode or recording time (#273)
-        meters.visibility = visibleIf(Prefs.bool(Prefs.SHOW_METERS) && camera && !photo.on)
+        val rec = isRecording
+        // upright, the pause button takes the histogram's place during a take (0.5.1)
+        histogram.visibility = visibleIf(Prefs.bool(Prefs.SHOW_HISTOGRAM) && camera && !(rec && !landscape))
+        // the Photo mode has no sound, timecode or recording time (#273); hidden controls leave the
+        // timecode and the meters while recording (0.5.1)
+        meters.visibility = visibleIf(Prefs.bool(Prefs.SHOW_METERS) && tab == TAB_CAMERA && (!cleanUi || rec) && !photo.on)
         storage.visibility = visibleIf(Prefs.bool(Prefs.SHOW_STORAGE) && camera && !photo.on)
-        timecode.visibility = if (photo.on || cleanUi) View.INVISIBLE else View.VISIBLE
+        timecode.visibility = if (photo.on || (cleanUi && !rec)) View.INVISIBLE else View.VISIBLE
         for (v in arrayOf<View>(readouts, tools))
             v.visibility = if (cleanUi) View.INVISIBLE else View.VISIBLE
         readoutsRight.visibility = if (landscape && !cleanUi) View.VISIBLE else View.GONE
@@ -1389,6 +1457,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         battery.visibility = visibleIf(Prefs.bool(Prefs.SHOW_BATTERY) && !cleanUi)
         meters.setReference(if (Prefs.str(Prefs.METER).endsWith("20")) -20 else -18)
         applyAnalysis()
+        refreshButtons()
         root.requestLayout()
     }
 
@@ -1426,12 +1495,19 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private var recordingVertical: Boolean? = null
 
     /** Whether the phone is held upright now (the motion sensor, else the screen). */
-    internal fun heldUpright() = ClipShape.heldUpright(deviceOrientation, landscape)
+    internal fun heldUpright() = ClipShape.heldUpright(effectiveOrientation(), landscape)
+
+    /** How the phone counts as held (0.5.1): the rotate button's choice, a test's, else the motion sensor. */
+    internal fun effectiveOrientation() = ClipShape.effectiveDeg(Prefs.integer(Prefs.ROTATE_TO), testOrientation, deviceOrientation)
+
+    /** Debug test hook (test_orientation): the phone taken to be held this way (90: sideways), so a
+     *  phone lying on a table records a sideways take (phone-test, 0.5.1). */
+    private var testOrientation = -1
 
     /** Whether the clip is vertical (9:16): Settings > Clip shape, by default as the phone is
      *  held (the real-phone run's highest finding); a take keeps the shape it started with. */
     internal fun clipVertical(): Boolean = recordingVertical
-            ?: ClipShape.vertical(ClipShape.Mode.of(Prefs.str(Prefs.CLIP_SHAPE)), deviceOrientation, landscape)
+            ?: ClipShape.vertical(ClipShape.Mode.of(Prefs.str(Prefs.CLIP_SHAPE)), effectiveOrientation(), landscape)
 
     /** The picture box stands upright: a vertical clip, or in Photo the phone held upright (#273). */
     internal fun frameVertical(): Boolean = if (photo.on) heldUpright() else clipVertical()
@@ -1623,7 +1699,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // The turn follows how the phone is physically held (motion sensor), so clips are
         // upright even with the system rotation lock on (#38); the display rotation is the
         // fallback until the sensor has reported.
-        var rot = deviceOrientation
+        var rot = effectiveOrientation()
         if (rot < 0)
             rot = (360 - 90 * (display?.rotation ?: 0)) % 360
         if (Prefs.bool(Prefs.FLIP))
@@ -1814,7 +1890,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         clipShapeChanged()
         setRecState(RecState.IDLE)
         record.set(false, warning)
-        refreshReadouts()
+        // the controls the take hid come back (0.5.1)
+        if (hiddenForTake) {
+            hiddenForTake = false
+            cleanUi = false
+        }
+        refreshAll()
+        refreshButtons()
         startAudio()
     }
 
@@ -1822,6 +1904,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         override fun onStarted(pressToStartMs: Long) {
             lastPressToStart = pressToStartMs
             resetFrameWatch()   // each clip watches its own frames (#58)
+            // the controls step aside for the take (0.5.1), unless already hidden
+            if (Prefs.bool(Prefs.HIDE_WHILE_REC) && !cleanUi) {
+                cleanUi = true
+                hiddenForTake = true
+            }
+            ui.post { refreshAll(); refreshButtons() }
             val next = recState.afterStarted()   // (if STOPPING, the queued stop follows)
             if (next != recState)
                 setRecState(next)
@@ -1844,6 +1932,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }
 
         override fun onDirectSurface(surface: android.view.Surface) = this@CineActivity.onDirectSurface(surface)
+
+        override fun onPaused(paused: Boolean) {
+            // the frame watch starts afresh after a pause: no frames came while paused (0.5.1)
+            if (!paused) resetFrameWatch()
+            record.alpha = if (paused) 0.6f else 1f
+            showToast(if (paused) "Paused: the take goes on in the same clip" else "Recording again")
+            refreshButtons()
+        }
 
         override fun onStopped(uri: Uri?, durationMs: Long) {
             if (recState != RecState.STOPPING)
@@ -2029,6 +2125,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private fun watchFrames(fps: Int) {
         // a direct take's frames go from the camera to the encoder unseen: no count to watch, and
         // a timelapse or slow motion delivers frames at another rate than it plays
+        if (recorder.isPaused) return   // no frames while paused (0.5.1)
         val spec = lastSpec
         if (spec != null && (spec.direct || (spec.captureRate > 0 && abs(spec.captureRate - spec.fps) > 0.01))) return
         val frames = recorder.framesRecorded()
@@ -2160,6 +2257,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         if (!firstFrameLogged) {
             firstFrameLogged = true
             Log.i(TAG, "camera ready " + (SystemClock.uptimeMillis() - startUptime) + " ms after onCreate")
+            // a manual exposure kept from last time is said, not left to be found in dark takes (0.5.1)
+            StartRules.manualNote(Prefs.bool(Prefs.ISO_AUTO), Prefs.bool(Prefs.SHUTTER_AUTO), clampIso(Prefs.integer(Prefs.ISO)),
+                    shutterText(clampExposure(Prefs.lng(Prefs.EXPOSURE_NS)), Prefs.integer(Prefs.FPS), Prefs.bool(Prefs.SHUTTER_ANGLE)))?.let {
+                Log.i(TAG, it)
+                ui.postDelayed({ showToast(it) }, 700)
+            }
             if (a11ySlateTakeForTest) {
                 // test hook (#250): the slate opened, then its 'Take …, increase' node clicked as
                 // TalkBack does
@@ -2317,6 +2420,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 return
             }
         }
+        tourTag?.let {
+            tourTag = null
+            ui.postDelayed({ startTour(it) }, 1500)
+        }
         screenshotPath?.let {
             screenshotPath = null
             // about 120 frames at 60 Hz
@@ -2397,9 +2504,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // the clip is the full picture of its shape, never scaled up; say so when the stream can't
         // give the size wanted (the clip is then smaller, not blown up)
         val wantShort = (need * 9f / 16f).roundToInt()
-        Log.i(TAG, "clip ${spec.width}x${spec.height} (${if (spec.height > spec.width) "vertical" else "landscape"}), " +
-                "${(ClipShape.share(spec.width, spec.height, pipeline.inputWidth, pipeline.inputHeight) * 100).roundToInt()}% of the " +
-                "${pipeline.inputWidth}x${pipeline.inputHeight} stream, not scaled up")
+        // what part of the picture the clip shows, and its scale (0.5.1: an area share read as a crop)
+        Log.i(TAG, "clip ${spec.width}x${spec.height} (${if (spec.height > spec.width) "vertical" else "landscape"}, held " +
+                "${if (heldUpright()) "upright" else "sideways"}): " +
+                ClipShape.describe(spec.width, spec.height, pipeline.inputWidth, pipeline.inputHeight, heldUpright()) + ", not scaled up")
         if (maxOf(spec.width, spec.height) < need) {
             // said once per lens, clip size and stream (remembered), not at every start
             val k = "told_smaller_" + lens.cameraId + "_" + lens.physicalId + "_" + spec.width + "x" + spec.height
@@ -2483,6 +2591,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 tapped = true
                 return false
             }
+
+            // 0.5.1: a double tap (seen at its second touch) acts at that touch's lift
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                doubleTapped = true
+                return false
+            }
         }).apply { setIsLongpressEnabled(false) }   // the long press is timed here (Settings > Long press takes)
     }
 
@@ -2495,11 +2609,53 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         onPictureHold(downX, downY)
     }
 
-    /** The controls are hidden (a tap or long-press action, 0.5.0); the record button and tabs stay. */
+    /** The controls are hidden (a tap or long-press action, 0.5.0; the eye button, 0.5.1); the
+     *  record button, the round buttons and the tabs stay, and while recording the timecode and
+     *  the meters too. */
     private var cleanUi = false
+    /** Hidden by the take itself ('Hide the controls while recording'), shown again at its end. */
+    private var hiddenForTake = false
+
+    /** The rotate button (0.5.1): follow the phone, upright, landscape, landscape the other way.
+     *  Reelmark turns without the system's auto-rotate, and the clip follows. */
+    private fun rotateNext() {
+        if (isRecording) {
+            showToast("Stop recording first")
+            return
+        }
+        val next = ClipShape.nextRotate(Prefs.integer(Prefs.ROTATE_TO))
+        Prefs.put(Prefs.ROTATE_TO, next)
+        SettingsScreen.applyOrientationLock(this)
+        showToast(when (next) {
+            0 -> "Upright"
+            1 -> "Landscape"
+            3 -> "Landscape, the other way"
+            else -> "Following how the phone is held"
+        })
+        clipShapeChanged()
+        refreshButtons()
+    }
+
+    /** The round buttons' looks: the rotate button's choice, hide or show, pause or go on. */
+    internal fun refreshButtons() {
+        if (!::rotateBtn.isInitialized) return
+        val r = Prefs.integer(Prefs.ROTATE_TO)
+        rotateBtn.set(Icons.ROTATE, r >= 0, when (r) { 0 -> "UP"; 1, 3 -> "LAND"; else -> "AUTO" },
+                "Turn the screen: " + when (r) { 0 -> "upright"; 1 -> "landscape"; 3 -> "landscape the other way"; else -> "follows the phone" })
+        hideBtn.set(if (cleanUi) Icons.EYE else Icons.EYE_OFF, cleanUi, null, if (cleanUi) "Show the controls" else "Hide the controls")
+        val paused = ::recorder.isInitialized && recorder.isPaused
+        pauseBtn.set(if (paused) Icons.RESUME else Icons.PAUSE, paused, null, if (paused) "Go on with the take" else "Pause the take")
+        pauseBtn.visibility = if (isRecording && !photo.on && !lastSpecIsLapse()) View.VISIBLE else View.GONE
+        rotateBtn.visibility = if (tab == TAB_CAMERA) View.VISIBLE else View.GONE
+        hideBtn.visibility = if (tab == TAB_CAMERA) View.VISIBLE else View.GONE
+    }
+
+    /** A timelapse can't pause (its recorder already skips frames). */
+    private fun lastSpecIsLapse() = lastSpec?.let { it.captureRate > 0 && it.captureRate < it.fps - 0.01 } == true
 
     private fun toggleCleanUi() {
         cleanUi = !cleanUi
+        hiddenForTake = false
         if (cleanUi) panel.close()
         Log.i(TAG, "controls ${if (cleanUi) "hidden" else "shown"}")
         refreshAll()
@@ -2550,6 +2706,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             Preview.reelmark_touch_consumed = true
             return
         }
+        if (doubleTapped) {
+            doubleTapped = false
+            if (TouchRules.doubleTap(Prefs.bool(Prefs.TOUCH_ON), TouchRules.DoubleTap.of(Prefs.str(Prefs.DOUBLE_TAP))) == TouchRules.Act.AUTOFOCUS) {
+                Preview.reelmark_touch_consumed = true
+                backToAutofocus()
+                return
+            }
+        }
         if (!tapped) return   // a swipe: the engine ignores it too
         val tap = TouchRules.Tap.of(Prefs.str(Prefs.TAP_ACTION))
         val upper = event.y < previewHost.height / 2f
@@ -2578,6 +2742,25 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             }
             else -> Preview.reelmark_touch_consumed = true
         }
+    }
+
+    /** The second touch of a double tap came (0.5.1). */
+    private var doubleTapped = false
+
+    /** A double tap (0.5.1): continuous autofocus again, any AE/AF lock and tapped point gone. */
+    private fun backToAutofocus() {
+        if (aeAfLocked) {
+            aeAfLocked = false
+            Prefs.edit().putBoolean(Prefs.AE_LOCK, aeLockBeforeLock).putBoolean(Prefs.AEAF_LOCKED, false).apply()
+            overlay.clearLock()
+        }
+        Prefs.put(Prefs.FOCUS_AUTO, true)
+        if (preview.cameraController != null) preview.clearFocusAreas()
+        panel.applyFocus()
+        applyRequestKeys()
+        Log.i(TAG, "double tap: continuous autofocus")
+        showToast("Auto focus")
+        refreshAll()
     }
 
     /** The long press was 'Focus there': its lift goes on to the engine as a tap. */
@@ -2691,6 +2874,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         if (canAe) Prefs.put(Prefs.AE_LOCK, true)
         applyRequestKeys()
         aeAfLocked = true
+        // remembered as a lock, so the next start undoes it (StartRules, 0.5.1)
+        Prefs.edit().putBoolean(Prefs.AEAF_LOCKED, true).putBoolean(Prefs.AEAF_BEFORE_FOCUS, autoBeforeLock).apply()
         overlay.setLock(x, y, if (canAe) "AE/AF lock" else "AF lock")
         Log.i(TAG, "AE/AF lock on (AE lock ${if (canAe) "on" else "not offered by this lens"})")
         refreshAll()
@@ -2699,8 +2884,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private fun releaseAeAf() {
         if (!aeAfLocked) return
         aeAfLocked = false
-        Prefs.put(Prefs.FOCUS_AUTO, autoBeforeLock)
-        Prefs.put(Prefs.AE_LOCK, aeLockBeforeLock)
+        Prefs.edit().putBoolean(Prefs.FOCUS_AUTO, autoBeforeLock).putBoolean(Prefs.AE_LOCK, aeLockBeforeLock)
+                .putBoolean(Prefs.AEAF_LOCKED, false).apply()
         panel.applyFocus()
         applyRequestKeys()
         overlay.clearLock()
@@ -2746,6 +2931,55 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }, ui)
     }
 
+    // ---- the screen tour (debug test hook, 0.5.1): every screen and main panel in turn, a
+    // screenshot of each into the app's files folder (phone-test pulls them into its archive) ----
+
+    /** The tour's name prefix (letters, digits, dot, dash, underscore), or null for none. */
+    private var tourTag: String? = null
+
+    private fun startTour(tag: String) {
+        val wasPhoto = photo.on
+        val steps = ArrayList<Pair<String, () -> Unit>>()
+        steps += "video" to { if (photo.on) setMode(ModeSettings.Mode.VIDEO) }
+        steps += "video-fps" to { panel.toggleCell(C_FPS) }
+        steps += "video-exposure" to { panel.close(); panel.toggleTool(T_EV) }
+        steps += "video-tools" to { panel.close(); panel.toggleTool(T_TOOLS) }
+        steps += "video-lut" to { panel.close(); panel.toggleTool(T_LUT) }
+        steps += "video-recording" to { panel.close(); toggleRecording() }
+        steps += "video-stopped" to { if (isRecording) toggleRecording() }
+        steps += "slate" to { onToolTapped(T_SLATE) }
+        steps += "media" to { slate?.hide(); showTab(TAB_MEDIA) }
+        steps += "settings-video" to { showTab(TAB_SETTINGS); settings?.panelShown = SettingsScreen.Panel.VIDEO }
+        steps += "settings-photo" to { settings?.panelShown = SettingsScreen.Panel.PHOTO }
+        steps += "settings-shared" to { settings?.panelShown = SettingsScreen.Panel.SHARED }
+        steps += "photo" to { showTab(TAB_CAMERA); setMode(ModeSettings.Mode.PHOTO) }
+        steps += "photo-drive" to { panel.toggleTool(T_DRIVE) }
+        steps += "photo-format" to { panel.close(); panel.toggleTool(T_FORMAT) }
+        steps += "photo-timer" to { panel.close(); panel.toggleTool(T_TIMER) }
+        steps += "photo-hidden" to { panel.close(); toggleCleanUi() }
+        fun step(i: Int) {
+            if (i >= steps.size) {
+                if (cleanUi) toggleCleanUi()
+                setMode(if (wasPhoto) ModeSettings.Mode.PHOTO else ModeSettings.Mode.VIDEO)
+                Log.i(TAG, "screen tour '$tag' done: ${steps.size} screens")
+                return
+            }
+            val (name, act) = steps[i]
+            try {
+                act()
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "screen tour step $name failed", e)
+            }
+            // a mode switch reopens the camera: a longer wait
+            val wait = if (name == "photo" || name == "video" || name == "video-recording") 2500L else 1200L
+            ui.postDelayed({
+                saveScreenshot("${tag}_%02d_$name.png".format(Locale.US, i + 1)) { ui.post { step(i + 1) } }
+            }, wait)
+        }
+        Log.i(TAG, "screen tour '$tag': ${steps.size} screens")
+        step(0)
+    }
+
     internal fun outFile(name: String): File {
         val f = File(name)
         return if (f.isAbsolute) f else File(getExternalFilesDir(null) ?: filesDir, name)
@@ -2770,7 +3004,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         override fun onApplyWindowInsets(wi: WindowInsets): WindowInsets {
             val bars = wi.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             val nav = wi.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())
-            // the navigation bar is hidden; keep only cutout and status bar space
+            // the navigation bar's space while it shows (0.5.1: shown unless Settings hides it)
             barInsets = Insets.of(bars.left, bars.top, bars.right, minOf(bars.bottom, if (nav.bottom > 0) bars.bottom else 0))
             requestLayout()
             return wi
@@ -2853,12 +3087,19 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             place(meters, pr - 8 * d - sideW, rowTop + 10 * d, pr - 8 * d, rowTop + rowH - 10 * d, m)
             val rb = 70 * d
             place(record, cx - rb / 2, rowTop + (rowH - rb) / 2, cx + rb / 2, rowTop + (rowH + rb) / 2, m)
+            // 0.5.1: rotate and hide down the picture's right edge, under the storage card; pause
+            // to the left of the record button (the histogram steps aside during a take)
+            val bs = 40 * d
+            place(rotateBtn, pr - 8 * d - bs, st + sh + 10 * d, pr - 8 * d, st + sh + 10 * d + bs, m)
+            place(hideBtn, pr - 8 * d - bs, st + sh + 18 * d + bs, pr - 8 * d, st + sh + 18 * d + 2 * bs, m)
+            place(pauseBtn, cx - rb / 2 - 16 * d - bs, rowTop + (rowH - bs) / 2, cx - rb / 2 - 16 * d, rowTop + (rowH + bs) / 2, m)
             val toolH = 50 * d
             val toolTop = rowTop - toolH
             place(tools, pl + 8 * d, toolTop, pr - 8 * d, rowTop, m)
             val panelH = 124 * d
             place(panel.view(), pl, toolTop - 6 * d - panelH, pr, toolTop - 6 * d, m)
-            placeWrap(toast, cx, st + sh + 8 * d, m)
+            // below the round buttons, never over them (0.5.1, the screen tour at 1080x2340)
+            placeWrap(toast, cx, st + sh + 26 * d + 2 * bs, m)
         }
 
         private fun layoutChildren(fw: Int, fh: Int, m: Boolean) {
@@ -2872,7 +3113,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             val bottom = h - barInsets.bottom
             if (!landscape) {
                 val tabH = 64 * d
-                place(tabs, 0f, bottom - tabH, w, h, m)
+                // above the navigation bar, now that it stays shown (0.5.1): the gesture handle
+                // would otherwise lie over the tabs' labels
+                place(tabs, 0f, bottom - tabH, w, bottom, m)
                 val contentBottom = bottom - tabH
                 // screens on top of the camera layout
                 for (v in screens())
@@ -2906,6 +3149,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 place(meters, right - 8 * d - sideW, y + 10 * d, right - 8 * d, y + statusH - 10 * d, m)
                 val rb = 70 * d
                 place(record, (left + right) / 2 - rb / 2, y + (statusH - rb) / 2, (left + right) / 2 + rb / 2, y + (statusH + rb) / 2, m)
+                // 0.5.1: rotate and hide at the right of the timecode row, pause beside record
+                val bs = 40 * d
+                place(rotateBtn, right - 16 * d - 2 * bs, top + 10 * d, right - 16 * d - bs, top + 10 * d + bs, m)
+                place(hideBtn, right - 8 * d - bs, top + 10 * d, right - 8 * d, top + 10 * d + bs, m)
+                val pcx = (left + right) / 2 - rb / 2 - 16 * d - bs / 2
+                place(pauseBtn, pcx - bs / 2, y + (statusH - bs) / 2, pcx + bs / 2, y + (statusH + bs) / 2, m)
                 y += statusH
                 place(readouts, left + 4 * d, y, right - 4 * d, y + readH, m)
                 place(readoutsRight, 0f, 0f, 0f, 0f, m)
@@ -2969,6 +3218,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 place(meters, vl + vw - 6 * d - sideW, vt + vh - botH - 4 * d, vl + vw - 6 * d, vt + vh - 4 * d, m)
                 val sw = minOf(190 * d, vw * 0.26f)
                 place(storage, cx - sw / 2, vt + vh - botH - 4 * d, cx + sw / 2, vt + vh - 4 * d, m)
+                // 0.5.1: rotate and hide up the picture's left edge above the histogram; pause at
+                // its right edge, level with the record button
+                val bs = 40 * d
+                place(hideBtn, vl + 8 * d, vt + vh - botH - 12 * d - bs, vl + 8 * d + bs, vt + vh - botH - 12 * d, m)
+                place(rotateBtn, vl + 8 * d, vt + vh - botH - 20 * d - 2 * bs, vl + 8 * d + bs, vt + vh - botH - 20 * d - bs, m)
+                place(pauseBtn, colL - 10 * d - bs, midY - bs / 2, colL - 10 * d, midY + bs / 2, m)
                 // pickers: a column along the picture's right edge, between the readouts and meters
                 val panelW = minOf(176 * d, vw * 0.3f)
                 place(panel.view(), vl + vw - panelW - 4 * d, vt + topH + 6 * d, vl + vw - 4 * d, vt + vh - botH - 10 * d, m)
@@ -2989,6 +3244,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     companion object {
         private const val TAG = "Reelmark"
         private const val REQ_LUT = 51
+        private const val STATE_TAB = "reelmark_tab"
+        private const val STATE_SETTINGS_Y = "reelmark_settings_y"
+        private const val STATE_SETTINGS_PANEL = "reelmark_settings_panel"
         /** The level's sensor period: 120 Hz. */
         const val LEVEL_PERIOD_US = 8333
         const val TAB_CAMERA = 0

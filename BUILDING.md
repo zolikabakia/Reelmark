@@ -54,7 +54,7 @@ The app needs Android 11 (API 30) or newer.
 ## Tests and checks
 
 ```
-gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 201): clip notes (incl. the move out of the
+gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 208): clip notes (incl. the move out of the
                             settings file and one save per burst), presets and lens limits, frame
                             watch, audio meter (incl. who releases the microphone), orientation,
                             lens rules (frame rates, correction, listing, LEGACY stream cap),
@@ -80,7 +80,9 @@ gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 201): clip notes (i
                             mode, the photo presets, direct (straight from the camera) takes,
                             slow motion and timelapse rates, A/P/M/C1/C2, volume keys, back
                             twice, the size line and the bits-per-pixel bitrate, the new tap and
-                            long-press actions
+                            long-press actions; 0.5.1 (Release051Test): locks cleared at start,
+                            the clip's field of view held sideways, the rotate button, paused
+                            time, the double tap, the Settings panels, the feedback's defaults
 gradlew lintDebug           lint; fails the build on any new error, and a call newer than
                             Android 11 (NewApi) is always one. Release builds run it too.
 ```
@@ -157,6 +159,12 @@ too), `start`, `stop`, `top`, `sh`. `tools/step.py` does one tap + screenshot + 
 `tools/options.py` opens each row of a settings list; `tools/crop.py` stacks the same region of
 several screenshots for comparison. Screenshots are full device resolution (2160x3840).
 
+- `--es screen_tour <tag>` (0.5.1, any launch of a debug build): shows 17 screens in turn (Video,
+  its frame-rate, exposure, monitoring and LUT panels, a short take, the slate, Media, Settings'
+  three panels, Photo with its drive, format and timer panels, the controls hidden), saving
+  `<tag>_NN_<screen>.png` for each in the app's files folder, then goes back to the mode it found.
+  `build/r17_tour.py` runs it upright and both landscape ways at the emulator's size and 1080x2340
+  and makes contact sheets; phone-test.sh pulls the phone's into its archive.
 - `tools/phototest.py <name> [out] [am extras]` (0.5.0): starts Reelmark in the Photo mode with
   `--es photo_test <name>`, presses the shutter once the camera is ready (a long exposure that
   runs until pressed again, or an interval run, is stopped after `--el hold_ms`), waits for every
@@ -173,6 +181,10 @@ several screenshots for comparison. Screenshots are full device resolution (2160
   its short side, where the lens has it), `--ei lens N` or `--ez main_lens true` (the main back lens, role W or nearest
   26 mm, whatever its index on the phone, #240), `--ez vertical true`, `--ez proxy true`, `--ez look_in_proxy true|false` (#212), `--ez flip true`,
   `--ez mirror false`, `--ei fps N`, `--es audio_src auto|none|camcorder|mic|unprocessed|voice`,
+  `--ez exposure_auto true` (0.5.1, any test: exposure, white balance and focus automatic, no
+  lock), `--ei test_orientation 90` (0.5.1: the phone taken to be held sideways, so a phone on a
+  table records a sideways take), `--ei rotate_to -1|0|1|3` (0.5.1: the rotate button's choice),
+  `--el pause_ms N` (0.5.1: a pause that long a third of the way in),
   `--es capture_mode video` (0.5.0: any launch can start in `photo` or `video`), `--es lapse_s 0.5`
   (0.5.0: a timelapse, seconds between frames), `--ez direct true` (0.5.0: the take straight
   from the camera to the encoder whatever the codec, #261's path on the emulator),

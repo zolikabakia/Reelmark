@@ -7,7 +7,8 @@
 # Without an APK argument the newest debug APK is downloaded from the GitHub Releases page.
 # Needs: adb (dnf install android-tools), curl; optional: ffprobe (dnf install ffmpeg-free), jq.
 # It only installs Reelmark, grants its permissions and drives its own test hooks; it changes no
-# phone setting (Reelmark's own settings are put back to its defaults at the end). Each run writes
+# phone setting for good (Reelmark's own settings are put back as they were at the end; the screen
+# rotation, forced only for the screenshot step, is given back to the system). Each run writes
 # into phone-results/<time>/ and makes phone-results/<time>.tar.gz.
 set -u -o pipefail
 REPO="${REELMARK_REPO:-zolikabakia/Reelmark}"
@@ -54,6 +55,12 @@ esac
 for p in CAMERA RECORD_AUDIO ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION READ_MEDIA_VIDEO READ_MEDIA_IMAGES; do
   adb shell pm grant $PKG android.permission.$p >/dev/null 2>&1
 done
+# your own Reelmark settings, kept in the archive and put back at the end (0.5.1); every take below
+# starts from automatic exposure, white balance and focus with no lock (run 2: one long press's
+# AE/AF lock stayed on and every later take was dark)
+adb shell am force-stop $PKG
+adb exec-out run-as $PKG cat shared_prefs/reelmark.xml > "$OUT/settings-before.xml" 2>>"$LOG" || true
+[ -s "$OUT/settings-before.xml" ] || rm -f "$OUT/settings-before.xml"
 
 # ---- 2. what the phone is -----------------------------------------------------------------------
 say "Phone details"
@@ -101,7 +108,7 @@ say "Self-test (about 2 minutes: it switches lenses and records)"
 # the self-test writes exactly the name it is given, so give it a new one ending in .json each run (#218)
 st="selftest_$(date +%s)"
 adb shell am force-stop $PKG
-adb shell am start -n $PKG/.CineActivity --es self_test "$st.json" >/dev/null
+adb shell am start -n $PKG/.CineActivity --es self_test "$st.json" --ez exposure_auto true --es capture_mode video >/dev/null
 run_wait "$st" 300 && mv "$OUT/$st.json" "$OUT/selftest.json"
 
 # ---- 5. record tests ----------------------------------------------------------------------------
@@ -147,7 +154,7 @@ pull_proxy() {  # name: copy the proxy of the take rec-<name> made (Movies/Reelm
 # (0.5.0: the Video mode, and no timelapse; older APKs ignore capture_mode and lapse_s)
 BASE=(--es codec hevc --es colour_mode none --es lut b:rm709 --ez proxy false --ez look_in_proxy true
       --ez vertical false --es clip_shape auto --es resolution 1080 --ei fps 24 --es still_format jpeg
-      --es capture_mode video --es lapse_s 0)
+      --es capture_mode video --es lapse_s 0 --ez exposure_auto true)
 
 rec() {  # name lens hold_ms [extras...]: one take with the given settings
   local name=$1 lens=$2 hold=$3; shift 3
@@ -219,6 +226,10 @@ rec vertical    "$MAIN" 4000 --es codec hevc --es colour_mode none --ez vertical
 # upright or flat: the 16:9 part of the upright picture, recorded at that size, never scaled up
 rec 4k          "$MAIN" 4000 --es codec hevc --es colour_mode none --es resolution 2160
 rec landscape-upright "$MAIN" 4000 --es codec hevc --es colour_mode none --es clip_shape landscape
+# 0.5.1: a take as if the phone were held sideways (it lies on the table): a landscape clip of the
+# whole picture; its JSON gives 'held' and the share of the width and height it shows (view_w, view_h)
+rec landscape-sideways "$MAIN" 4000 --es codec hevc --es colour_mode none --ei test_orientation 90
+rec landscape-sideways-4k "$MAIN" 4000 --es codec hevc --es colour_mode none --ei test_orientation 90 --es resolution 2160
 
 # 0.5.0: on a GPU without 10-bit surfaces (the test phone) the hevc10 and hlg takes above now go
 # straight from the camera to the encoder (#261): their JSON and the log say 'direct'; ffprobe
@@ -234,7 +245,7 @@ rec timelapse   "$MAIN" 10000 --es codec hevc --es colour_mode none --es lapse_s
 # ---- the Photo mode (0.5.0, #273) ---------------------------------------------------------------
 # Every picture starts from the same settings, then adds its own; the summary names the drive, the
 # format, the pictures saved and the shutter lag. The newest DNG is pulled for a look in a RAW tool.
-PBASE=(--es photo_format jpeg --es photo_drive single --es photo_aspect 4:3 --ei photo_timer 0)
+PBASE=(--es photo_format jpeg --es photo_drive single --es photo_aspect 4:3 --ei photo_timer 0 --ez exposure_auto true)
 photo() {  # name [extras...]: one press of the shutter in the Photo mode, on the main lens
   local name=$1; shift
   local run="${name}_$(date +%s)"
@@ -264,6 +275,29 @@ photo timer --ei photo_timer 2
 photo long --es photo_drive long --es long_kind light --ei long_s 5
 pull_newest jpg photo-long
 photo heic-169 --es photo_format heic --es photo_aspect 16:9
+
+# ---- Reelmark's own screens (0.5.1): upright and both landscape ways, the main panels open ----
+# The screen tour hook shows each screen and panel in turn and saves a screenshot of each; they
+# go into this run's archive only (screens/), never into the repository. The phone's rotation is
+# forced for the step and given back after it.
+say "Screens, upright and both landscape ways (about 2 minutes; the tour records one short take each way)"
+mkdir -p "$OUT/screens"
+rot_auto=$(adb shell settings get system accelerometer_rotation | tr -d '\r')
+rot_user=$(adb shell settings get system user_rotation | tr -d '\r')
+adb shell settings put system accelerometer_rotation 0
+for r in 0 1 3; do
+  adb shell settings put system user_rotation "$r"
+  tag="tour${r}_$(date +%s)"
+  adb shell am force-stop $PKG
+  adb shell am start -n $PKG/.CineActivity --es screen_tour "$tag" --ei rotate_to -1 --ez exposure_auto true >/dev/null
+  sleep 50
+  for f in $(adb shell "ls $FILES/${tag}_*.png 2>/dev/null" | tr -d '\r'); do
+    adb pull "$f" "$OUT/screens/rot${r}_$(basename "$f")" >/dev/null 2>&1
+  done
+  echo "   rotation $r: $(ls "$OUT/screens" | grep -c "^rot${r}_") screens" | tee -a "$LOG"
+done
+adb shell settings put system user_rotation "${rot_user:-0}"
+adb shell settings put system accelerometer_rotation "${rot_auto:-1}"
 
 say "Stills during a take (10 s, 3 stills each)"
 for f in jpeg heic avif png webp jxl dng; do
@@ -312,6 +346,14 @@ timeout 60 adb logcat -d > "$OUT/logcat-full.txt" 2>&1
 # the lines the real-phone checks look for (#165 keys given back, #3 lens correction)
 grep -E "given back|request keys|distortion|aeLock|flash" "$OUT/logcat-reelmark.txt" > "$OUT/controls-log.txt" 2>/dev/null || true
 timeout 20 adb shell am force-stop $PKG
+# your own Reelmark settings back (the AE/AF lock and the torch never survive a restart anyway)
+if [ -s "$OUT/settings-before.xml" ]; then
+  if timeout 20 adb exec-in run-as $PKG sh -c 'cat > shared_prefs/reelmark.xml' < "$OUT/settings-before.xml" 2>>"$LOG"; then
+    echo "   your Reelmark settings are back as they were before the run" | tee -a "$LOG"
+  else
+    echo "   (couldn't put your Reelmark settings back; they stay at the test's: automatic exposure)" | tee -a "$LOG"
+  fi
+fi
 # the clips can be big: keep their ffprobe text and drop the video unless REELMARK_KEEP_CLIPS=1
 if [ "${REELMARK_KEEP_CLIPS:-0}" != "1" ]; then rm -f "$OUT"/clips/*.mp4; fi
 tar -czf "phone-results/$STAMP.tar.gz" -C phone-results "$STAMP"

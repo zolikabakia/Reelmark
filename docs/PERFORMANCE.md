@@ -3,6 +3,25 @@
 Measured on the Android emulator "Blackmagic" (Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
 RAM), debug build, back camera unless noted.
 
+## 0.5.1 (2026-12-23): the person's feedback and real-phone run 2
+
+Same emulator, debug build, after about 15 camera opens since its boot (`build/r16_perf.py`,
+`tools/phototest.py`):
+
+| | 0.5.1 |
+|---|---|
+| Launch, Video (3 cold starts) | 712, 1046, 940 ms (median 940) |
+| Camera ready, Video | 692, 1152, 876 ms (median 876) |
+| Launch, Photo (3 cold starts) | 790, 675, 662 ms (median 675) |
+| Camera ready, Photo | 745, 678, 643 ms (median 678) |
+| Photo, press to capture / to the picture | 385 / 582 ms |
+| Record start, press to first frame (self-test, both LUT paths, after a cold boot) | 121, 125 ms (recording started 84, 120 ms) |
+
+What 0.5.1 adds to a start: clearing the locks (one preference write), three small round buttons,
+and the Settings panel chosen when Settings opens; nothing on the camera's path. The numbers sit
+between the two 0.5.0 sets below, in this emulator's usual spread; the navigation bar now showing
+moves the upright layout up by its height but draws nothing more.
+
 ## 0.5.0 (2026-12-23): the Photo mode, direct takes, slow motion and timelapse
 
 Same emulator, back camera, upright, debug build (`build/r16_perf.py`; Photo and Video each set

@@ -52,6 +52,13 @@ object Icons {
     const val DRIVE = 37
     const val FORMAT = 38
     const val TIMER = 39
+    // 0.5.1: the camera screen's round buttons and the level's quick toggle
+    const val ROTATE = 40
+    const val EYE = 41
+    const val EYE_OFF = 42
+    const val PAUSE = 43
+    const val RESUME = 44
+    const val LEVEL = 45
 
     private val P = Path()
     private val R = RectF()
@@ -116,6 +123,28 @@ object Icons {
                 path(c, stroke) { moveTo(3f, 6f); lineTo(16f, 6f); lineTo(21f, 11f); lineTo(21f, 18f); lineTo(3f, 18f); close() }
                 path(c, stroke) { moveTo(16f, 6f); lineTo(16f, 11f); lineTo(21f, 11f) }
                 c.drawLine(6.5f, 14.5f, 12.5f, 14.5f, stroke)
+            }
+            ROTATE -> {
+                // a phone outline with a turning arrow
+                rr(c, 8f, 3.5f, 16f, 15.5f, 1.5f, stroke)
+                path(c, stroke) { moveTo(4f, 13f); cubicTo(4f, 18.5f, 9f, 21f, 15f, 20.5f) }
+                path(c, stroke) { moveTo(13f, 18.5f); lineTo(15.2f, 20.5f); lineTo(13f, 22.5f) }
+            }
+            EYE, EYE_OFF -> {
+                path(c, stroke) { moveTo(2.5f, 12f); cubicTo(6f, 5.5f, 18f, 5.5f, 21.5f, 12f); cubicTo(18f, 18.5f, 6f, 18.5f, 2.5f, 12f) }
+                c.drawCircle(12f, 12f, 3f, stroke)
+                if (id == EYE_OFF) c.drawLine(4f, 20f, 20f, 4f, stroke)
+            }
+            PAUSE -> {
+                c.drawLine(9f, 6f, 9f, 18f, stroke)
+                c.drawLine(15f, 6f, 15f, 18f, stroke)
+            }
+            RESUME -> path(c, stroke) { moveTo(8f, 5.5f); lineTo(18.5f, 12f); lineTo(8f, 18.5f); close() }
+            LEVEL -> {
+                c.drawLine(3f, 12f, 9f, 12f, stroke)
+                c.drawLine(15f, 12f, 21f, 12f, stroke)
+                c.drawCircle(12f, 12f, 3f, stroke)
+                c.drawLine(12f, 4f, 12f, 7f, stroke)
             }
             TIMER -> {
                 c.drawCircle(12f, 13.5f, 7.5f, stroke)

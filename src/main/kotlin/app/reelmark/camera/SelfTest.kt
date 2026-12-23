@@ -69,6 +69,11 @@ internal class SelfTest(private val a: CineActivity, private val path: String) {
             val n = a.testStills
             for (k in 1..n)
                 later(hold * k / (n + 1)) { a.stills.shoot() }
+            // pause a third of the way in and go on after pause_ms (0.5.1): one clip, the pause left out
+            if (a.testPauseMs > 0) later(hold / 3) {
+                a.recorder.pause()
+                later(a.testPauseMs) { a.recorder.resume() }
+            }
             // half way: the state and the running timecode (a failing proxy must not stop them, #78)
             later(hold / 2) {
                 val midState = stateName(a.recState)
@@ -96,6 +101,20 @@ internal class SelfTest(private val a: CineActivity, private val path: String) {
                                         .put("lens", a.currentLens?.describe() ?: "")
                                         .put("rotation", a.display?.let { it.rotation * 90 } ?: -1)
                                         .put("device_orientation", a.deviceOrientation)
+                                        // how the phone counted as held, and how much of the
+                                        // picture's width and height the clip shows (0.5.1)
+                                        .put("held", if (a.heldUpright()) "upright" else "sideways")
+                                        .put("paused_ms", a.testPauseMs)
+                                        .put("rotate_to", Prefs.integer(Prefs.ROTATE_TO))
+                                        .apply {
+                                            val pl = a.pipelineOrNull()
+                                            val wh = size?.split("x")?.mapNotNull { it.toIntOrNull() }
+                                            if (pl != null && wh != null && wh.size == 2) {
+                                                val (fw, fh) = ClipShape.fieldOfView(wh[0], wh[1], pl.inputWidth, pl.inputHeight, a.heldUpright())
+                                                put("view_w", Math.round(fw * 100) / 100.0)
+                                                put("view_h", Math.round(fh * 100) / 100.0)
+                                            }
+                                        }
                                         .put("press_to_start_ms", a.lastPressToStart).put("press_to_first_frame_ms", a.lastPressToFrame)
                                         .put("hold_ms", hold).put("state_mid", midState).put("elapsed_mid_ms", midElapsed)
                                         .put("state_end", endState).put("elapsed_end_ms", endElapsed)

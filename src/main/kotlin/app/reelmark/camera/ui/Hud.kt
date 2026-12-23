@@ -399,6 +399,58 @@ object Hud {
     }
 
     // ------------------------------------------------------------------------------------------
+    /** A small round button over the picture (0.5.1: rotate, hide or show the controls, pause):
+     *  an icon on a dark disc, an optional short badge (the rotate button's choice), lit when on. */
+    class RoundButton(c: Context, private var icon: Int, name: String) : View(c) {
+        private val bg = Theme.fill(0x99000000.toInt())
+        private val litBg = Theme.fill(Theme.ACCENT)
+        private val stroke = Theme.stroke(Theme.TEXT, 1.8f)
+        private val badgeP = Theme.text(9.5f, Theme.TEXT, Theme.BOLD).apply { textAlign = Paint.Align.CENTER }
+        private var on = false
+        private var badge: String? = null
+
+        init {
+            contentDescription = name
+            isClickable = true
+            isHapticFeedbackEnabled = true
+        }
+
+        fun set(iconId: Int, lit: Boolean, badgeText: String?, name: String) {
+            if (icon == iconId && on == lit && badge == badgeText && contentDescription == name) return
+            icon = iconId
+            on = lit
+            badge = badgeText
+            contentDescription = name
+            invalidate()
+        }
+
+        override fun onDraw(c: Canvas) {
+            val s = minOf(width, height).toFloat()
+            val cx = width / 2f
+            val cy = height / 2f
+            c.drawCircle(cx, cy, s / 2f - Theme.dp(1f), if (on) litBg else bg)
+            stroke.color = if (on) Theme.ACCENT_INK else Theme.TEXT
+            val b = badge
+            Icons.draw(c, icon, cx, if (b != null) cy - s * 0.08f else cy, s * 0.56f, stroke)
+            if (b != null) {
+                badgeP.color = if (on) Theme.ACCENT_INK else Theme.TEXT
+                badgeP.textSize = s * 0.22f
+                c.drawText(b, cx, cy + s * 0.38f, badgeP)
+            }
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_UP && e.x in 0f..width.toFloat() && e.y in 0f..height.toFloat()) {
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                performClick()
+            }
+            return true
+        }
+
+        override fun performClick() = super.performClick()
+    }
+
+    // ------------------------------------------------------------------------------------------
     /** A row of parameter readouts: small label (+ auto badge or lock) above a large value. */
     class ReadoutStrip(c: Context) : View(c) {
         class Cell(var label: String) {

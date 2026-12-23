@@ -51,6 +51,8 @@ object Prefs {
     const val FACES = "faces"                  // face detection boxes
     const val TORCH = "torch"
     const val AE_LOCK = "ae_lock"
+    const val AEAF_LOCKED = "aeaf_locked"          // a long press's AE/AF lock is on (cleared at start, 0.5.1)
+    const val AEAF_BEFORE_FOCUS = "aeaf_before_focus" // autofocus before that lock
 
     // recording
     const val CODEC = "codec"                  // h264 | hevc | hevc10 | hlg | av1 (Formats.VideoCodec)
@@ -111,6 +113,11 @@ object Prefs {
     const val FLIP = "flip"                    // rotate 180 for adapters that invert
     const val LOCK_ORIENT = "lock_orient"
     const val LOCK_ORIENT_ROT = "lock_orient_rot"   // the display rotation (0-3) kept by the lock (B8)
+    const val ROTATE_TO = "rotate_to"          // int: the rotate button's choice, display rotation 0/1/3, -1 = follow the phone (0.5.1)
+    const val HIDE_WHILE_REC = "hide_while_rec" // the controls hide while recording (0.5.1)
+    const val LEVEL_ON = "level_on"            // the level shows (the Monitoring tools' quick toggle, 0.5.1)
+    const val HIDE_NAV = "hide_nav"            // hide the phone's navigation bar (back then takes two swipes)
+    const val DOUBLE_TAP = "double_tap"        // a double tap on the picture: off | autofocus (0.5.1)
     const val MIRROR_FRONT = "mirror_front"
 
     // audio
@@ -201,7 +208,7 @@ object Prefs {
 
     fun boolDefault(k: String): Boolean = when (k) {
         SHUTTER_AUTO, ISO_AUTO, WB_AUTO, FOCUS_AUTO, LOCK_WB_REC, MIRROR_FRONT, LENS_CORR,
-        SHOW_METERS, SHOW_HISTOGRAM, SHOW_STORAGE, SAVE_LOCATION, S_INTERIOR, S_DAY, LOOK_IN_PROXY, TOUCH_ON, DIRECT_OK, BACK_TWICE -> true
+        SHOW_METERS, SHOW_HISTOGRAM, SHOW_STORAGE, SAVE_LOCATION, S_INTERIOR, S_DAY, LOOK_IN_PROXY, TOUCH_ON, DIRECT_OK, HIDE_WHILE_REC, LEVEL_ON -> true
         else -> false
     }
 
@@ -217,6 +224,7 @@ object Prefs {
         LONG_KIND -> "light"
         LAPSE_S -> "0"
         VOLUME_ACTION -> "system"
+        DOUBLE_TAP -> "autofocus"
         CLIP_SHAPE -> "auto"
         TAP_ACTION -> "focus_exposure"
         LEVEL_STYLE -> "horizon"
@@ -255,7 +263,7 @@ object Prefs {
     fun integer(k: String): Int = sp.getInt(k, intDefault(k))
 
     fun intDefault(k: String): Int = when (k) {
-        CAMERA_ID, ZOOM -> -1
+        CAMERA_ID, ZOOM, ROTATE_TO -> -1
         FPS -> 24
         ISO -> 400
         WB_K -> 5600

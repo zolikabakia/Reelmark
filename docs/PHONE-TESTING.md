@@ -53,7 +53,7 @@ bash tools/phone-test.sh
 ```
 
 - It downloads the newest **debug-with-test-hooks** APK from the Releases page and installs it.
-  To use an APK you already have: `bash tools/phone-test.sh ~/Downloads/reelmark-0.1.0-debug-with-test-hooks.apk`.
+  To use an APK you already have: `bash tools/phone-test.sh ~/Downloads/reelmark-<version>-debug-with-test-hooks.apk`.
 - When Reelmark opens, tap the button at the bottom of the permission list if it shows, then press
   Enter on Fedora once the camera picture is on screen.
 - Then leave the phone **unlocked, screen on, still** (on a table or tripod), pointed at something

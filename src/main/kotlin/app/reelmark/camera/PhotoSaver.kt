@@ -32,12 +32,40 @@ internal object PhotoSaver {
     /** The DNG's description from the camera: its black and white levels (this frame's own
      *  where the camera reports them), colour matrices, neutral point and the orientation the
      *  engine worked out; cropped to [aspect] through DNG's default crop (the RAW pixels all stay). */
-    fun dngMeta(raw: RawImage, aspect: PhotoRules.Aspect?): DngWriter.Meta {
+    /** A RAW frame in the app's own memory (#354): the camera's Image is closed as soon as it
+     *  arrives, so a camera closing (Home, a reopen) never takes a frame still to be written with
+     *  it. A frame that isn't 16-bit RAW keeps the engine's image (Android's own writer needs it). */
+    class RawFrame private constructor(val characteristics: CameraCharacteristics, val captureResult: android.hardware.camera2.CaptureResult,
+                                       val width: Int, val height: Int, val exifOrientation: Int,
+                                       val data: java.nio.ByteBuffer?, private var original: RawImage?) {
+        /** Writes a frame that isn't 16-bit RAW with Android's writer. */
+        fun writeOriginal(out: java.io.OutputStream) = original?.writeImage(out)
+
+        fun release() {
+            original?.close()
+            original = null
+        }
+
+        companion object {
+            /** Copies [raw]'s rows out and closes it (16-bit RAW), on the thread that received it. */
+            fun of(raw: RawImage): RawFrame {
+                val img = raw.image
+                if (img.format != ImageFormat.RAW_SENSOR)
+                    return RawFrame(raw.characteristics, raw.captureResult, img.width, img.height, raw.exifOrientation, null, raw)
+                val plane = img.planes[0]
+                val data = RawRules.copyRows(plane.buffer, plane.rowStride, img.width * 2, img.height)
+                val f = RawFrame(raw.characteristics, raw.captureResult, img.width, img.height, raw.exifOrientation, data, null)
+                raw.close()
+                return f
+            }
+        }
+    }
+
+    fun dngMeta(raw: RawFrame, aspect: PhotoRules.Aspect?): DngWriter.Meta {
         val ch = raw.characteristics
         val res = raw.captureResult
-        val img = raw.image
-        val w = img.width
-        val h = img.height
+        val w = raw.width
+        val h = raw.height
         val pattern = ch.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)
         val black = res.get(CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL)?.takeIf { it.size == 4 }
                 ?: FloatArray(4) { i -> pattern?.getOffsetForIndex(i % 2, i / 2)?.toFloat() ?: 0f }
@@ -94,17 +122,15 @@ internal object PhotoSaver {
     }
 
     /** Writes [raw] as a DNG named [name]; closes it. Null when it couldn't be saved. */
-    fun saveDng(c: Context, raw: RawImage, name: String, aspect: PhotoRules.Aspect?): Uri? = try {
+    fun saveDng(c: Context, raw: RawFrame, name: String, aspect: PhotoRules.Aspect?): Uri? = try {
         val t0 = SystemClock.uptimeMillis()
-        val img = raw.image
-        val uri = if (img.format != ImageFormat.RAW_SENSOR) {
+        val buf = raw.data
+        val uri = if (buf == null) {
             // not 16-bit RAW: Android's own writer, the only one that knows the packing
-            StillWriter.save(c, name, Formats.Still.DNG) { raw.writeImage(it) }
+            StillWriter.save(c, name, Formats.Still.DNG) { raw.writeOriginal(it) }
         } else {
             val m = dngMeta(raw, aspect)
-            val plane = img.planes[0]
-            val buf = plane.buffer
-            val stride = plane.rowStride
+            val stride = raw.width * 2   // the copy's rows lie end to end (#354)
             StillWriter.save(c, name, Formats.Still.DNG) { out ->
                 val bo = java.io.BufferedOutputStream(out, 1 shl 20)
                 DngWriter.write(bo, m) { y, dst ->
@@ -125,7 +151,7 @@ internal object PhotoSaver {
         Log.w(TAG, "DNG not saved: $e")
         null
     } finally {
-        raw.close()
+        raw.release()
     }
 
     /** The JPEG's EXIF orientation as a clockwise turn in degrees. */
@@ -189,11 +215,23 @@ internal object PhotoSaver {
         // a format too slow on this phone is saved as JPEG (0.5.2)
         val s = StillSpeed.usable(still)
         if (s != still) Log.i(TAG, "photo $name: ${still.title} is too slow on this phone, saved as ${s.title}")
-        val bytes = StillWriter.encode(b, s, quality)
-        bytes?.let { data -> StillWriter.save(c, name, s) { it.write(data) } }
+        val bytes = if (failEncodeForTest && s != Formats.Still.JPEG) null else StillWriter.encode(b, s, quality)
+        when {
+            bytes != null -> StillWriter.save(c, name, s) { it.write(bytes) }
+            // the chosen format couldn't be written (#356): an HDR's fusion or a long exposure isn't
+            // lost, it is saved as JPEG
+            s != Formats.Still.JPEG -> {
+                Log.w(TAG, "photo $name: ${s.title} couldn't be written; saved as JPEG instead (#356)")
+                StillWriter.encode(b, Formats.Still.JPEG, quality)?.let { data -> StillWriter.save(c, name, Formats.Still.JPEG) { it.write(data) } }
+            }
+            else -> null
+        }
     } finally {
         b.recycle()
     }
+
+    /** Debug builds' test hook (fail_encoder): every format but JPEG fails to encode (#356). */
+    @Volatile var failEncodeForTest = false
 
     /** Fuses the bracket [jpegs] into one HDR picture (ExposureFusion), band by band so only a
      *  few rows of each frame are in memory at once; upright and cropped to [aspect]. */

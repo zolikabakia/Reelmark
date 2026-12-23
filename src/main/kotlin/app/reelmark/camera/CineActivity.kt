@@ -85,6 +85,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private lateinit var pauseBtn: Hud.RoundButton
     private lateinit var tools: Hud.IconBar
     internal lateinit var tabs: Hud.TabBar
+
+    /** Sideways, the strip under a side inset (3-button navigation, a cutout): the tab bar's
+     *  background only, the tabs themselves stay out of it (#363). */
+    private lateinit var tabInset: View
     private lateinit var battery: TextView
     private lateinit var resBadge: TextView
     private lateinit var toast: TextView
@@ -625,6 +629,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         photo.stackFailForTest = intent.getBooleanExtra("stack_fail", false)
         // any test: the lens counts as giving no RAW (#330)
         photo.noRawForTest = intent.getBooleanExtra("no_raw", false)
+        // any test: every still format but JPEG fails to encode (#356)
+        PhotoSaver.failEncodeForTest = intent.getBooleanExtra("fail_encoder", false)
         // any test: encoder surfaces tagged with this data space instead of BT.709 (0.5.2: shows the
         // encoder follows the tag; e.g. 281149440 = BT.601 625)
         SurfaceTags.forTest = intent.getIntExtra("surface_dataspace", 0)
@@ -815,6 +821,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             showTab(t)
         }
         root.addView(tabs)
+        tabInset = View(this).apply { setBackgroundColor(0xFF0E0D0C.toInt()) }
+        root.addView(tabInset)
         tabs.setCurrent(tabBar(TAB_CAMERA, photo.on))
 
         toast = label(14f)
@@ -1300,7 +1308,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             }
             tools.setState(i, sel, auto)
             // no stills while takes go straight from the camera (#335)
-            if (t == T_STILL) tools.setItemEnabled(i, TakeKind.stillRefusal(directNow, true) == null)
+            if (t == T_STILL) tools.setItemEnabled(i, TakeKind.stillRefusal(directNow, true,
+                    Formats.Still.of(Prefs.str(Prefs.STILL_FORMAT)) != Formats.Still.DNG) == null)   // DNG stays (#361)
         }
     }
 
@@ -1634,7 +1643,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     /** A Photo capture, long exposure, interval run or DNG still is under way: the lens can't
      *  change now (#336). */
-    internal fun capturingNow(): Boolean = photo.busy || stills.wantRaw ||
+    internal fun capturingNow(): Boolean = photo.capturing || stills.wantRaw ||   // not background saves (#364)
             (::preview.isInitialized && preview.isTakingPhoto)
 
     /** Lays the screen out again (a Settings change to the layout, B13; a panel opened or closed
@@ -1675,7 +1684,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** Whether the clip is vertical (9:16): Settings > Clip shape, by default as the phone is
      *  held (the real-phone run's highest finding); a take keeps the shape it started with. */
     internal fun clipVertical(): Boolean = recordingVertical
-            ?: ClipShape.vertical(ClipShape.Mode.of(Prefs.str(Prefs.CLIP_SHAPE)), effectiveOrientation(), landscape)
+            ?: TakeKind.boxVertical(directNow && !photo.on, directRotationOrZero(),
+                    ClipShape.vertical(ClipShape.Mode.of(Prefs.str(Prefs.CLIP_SHAPE)), effectiveOrientation(), landscape))
+
+    /** A direct take's tag now, for the box before the press (#362); 0 before the lens is known. */
+    private fun directRotationOrZero(): Int = if (currentLens == null) 0 else directRotation()
 
     /** The picture box stands upright: a vertical clip, or in Photo the phone held upright (#273). */
     internal fun frameVertical(): Boolean = if (photo.on) heldUpright() else clipVertical()
@@ -1792,11 +1805,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             else "takes go through the GPU pipeline again")
             if (direct && !directToldHere) {
                 directToldHere = true
+                if (ClipShape.Mode.of(Prefs.str(Prefs.CLIP_SHAPE)) != ClipShape.Mode.AUTO)
+                    showToast("Straight from the camera the clip follows how the phone is held, not Clip shape")
                 showToast(if (preview.isVideoHighSpeed) "Slow motion: straight from the camera, no look or proxy"
                 else "10-bit straight from the camera: no look, proxy or stills during the take")
             }
             if (!direct) leaveDirect()
             refreshTools()   // the Still tool greys out while direct (#335)
+            clipShapeChanged()   // the box follows the direct take's tag before the press (#362)
         }
         if (direct) {
             prepareDirect()
@@ -2018,6 +2034,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             lastPressRefusal = "Turning the take: press again"
             showToast("Turning the take: press again")
             directTurnCheck()
+            return
+        }
+        // a direct take whose new surface hasn't reached the camera's session yet (after a turn or
+        // the last take's stop): the press waits, nothing is thrown away (#359)
+        if (directNow && !TakeKind.directStartable(recorder.preparedDirectSurface, CameraController2.last_session_extra)) {
+            Log.i(TAG, "press refused: the direct take's surface isn't in the camera's session yet (#359)")
+            lastPressRefusal = "Preparing the take: press again"
+            showToast("Preparing the take: press again")
             return
         }
         if (!directNow && !sessionUsesPipeline()) {
@@ -3335,6 +3359,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 // above the navigation bar, now that it stays shown (0.5.1): the gesture handle
                 // would otherwise lie over the tabs' labels
                 place(tabs, 0f, bottom - tabH, w, bottom, m)
+                place(tabInset, 0f, 0f, 0f, 0f, m)
                 val contentBottom = bottom - tabH
                 // screens on top of the camera layout
                 for (v in screens())
@@ -3393,7 +3418,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             } else {
                 val railW = 78 * d
                 val colW = 84 * d
-                place(tabs, right - railW, 0f, w, h, m)
+                // the tabs within the inset, the inset strip only the bar's background (#363)
+                val tr = ControlRules.tabsRect(right, railW, w)
+                place(tabs, tr[0], 0f, tr[1], h, m)
+                place(tabInset, tr[2], 0f, tr[3], h, m)
                 val railLeft = right - railW
                 for (v in screens())
                     place(v, left, top, railLeft, bottom, m)

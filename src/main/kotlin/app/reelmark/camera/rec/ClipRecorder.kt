@@ -156,13 +156,17 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
     private val thread = HandlerThread("rm-rec").apply { start() }
     private val h = Handler(thread.looper)
     private val proxyWork = Executors.newSingleThreadExecutor()
-    private var ready: Slot? = null              // prepared, waiting for the press
+    @Volatile private var ready: Slot? = null    // prepared, waiting for the press
         set(v) {
             field = v
             // only for a slot built for the newest request: an older build finishing on rm-rec
             // never overwrites what the UI cleared for a pending prepare (#230, #236)
             proxyFlag.publish(v?.spec?.proxy, v?.ptarget != null)   // atomically with the newest request (#246)
         }
+
+    /** The prepared direct take's encoder surface, or null (#359: the press waits until the camera's
+     *  session carries it). */
+    val preparedDirectSurface: android.view.Surface? get() = ready?.takeIf { it.spec.direct }?.surface
 
     /** Whether the prepared take really has a proxy (null: none prepared yet): the press rule,
      *  the notes and the proxy's look go by this, not by the Proxy setting, since the recorder

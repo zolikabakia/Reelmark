@@ -11,10 +11,10 @@ themselves; a separate review or the person checks the proof and moves it.
 
 | | Count |
 |---|---|
-| Open | 23 |
+| Open | 12 |
 | Fixed in part | 3 |
-| Fixed, not yet verified by a separate check | 49 |
-| Total here | 75 |
+| Fixed, not yet verified by a separate check | 61 |
+| Total here | 76 |
 
 Review cycle 1 (2026-12-22, four medium-depth reviews of Reelmark's own code, its engine changes, tools and build; see [REVIEW.md](REVIEW.md)) added #27-#74: 4 High, 19 Medium, 25 Low.
 
@@ -149,6 +149,8 @@ Fix round after review cycle 14 (2026-12-23, 0.5.3): #329-#353 fixed, High first
 
 Review cycle 15 (2026-12-23) verified 23 fixes (moved to FIXED.md), found 4 fixed only in part, and added #354-#365: 0 High, 4 Medium, 8 Low.
 
+1.0.0 (2026-12-23, the fix round after review cycle 15 and the 1.0 release): #354-#365 fixed, Medium first: RAW frames copied out of the camera at once (#354) and counted for the press (#355), the JPEG fallback for HDR and long exposures (#356), phone-test's SKIP only when the lens doesn't list what was asked (#357), then the gain maps' coordinates (#358), the direct take's press (#359), slow formats tried again (#360), DNG stills on the direct route (#361), the box before a direct take (#362), the tabs and a side inset (#363), lens taps during saves (#364) and phone-test's message for a pulled cable (#365). Every new unit test was checked to fail with its fix reverted (build/r20_revert.py, 9 reverts); #356 and #354 have dated emulator runs, #357 and #365 offline script checks. The 1.0 release: version 1.0.0 (code 13), a full release with CHANGELOG.md's notes (the workflow), README and the docs brought up to date; the CI actions' bump needs a network and is #366 (open). The counts are counted from the rows (open; fixed in part with no later 'Completed'; else fixed but not verified): 12 open, 3 fixed in part (#65, #151, #157), 61 fixed but not verified. **Test phone only:** RAW at full size and its DNG shading, run 4's checks with the lens lists, the direct route's press after a turn, the tabs under a side inset.
+
 ## Work list
 
 | # | Area | Finding | Status |
@@ -211,23 +213,24 @@ Review cycle 15 (2026-12-23) verified 23 fixes (moved to FIXED.md), found 4 fixe
 | 325 | Speed | Cold start about 1.2 s on the test phone (TotalTime 1209-1326 ms) (Medium). Found 2026-12-23, real-phone run 3. | Fixed 2026-12-23 (0.5.2) in what Reelmark's own start does: the start is traced in the log ('start to first frame: process to onCreate N ms, super, theme N, settings read N, ..., layout and first draw N; N ms after onCreate began'). On the emulator the debug build (the one the phone run measured: test hooks, not optimised) spent its own time mostly on the lens list (60-110 ms, now read on its own thread from the first moment of onCreate and waited for 1-7 ms) and on bringing the settings up to date at every start (about 50 ms, now once per version). Emulator 2026-12-23, median of 5 cold starts (build/r18_coldstart.py): debug 0.5.1 701 ms, 0.5.2 617-641 ms; release 0.5.1 350 ms, 0.5.2 386 ms (no real change: one start of 569 ms; the release build's own work up to the first frame is about 100 ms, the rest is Android starting the process and showing the window). phone-test now measures the release build too (its second APK argument, else downloaded) and keeps the start trace in coldstart.txt. To verify: phone-test's coldstart.txt, debug and release, with the trace. **Test phone only:** where its 1.2 s goes, and the release build's time. **Fixed in part, see #341** (cycle 14). Completed 2026-12-23 by #341 (Fixed, not yet verified). |
 | 326 | Recording | The 4K clip is tagged color_primaries bt2020 while its transfer is bt709 and it is 8-bit Main (Low). Found 2026-12-23, real-phone run 3. | Fixed 2026-12-23 (0.5.2): the GPU pipeline's encoder surface carried no colour tag (an EGL window surface leaves its data space 'unknown'), and for a 4K picture the encoder picked BT.2020 by its own default. The clip's and the proxy's surfaces are now tagged BT.709 (ANativeWindow_setBuffersDataSpace right after the EGL surface is made: SurfaceTags, through Reelmark's own small native helper src/main/cpp/rmsurface.cc, NDK only; Android's Java API can't set it); HLG surfaces keep their HLG tag. Emulator 2026-12-23 (build/r18_colr.py reads the clip's colr box): a take tagged BT.709 reads primaries 1, transfer 1, matrix 1; with the test hook `--ei surface_dataspace 281149440` (BT.601 625) the same take reads primaries 5, matrix 6, so the encoder follows the surface's tag. **Test phone only:** 'PASS 4k: 8-bit, primaries bt709' (its hardware encoder at 4K). Cycle 14: not verified: emulator hook shows the tag reaches the encoder; phone PASS 4k primaries bt709 owed. |
 | 337 | Photo | Phone DNGs carry no lens-shading gain map, so corners come out dark and tinted (Medium). Found 2026-12-23, review cycle 14. | Fixed 2026-12-23 (0.5.3): the DNG carries the capture's lens shading map as OpcodeList2 (tag 51009): one GainMap opcode per Bayer channel (DngWriter.opcodeList2, from CaptureResult.STATISTICS_LENS_SHADING_CORRECTION_MAP, which the engine asks for with RAW on); the DNG log line says 'lens shading map CxR as gain maps' or 'no lens shading map'. Distortion (WarpRectilinear) is not written. To verify: Release053Test.theDngCarriesTheLensShadingAsFourGainMaps (a 2x2 map gives four GainMaps with the right offsets and gains, and tag 51009 only with a map) (fails with the fix reverted, build/r19_revert.py). **Test phone only** (the emulator's RAW has no shading): an evenly lit wall's DNG has its corners within about 0.3 EV of the centre in a RAW editor. |
-| 338 | Settings | Settings' Photo format offers formats the phone can't write, and every picture then fails (Medium). Found 2026-12-23, review cycle 14. | Fixed 2026-12-23 (0.5.3): Settings' Photo format is filled by the same rule as the Format chips (RawRules.photoFormatOptions over Formats.stills, with the lens's RAW and StillSpeed), greyed with the reason; and if a format's encoder still gives nothing, the camera's JPEG is saved instead (PhotoSaver.saveProcessed). To verify: Release053Test.thePhotoFormatListGreysOutWhatCantBeWritten (Android 13 without AV1: AVIF greyed; no libjxl: JPEG XL greyed; no RAW lens: RAW greyed) (fails with the fix reverted, build/r19_revert.py). **Fixed in part, see #356** (cycle 15). |
-| 340 | Stills | One slow HEIC or AVIF encode, such as a still during a take, greys the format out for Photo too, and it's never measured again (Medium). Found 2026-12-23, review cycle 14. | Fixed 2026-12-23 (0.5.3): HEIC/AVIF figures during a take and in Photo are kept apart, the best of the last three counts (one slow encode among fast ones greys nothing), the figures for the format during takes grey it out only for the Still tool during takes, and the encoder list is read once for the app, not at every still; the self-test measures every format again. To verify: Release053Test.aSlowStillDuringATakeLeavesPhotoHeicAvailable (fails with the fix reverted, build/r19_revert.py). **Test phone:** a HEIC still during a 4K take, then Photo still offers HEIC. **Fixed in part, see #360** (cycle 15). |
-| 345 | Layout | Left-handed layout puts the tabs and tool rail under a side cutout or navigation bar (Low). Found 2026-12-23, review cycle 14. | Fixed 2026-12-23 (0.5.3): left-handed, the side insets swap before the layout is mirrored (ControlRules.layoutInsets), so the tabs and the rail keep clear of a left inset. To verify: Release053Test.thePauseButtonStaysClearOfAnOpenPanelAndInsetsSwapWhenMirrored (left inset 120: the rail lands at x >= 120) (fails with the fix reverted, build/r19_revert.py). **Test phone or a 3-button-navigation emulator:** the emulator uses gesture navigation and has no side cutout, so it shows no side inset. **Fixed in part, see #363** (cycle 15). |
-| 349 | Tools | phone-test's checks.txt reports FAIL for clips the phone can't make by design (Low). Found 2026-12-23, review cycle 14. | Fixed 2026-12-23 (0.5.3): the record test's JSON now says what the take really recorded (codec_recorded, direct, capture_fps), and phone-test prints SKIP with that for a take the lens or encoder can't make as asked. To verify: build/r19_phonecheck.sh 2026-12-23: a slowmo240 JSON with capture_fps 60 gives 'SKIP slowmo240: the lens offers no 240 fps here: recorded at 60 fps'; capture_fps 120 with 230 frames still FAILs; hevc10 recorded as hevc gives SKIP. **Fixed in part, see #357** (cycle 15). |
+| 338 | Settings | Settings' Photo format offers formats the phone can't write, and every picture then fails (Medium). Found 2026-12-23, review cycle 14. | Fixed 2026-12-23 (0.5.3): Settings' Photo format is filled by the same rule as the Format chips (RawRules.photoFormatOptions over Formats.stills, with the lens's RAW and StillSpeed), greyed with the reason; and if a format's encoder still gives nothing, the camera's JPEG is saved instead (PhotoSaver.saveProcessed). To verify: Release053Test.thePhotoFormatListGreysOutWhatCantBeWritten (Android 13 without AV1: AVIF greyed; no libjxl: JPEG XL greyed; no RAW lens: RAW greyed) (fails with the fix reverted, build/r19_revert.py). **Fixed in part, see #356** (cycle 15). Completed 2026-12-23 by #356 (Fixed, not yet verified). |
+| 340 | Stills | One slow HEIC or AVIF encode, such as a still during a take, greys the format out for Photo too, and it's never measured again (Medium). Found 2026-12-23, review cycle 14. | Fixed 2026-12-23 (0.5.3): HEIC/AVIF figures during a take and in Photo are kept apart, the best of the last three counts (one slow encode among fast ones greys nothing), the figures for the format during takes grey it out only for the Still tool during takes, and the encoder list is read once for the app, not at every still; the self-test measures every format again. To verify: Release053Test.aSlowStillDuringATakeLeavesPhotoHeicAvailable (fails with the fix reverted, build/r19_revert.py). **Test phone:** a HEIC still during a 4K take, then Photo still offers HEIC. **Fixed in part, see #360** (cycle 15). Completed 2026-12-23 by #360 (Fixed, not yet verified). |
+| 345 | Layout | Left-handed layout puts the tabs and tool rail under a side cutout or navigation bar (Low). Found 2026-12-23, review cycle 14. | Fixed 2026-12-23 (0.5.3): left-handed, the side insets swap before the layout is mirrored (ControlRules.layoutInsets), so the tabs and the rail keep clear of a left inset. To verify: Release053Test.thePauseButtonStaysClearOfAnOpenPanelAndInsetsSwapWhenMirrored (left inset 120: the rail lands at x >= 120) (fails with the fix reverted, build/r19_revert.py). **Test phone or a 3-button-navigation emulator:** the emulator uses gesture navigation and has no side cutout, so it shows no side inset. **Fixed in part, see #363** (cycle 15). Completed 2026-12-23 by #363 (Fixed, not yet verified). |
+| 349 | Tools | phone-test's checks.txt reports FAIL for clips the phone can't make by design (Low). Found 2026-12-23, review cycle 14. | Fixed 2026-12-23 (0.5.3): the record test's JSON now says what the take really recorded (codec_recorded, direct, capture_fps), and phone-test prints SKIP with that for a take the lens or encoder can't make as asked. To verify: build/r19_phonecheck.sh 2026-12-23: a slowmo240 JSON with capture_fps 60 gives 'SKIP slowmo240: the lens offers no 240 fps here: recorded at 60 fps'; capture_fps 120 with 230 frames still FAILs; hevc10 recorded as hevc gives SKIP. **Fixed in part, see #357** (cycle 15). Completed 2026-12-23 by #357 (Fixed, not yet verified). |
 | 353 | Docs | PHONE-TESTING says the run takes about 15 minutes; it now takes over 20 (Low). Found 2026-12-23, review cycle 14. | Fixed 2026-12-23 (0.5.3): PHONE-TESTING says about 25-30 minutes. To verify: the next run's log span. Cycle 15: not verified: the doc says 25-30 minutes; run 4's log span owed. |
-| 354 | Photo | RAW frames not yet written are lost (or read after free) when the camera closes (Medium). Found 2026-12-23, review cycle 15. | Open |
-| 355 | Photo | Quick presses can overfill the RAW reader: the queue counts jobs, not RAW frames held (Medium). Found 2026-12-23, review cycle 15. | Open |
-| 356 | Photo | HDR and long exposures in a format that can't be written save nothing (Medium). Found 2026-12-23, review cycle 15. | Open |
-| 357 | Tools | phone-test marks the failures it was written to catch as SKIP (Medium). Found 2026-12-23, review cycle 15. | Open |
-| 358 | Photo | DNG gain maps use stored-image coordinates where DNG expects the active area's (Low). Found 2026-12-23, review cycle 15. | Open |
-| 359 | Recording | A press soon after a direct take is prepared fails with 'Recording could not start' (Low). Found 2026-12-23, review cycle 15. | Open |
-| 360 | Stills | A HEIC/AVIF still that is slow once during a take greys the format out for every later take, and nothing measures it again (Low). Found 2026-12-23, review cycle 15. | Open |
-| 361 | Stills | On the direct route the greyed Still tool also blocks DNG stills, which never use the pipeline (Low). Found 2026-12-23, review cycle 15. | Open |
-| 362 | Layout | 'Always landscape' or 'Always vertical' is ignored by direct takes; the box switches shape at the press (Low). Found 2026-12-23, review cycle 15. | Open |
-| 363 | Layout | Sideways, the tab bar still spans the side inset and centres its tabs across it (Low). Found 2026-12-23, review cycle 15. | Open |
-| 364 | Camera | Lens taps are refused for as long as earlier photos are still being saved or fused (Low). Found 2026-12-23, review cycle 15. | Open |
-| 365 | Tools | A pulled cable doesn't give the phone's rotation and settings back, though the doc says it does (Low). Found 2026-12-23, review cycle 15. | Open |
+| 354 | Photo | RAW frames not yet written are lost (or read after free) when the camera closes (Medium). Found 2026-12-23, review cycle 15. | Fixed 2026-12-23 (1.0.0): each RAW frame's rows are copied into the app's own memory the moment it arrives and the camera's Image is closed at once (PhotoSaver.RawFrame, RawRules.copyRows), so a camera closing (Home, a reopen, a Settings change) never takes a frame still to be written with it; the Still tool's DNG does the same. To verify: Release100Test.rawFramesAreCopiedOutAndCountedForThePress (rows copied without the padding, a short last row too) (fails with the fix reverted, build/r20_revert.py). Emulator 2026-12-23 (build/r20_emu.py): a RAW + JPEG bracket of 5, Home 300 ms after the shutter: all 5 DNGs saved, no 'DNG not saved', no crash. **Test phone:** the same at full size (16-bit RAW of the main lens). |
+| 355 | Photo | Quick presses can overfill the RAW reader: the queue counts jobs, not RAW frames held (Medium). Found 2026-12-23, review cycle 15. | Fixed 2026-12-23 (1.0.0): the RAW frames copied out and not yet written are counted (add on arrival, subtract when written), and a press that takes RAW starts only if they and its own frames fit the RAW budget (RawRules.pressFits; 'Still writing RAW pictures: press again in a moment'). To verify: Release100Test.rawFramesAreCopiedOutAndCountedForThePress (2 held + a bracket of 7 in a budget of 8 refused; a third quick RAW press on a 2-frame lens waits) (fails with the fix reverted, build/r20_revert.py). **Test phone:** two RAW brackets of 7 back to back. |
+| 356 | Photo | HDR and long exposures in a format that can't be written save nothing (Medium). Found 2026-12-23, review cycle 15. | Fixed 2026-12-23 (1.0.0): saveBitmap encodes the same picture as JPEG when the chosen format gives nothing, and logs it, so an HDR or a long exposure is never lost. To verify: emulator 2026-12-23 (build/r20_emu.py, hook `--ez fail_encoder true`, HEIC chosen): an HDR of 3 and a 3 s long exposure each logged 'HEIF / HEIC couldn't be written; saved as JPEG instead (#356)' and were saved (saved 1, failed 0 each). |
+| 357 | Tools | phone-test marks the failures it was written to catch as SKIP (Medium). Found 2026-12-23, review cycle 15. | Fixed 2026-12-23 (1.0.0): the record test's JSON gives what the lens lists (lens_high_speed, lens_hlg10, lens_ten_bit), and phone-test prints SKIP only when the lens doesn't list what was asked, else FAIL with what was recorded. To verify: build/r20_phonecheck.sh 2026-12-23: slowmo120 recorded at 60 with the lens listing [120, 240] gives FAIL, with an empty list SKIP; hlg and hevc10 recorded as hevc give FAIL with lens_hlg10 / lens_ten_bit true and SKIP with false. **Test phone:** run 4's checks.txt. |
+| 358 | Photo | DNG gain maps use stored-image coordinates where DNG expects the active area's (Low). Found 2026-12-23, review cycle 15. | Fixed 2026-12-23 (1.0.0): the gain maps' rectangle is in the active area's own coordinates, from (0, 0) to its height and width, as Android's DNG writer gives it (OpcodeList2 applies after the crop to the active area); the unit test asserts that now. To verify: Release053Test.theDngCarriesTheLensShadingAsFourGainMaps (active area (8, 16)-(3008, 4016): tops and lefts equal the channel offsets, bottom 3000, right 4000) (fails with the fix reverted, build/r20_revert.py). **Test phone only:** an evenly lit wall's DNG in a RAW editor. |
+| 359 | Recording | A press soon after a direct take is prepared fails with 'Recording could not start' (Low). Found 2026-12-23, review cycle 15. | Fixed 2026-12-23 (1.0.0): while takes go straight from the camera, a press waits until the camera's session carries the prepared take's own surface ('Preparing the take: press again'; TakeKind.directStartable, ClipRecorder.preparedDirectSurface); nothing is thrown away. To verify: Release100Test.aDirectTakeStartsOnlyOnceTheSessionCarriesItsSurface (fails with the fix reverted, build/r20_revert.py); emulator 2026-12-23 (build/r20_emu.py, `--ez direct true`, a turn 1 s before the press): the take was prepared again ('its turn 180 is now 0') and started ('direct take started ... direct (turn 0)'), no 'direct start failed' (the new surface was in place in time, so the refusal itself didn't fire). **Test phone:** a press right after a turn. |
+| 360 | Stills | A HEIC/AVIF still that is slow once during a take greys the format out for every later take, and nothing measures it again (Low). Found 2026-12-23, review cycle 15. | Fixed 2026-12-23 (1.0.0): a HEIC/AVIF format greyed out for slowness is tried again every fifth time it is asked for (StillSpeed.retryDue), so a fast figure brings it back, during takes and in Photo alike; the log says so ('tried again every 5th time, and by the self-test'). To verify: Release100Test.aSlowFormatIsTriedAgainAndDngStillsStayOnTheDirectRoute (a slow take figure: JPEG four times, HEIC the fifth; a fast figure then: HEIC) (fails with the fix reverted, build/r20_revert.py). |
+| 361 | Stills | On the direct route the greyed Still tool also blocks DNG stills, which never use the pipeline (Low). Found 2026-12-23, review cycle 15. | Fixed 2026-12-23 (1.0.0): the Still tool greys out on the direct route only when the still format needs the pipeline; a DNG still (its own RAW session) stays (TakeKind.stillRefusal with needsPipeline). To verify: Release100Test.aSlowFormatIsTriedAgainAndDngStillsStayOnTheDirectRoute (fails with the fix reverted, build/r20_revert.py). **Test phone:** HEVC 10-bit (direct there) with DNG stills: a DNG saved. |
+| 362 | Layout | 'Always landscape' or 'Always vertical' is ignored by direct takes; the box switches shape at the press (Low). Found 2026-12-23, review cycle 15. | Fixed 2026-12-23 (1.0.0): while takes go straight from the camera the box follows the take's tag before the press too (TakeKind.boxVertical), and a Clip shape other than 'Follow how the phone is held' is said once not to apply ('Straight from the camera the clip follows how the phone is held, not Clip shape'). To verify: Release100Test.theBoxFollowsADirectTakeAndTheTabsKeepOutOfTheInset (the box before the press equals the take's shape under each Clip shape) (fails with the fix reverted, build/r20_revert.py). |
+| 363 | Layout | Sideways, the tab bar still spans the side inset and centres its tabs across it (Low). Found 2026-12-23, review cycle 15. | Fixed 2026-12-23 (1.0.0): sideways the tabs lie within the usable area and the side inset strip gets only the bar's background (ControlRules.tabsRect, a plain view behind), left- or right-handed. To verify: Release100Test.theBoxFollowsADirectTakeAndTheTabsKeepOutOfTheInset (a 120 px inset on either side) (fails with the fix reverted, build/r20_revert.py). **Test phone or a 3-button-navigation emulator:** this emulator uses gesture navigation and has no side inset. |
+| 364 | Camera | Lens taps are refused for as long as earlier photos are still being saved or fused (Low). Found 2026-12-23, review cycle 15. | Fixed 2026-12-23 (1.0.0): a lens tap is held back only while the camera is taking pictures for a press (a countdown, a capture, an interval run, a stack, a DNG still, the engine taking a picture); pictures still being saved or fused don't hold it (PhotoMode.capturingIn). To verify: Release100Test.aLensTapWaitsOnlyForACaptureNotForSaves (SAVING lets a tap through, CAPTURING doesn't) (fails with the fix reverted, build/r20_revert.py). **Test phone:** a lens tap during an HDR's fusion. |
+| 365 | Tools | A pulled cable doesn't give the phone's rotation and settings back, though the doc says it does (Low). Found 2026-12-23, review cycle 15. | Fixed 2026-12-23 (1.0.0): when the restore's adb calls fail (the cable pulled), phone-test prints and logs the exact commands that give the rotation and the settings back once the phone is connected again; PHONE-TESTING says Ctrl-C restores, a pulled cable gets the commands. To verify: build/r20_phonecheck.sh 2026-12-23: with a fake adb that fails every call, run.log names both settings commands and the settings restore command. |
+| 366 | Tools | The CI workflow's pinned actions (checkout, upload-artifact, download-artifact) run on Node 20 and are to be moved to their current major versions, pinned by commit (Low). Found 2026-12-23, review cycle 15's tooling review (1.0 readiness). | Open: the 1.0.0 round is offline, and the commit hashes of the current major versions can only be looked up on GitHub; none is cached on this machine, and a hash isn't guessed. To do with a network: replace the three pins in .github/workflows/build.yml (checkout v4, upload-artifact v4, download-artifact v4) by the current majors' release commits, each with its version in the comment; Gradle and setup-java stay. To verify: the next push's Actions run shows no Node 20 deprecation note. |
 
 ## Reference folder
 
@@ -653,110 +656,117 @@ Run 3 tested 0.5.0 on the test phone (docs/phone-runs/2026-12-23-phone-run3, git
 
 ## Review cycle 15 findings in full
 
-### - [ ] 354. RAW frames not yet written are lost (or read after free) when the camera closes (Medium)
+### - [x] 354. RAW frames not yet written are lost (or read after free) when the camera closes (Medium)
 
-- **Status:** Open
+- **Status:** Fixed 2026-12-23 (1.0.0): each RAW frame's rows are copied into the app's own memory the moment it arrives and the camera's Image is closed at once (PhotoSaver.RawFrame, RawRules.copyRows), so a camera closing (Home, a reopen, a Settings change) never takes a frame still to be written with it; the Still tool's DNG does the same. To verify: Release100Test.rawFramesAreCopiedOutAndCountedForThePress (rows copied without the padding, a short last row too) (fails with the fix reverted, build/r20_revert.py). Emulator 2026-12-23 (build/r20_emu.py): a RAW + JPEG bracket of 5, Home 300 ms after the shutter: all 5 DNGs saved, no 'DNG not saved', no crash. **Test phone:** the same at full size (16-bit RAW of the main lens).
 - **Found:** 2026-12-23, review cycle 15
 
 `PhotoMode.kt:262-278; PhotoSaver.kt:97-129; CineActivity.kt:972; CameraController2.java:1716-1726, 4198`: Each RAW frame stays a live Image of the engine's RAW reader until its DNG job runs on rm-photo (~150 ms each); onPause, reopens and several Settings/chip changes close the reader without waiting, so a RAW+JPEG bracket of 5 followed by Home a second later loses the queued DNGs ('IllegalStateException') and the one being written reads freed memory and can crash natively. Open Camera waits for its image queue in onPause.
 
 **Fix:** Copy the RAW plane into app-owned memory in onRaw/onRawBurst and close the Image at once, or make onPause and every reopen wait for pending RAW jobs. **Test:** Emulator RAW+JPEG bracket of 5 then HOME 300 ms later: all 5 DNGs saved, no 'DNG not saved'; unit rule that a reopen waits while RAW jobs are pending.
 
-### - [ ] 355. Quick presses can overfill the RAW reader: the queue counts jobs, not RAW frames held (Medium)
+### - [x] 355. Quick presses can overfill the RAW reader: the queue counts jobs, not RAW frames held (Medium)
 
-- **Status:** Open
+- **Status:** Fixed 2026-12-23 (1.0.0): the RAW frames copied out and not yet written are counted (add on arrival, subtract when written), and a press that takes RAW starts only if they and its own frames fit the RAW budget (RawRules.pressFits; 'Still writing RAW pictures: press again in a moment'). To verify: Release100Test.rawFramesAreCopiedOutAndCountedForThePress (2 held + a bracket of 7 in a budget of 8 refused; a third quick RAW press on a 2-frame lens waits) (fails with the fix reverted, build/r20_revert.py). **Test phone:** two RAW brackets of 7 back to back.
 - **Found:** 2026-12-23, review cycle 15
 
 `PhotoMode.kt:132; Stills.kt:169-172; PhotoRules.kt:176-193`: A new press is accepted while fewer than 3 save jobs are pending, ignoring how many RAW Images they still hold: a RAW bracket of 7 with 2 DNGs left plus a second bracket of 7 exceeds the reader of 8 and the 7th acquireNextImage crashes the app; on a ~45 MP lens (reader of 2) three quick single RAW presses do the same.
 
 **Fix:** Count RAW frames held (add on arrival, subtract when written) and accept a press only if held + per-press ≤ maxRawImages; or copy frames out as in #354. **Test:** Unit rule pressFits(2, 7, 8) refuses; emulator two RAW brackets of 7 back to back with slowed DNG writes: no crash, the second waits or is refused.
 
-### - [ ] 356. HDR and long exposures in a format that can't be written save nothing (Medium)
+### - [x] 356. HDR and long exposures in a format that can't be written save nothing (Medium)
 
-- **Status:** Open
+- **Status:** Fixed 2026-12-23 (1.0.0): saveBitmap encodes the same picture as JPEG when the chosen format gives nothing, and logs it, so an HDR or a long exposure is never lost. To verify: emulator 2026-12-23 (build/r20_emu.py, hook `--ez fail_encoder true`, HEIC chosen): an HDR of 3 and a 3 s long exposure each logged 'HEIF / HEIC couldn't be written; saved as JPEG instead (#356)' and were saved (saved 1, failed 0 each).
 - **Found:** 2026-12-23, review cycle 15
 
 `PhotoMode.kt:249-251, 410, 428; PhotoSaver.kt:188-196`: #338's JPEG fallback is only in saveProcessed; HDR and long exposures go through saveBitmap, which returns null and recycles the bitmap when the encoder fails (AVIF on Android 13 kept from a preset, or a run-time HEIC/AVIF/JXL failure): seconds of fusion or a 60 s exposure are lost.
 
 **Fix:** In saveBitmap, when the encoder gives null and the format isn't JPEG, encode the same bitmap as JPEG and log it. **Test:** Debug hook failing the chosen encoder: an HDR of 3 and a 3 s long exposure each save a JPEG and log the fallback.
 
-### - [ ] 357. phone-test marks the failures it was written to catch as SKIP (Medium)
+### - [x] 357. phone-test marks the failures it was written to catch as SKIP (Medium)
 
-- **Status:** Open
+- **Status:** Fixed 2026-12-23 (1.0.0): the record test's JSON gives what the lens lists (lens_high_speed, lens_hlg10, lens_ten_bit), and phone-test prints SKIP only when the lens doesn't list what was asked, else FAIL with what was recorded. To verify: build/r20_phonecheck.sh 2026-12-23: slowmo120 recorded at 60 with the lens listing [120, 240] gives FAIL, with an empty list SKIP; hlg and hevc10 recorded as hevc give FAIL with lens_hlg10 / lens_ten_bit true and SKIP with false. **Test phone:** run 4's checks.txt.
 - **Found:** 2026-12-23, review cycle 15
 
 `tools/phone-test.sh:290, 294, 299`: SKIP is chosen whenever the take recorded a lower rate or another codec, without checking what the lens offers: run 3's 60 fps 'slow motion' on a lens listing 120/240 and its HLG fallback on a lens listing HLG10 would now read SKIP, so run 4's checks for #318-#320 can't be trusted.
 
 **Fix:** Write the lens's high-speed rates, HLG10 and 10-bit support into the record test JSON; SKIP only when the lens doesn't list what was asked, otherwise FAIL with what was recorded. **Test:** Fake adb: slowmo120 with capture_fps 60 and the lens listing [120, 240] gives FAIL, an empty list SKIP; same for hlg with and without HLG10.
 
-### - [ ] 358. DNG gain maps use stored-image coordinates where DNG expects the active area's (Low)
+### - [x] 358. DNG gain maps use stored-image coordinates where DNG expects the active area's (Low)
 
-- **Status:** Open
+- **Status:** Fixed 2026-12-23 (1.0.0): the gain maps' rectangle is in the active area's own coordinates, from (0, 0) to its height and width, as Android's DNG writer gives it (OpcodeList2 applies after the crop to the active area); the unit test asserts that now. To verify: Release053Test.theDngCarriesTheLensShadingAsFourGainMaps (active area (8, 16)-(3008, 4016): tops and lefts equal the channel offsets, bottom 3000, right 4000) (fails with the fix reverted, build/r20_revert.py). **Test phone only:** an evenly lit wall's DNG in a RAW editor.
 - **Found:** 2026-12-23, review cycle 15
 
 `DngWriter.kt:80, 204; PhotoSaver.kt:53-54`: With an ActiveArea written, the GainMap rectangle is given in stored-image coordinates, but OpcodeList2 applies after the crop to the active area, so maps shift by the offset and an odd offset swaps the colour channels (tinted corners). The test phone isn't affected; the unit test asserts the shifted values.
 
 **Fix:** Pass (0, 0, activeHeight, activeWidth) as the GainMap area always (as DngCreator does), and fix the test. **Test:** Unit test: active area (8, 16, 3008, 4016) gives GainMap tops/lefts equal to the channel offsets, bottom 3000, right 4000.
 
-### - [ ] 359. A press soon after a direct take is prepared fails with 'Recording could not start' (Low)
+### - [x] 359. A press soon after a direct take is prepared fails with 'Recording could not start' (Low)
 
-- **Status:** Open
+- **Status:** Fixed 2026-12-23 (1.0.0): while takes go straight from the camera, a press waits until the camera's session carries the prepared take's own surface ('Preparing the take: press again'; TakeKind.directStartable, ClipRecorder.preparedDirectSurface); nothing is thrown away. To verify: Release100Test.aDirectTakeStartsOnlyOnceTheSessionCarriesItsSurface (fails with the fix reverted, build/r20_revert.py); emulator 2026-12-23 (build/r20_emu.py, `--ez direct true`, a turn 1 s before the press): the take was prepared again ('its turn 180 is now 0') and started ('direct take started ... direct (turn 0)'), no 'direct start failed' (the new surface was in place in time, so the refusal itself didn't fire). **Test phone:** a press right after a turn.
 - **Found:** 2026-12-23, review cycle 15
 
 `ClipRecorder.kt:394-401; CineActivity.kt:342, 1865-1875, 2016, 2844-2850`: After a turn (or a stop) the new direct surface reaches the session only when onDirectSurface runs, but the press check passes and start() runs first: the check last_session_extra === s.surface fails, the take is discarded and the person must press again; #334's 'press again' note almost never fires. (Found by two reviews.)
 
 **Fix:** Refuse the press with 'Preparing the take: press again' while direct and the session's surface isn't the prepared one (without discarding), or hold the start until the session is rebuilt. **Test:** Emulator --ez direct true with a turn just before the press: the refusal is logged, no 'direct start failed', and the next press records.
 
-### - [ ] 360. A HEIC/AVIF still that is slow once during a take greys the format out for every later take, and nothing measures it again (Low)
+### - [x] 360. A HEIC/AVIF still that is slow once during a take greys the format out for every later take, and nothing measures it again (Low)
 
-- **Status:** Open
+- **Status:** Fixed 2026-12-23 (1.0.0): a HEIC/AVIF format greyed out for slowness is tried again every fifth time it is asked for (StillSpeed.retryDue), so a fast figure brings it back, during takes and in Photo alike; the log says so ('tried again every 5th time, and by the self-test'). To verify: Release100Test.aSlowFormatIsTriedAgainAndDngStillsStayOnTheDirectRoute (a slow take figure: JPEG four times, HEIC the fifth; a fast figure then: HEIC) (fails with the fix reverted, build/r20_revert.py).
 - **Found:** 2026-12-23, review cycle 15
 
 `Stills.kt:38, 237, 243-247; SelfTest.kt:382`: Once the take figure is over the limit no in-take HEIC/AVIF is encoded, so no new figure is ever stored, and the self-test measures only the photo figure; the log's 'the self-test measures it again' is wrong. The same holds for Photo after three slow encodes, until the next app version.
 
 **Fix:** Retry a greyed-out format now and then (every Nth still or after a time) and store its figure, or have the self-test take one in-take HEIC/AVIF still; make the log match. **Test:** Unit test: a slow take figure followed by a fast retry makes usable(HEIC, recording = true) return HEIC again.
 
-### - [ ] 361. On the direct route the greyed Still tool also blocks DNG stills, which never use the pipeline (Low)
+### - [x] 361. On the direct route the greyed Still tool also blocks DNG stills, which never use the pipeline (Low)
 
-- **Status:** Open
+- **Status:** Fixed 2026-12-23 (1.0.0): the Still tool greys out on the direct route only when the still format needs the pipeline; a DNG still (its own RAW session) stays (TakeKind.stillRefusal with needsPipeline). To verify: Release100Test.aSlowFormatIsTriedAgainAndDngStillsStayOnTheDirectRoute (fails with the fix reverted, build/r20_revert.py). **Test phone:** HEVC 10-bit (direct there) with DNG stills: a DNG saved.
 - **Found:** 2026-12-23, review cycle 15
 
 `CineActivity.kt:1303; Hud.kt:740; Stills.kt:40-56`: The Still icon is disabled whenever takes go straight from the camera, but a DNG still uses its own RAW photo session and worked in 0.5.2; now on the test phone (10-bit is always direct) a DNG still tap does nothing and says nothing.
 
 **Fix:** Grey the Still tool only when the chosen still format needs the pipeline (not DNG). **Test:** Unit rule: direct with DNG allowed, direct with JPEG refused; emulator --ez direct true with DNG saves a DNG.
 
-### - [ ] 362. 'Always landscape' or 'Always vertical' is ignored by direct takes; the box switches shape at the press (Low)
+### - [x] 362. 'Always landscape' or 'Always vertical' is ignored by direct takes; the box switches shape at the press (Low)
 
-- **Status:** Open
+- **Status:** Fixed 2026-12-23 (1.0.0): while takes go straight from the camera the box follows the take's tag before the press too (TakeKind.boxVertical), and a Clip shape other than 'Follow how the phone is held' is said once not to apply ('Straight from the camera the clip follows how the phone is held, not Clip shape'). To verify: Release100Test.theBoxFollowsADirectTakeAndTheTabsKeepOutOfTheInset (the box before the press equals the take's shape under each Clip shape) (fails with the fix reverted, build/r20_revert.py).
 - **Found:** 2026-12-23, review cycle 15
 
 `CineActivity.kt:1677-1681, 1735-1752, 2076`: Before the press the box follows the Clip shape setting, but a direct take always records the camera frame turned by its tag, so with 'Always landscape' held upright the box jumps from 16:9 to 9:16 at the press and the clip plays vertical; nothing says Clip shape doesn't apply.
 
 **Fix:** While direct, make the box follow the direct tag before the press and tell the person once (or grey Clip shape while direct). **Test:** Unit rule: frame shape before the press equals the take's for a direct spec under each Clip shape mode; emulator screenshots before and during.
 
-### - [ ] 363. Sideways, the tab bar still spans the side inset and centres its tabs across it (Low)
+### - [x] 363. Sideways, the tab bar still spans the side inset and centres its tabs across it (Low)
 
-- **Status:** Open
+- **Status:** Fixed 2026-12-23 (1.0.0): sideways the tabs lie within the usable area and the side inset strip gets only the bar's background (ControlRules.tabsRect, a plain view behind), left- or right-handed. To verify: Release100Test.theBoxFollowsADirectTakeAndTheTabsKeepOutOfTheInset (a 120 px inset on either side) (fails with the fix reverted, build/r20_revert.py). **Test phone or a 3-button-navigation emulator:** this emulator uses gesture navigation and has no side inset.
 - **Found:** 2026-12-23, review cycle 15
 
 `CineActivity.kt:3394-3396; Hud.kt:1017`: The tabs are placed from right - railW to the screen edge, through the navigation-bar inset, and centred across it, so with 3-button navigation the highlight and label edges lie under the bar where touches go to the system, left- or right-handed; #345's test checks only the rail.
 
 **Fix:** Place the tabs within the inset and fill the inset strip with the bar's background only. **Test:** Unit test of the landscape rectangles with a 120 px inset on either side; emulator 3-button-navigation screenshot.
 
-### - [ ] 364. Lens taps are refused for as long as earlier photos are still being saved or fused (Low)
+### - [x] 364. Lens taps are refused for as long as earlier photos are still being saved or fused (Low)
 
-- **Status:** Open
+- **Status:** Fixed 2026-12-23 (1.0.0): a lens tap is held back only while the camera is taking pictures for a press (a countdown, a capture, an interval run, a stack, a DNG still, the engine taking a picture); pictures still being saved or fused don't hold it (PhotoMode.capturingIn). To verify: Release100Test.aLensTapWaitsOnlyForACaptureNotForSaves (SAVING lets a tap through, CAPTURING doesn't) (fails with the fix reverted, build/r20_revert.py). **Test phone:** a lens tap during an HDR's fusion.
 - **Found:** 2026-12-23, review cycle 15
 
 `CineActivity.kt:1637-1638; PhotoMode.kt:80, 311-322`: capturingNow uses photo.busy, which counts background saves, so after an HDR of 5 or a HEIC burst the lens chips stay greyed for many seconds of fusion/encoding though the camera is idle.
 
 **Fix:** Use a capture-only test for lens taps (capturing, countdown, interval, stacking, a DNG still, the engine taking a picture), leaving pending saves out. **Test:** Unit test: SAVING with pending saves lets a tap through, CAPTURING doesn't; emulator HDR of 3 then a lens tap during fusion opens the lens and the HDR is still saved.
 
-### - [ ] 365. A pulled cable doesn't give the phone's rotation and settings back, though the doc says it does (Low)
+### - [x] 365. A pulled cable doesn't give the phone's rotation and settings back, though the doc says it does (Low)
 
-- **Status:** Open
+- **Status:** Fixed 2026-12-23 (1.0.0): when the restore's adb calls fail (the cable pulled), phone-test prints and logs the exact commands that give the rotation and the settings back once the phone is connected again; PHONE-TESTING says Ctrl-C restores, a pulled cable gets the commands. To verify: build/r20_phonecheck.sh 2026-12-23: with a fake adb that fails every call, run.log names both settings commands and the settings restore command.
 - **Found:** 2026-12-23, review cycle 15
 
 `docs/PHONE-TESTING.md:89; tools/phone-test.sh:95`: With the cable pulled every later adb call fails, restore included, so the phone can stay with auto-rotate off and a forced rotation; the only message is about Reelmark settings, with no commands to put things back.
 
 **Fix:** Limit the claim to Ctrl-C and stops, and when the restore's adb calls fail print the exact commands to run once the phone is back. **Test:** Fake adb failing after the tour's first settings put: run.log names the rotation and the commands.
+
+## 1.0.0 readiness in full
+
+### - [ ] 366. The CI workflow's pinned actions (checkout, upload-artifact, download-artifact) run on Node 20 and are to be moved to their current major versions, pinned by commit (Low)
+
+- **Status:** Open: the 1.0.0 round is offline, and the commit hashes of the current major versions can only be looked up on GitHub; none is cached on this machine, and a hash isn't guessed. To do with a network: replace the three pins in .github/workflows/build.yml (checkout v4, upload-artifact v4, download-artifact v4) by the current majors' release commits, each with its version in the comment; Gradle and setup-java stay. To verify: the next push's Actions run shows no Node 20 deprecation note.
+- **Found:** 2026-12-23, review cycle 15's tooling review

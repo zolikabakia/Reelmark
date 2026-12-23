@@ -102,6 +102,11 @@ object ControlRules {
      *  is worked out, so the real left inset is kept clear on its right. Pure; unit-tested. */
     fun layoutInsets(left: Int, right: Int, mirrored: Boolean): Pair<Int, Int> = if (mirrored) right to left else left to right
 
+    /** Sideways (#363): the tab bar from [right] - [railW] to [right] (the edge of the usable
+     *  area), and the background strip from [right] to the screen's edge [w]: left, right of the
+     *  tabs, then of the strip. Pure; unit-tested. */
+    fun tabsRect(right: Float, railW: Float, w: Float): FloatArray = floatArrayOf(right - railW, right, right, w)
+
     /** Where [x] of a layout [w] wide lands after the left-handed flip. */
     fun mirrorX(x: Float, w: Float, mirrored: Boolean): Float = if (mirrored) w - x else x
 

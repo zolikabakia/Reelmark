@@ -112,9 +112,22 @@ object TakeKind {
     fun directNeedsPrepare(preparedRotation: Int, nowRotation: Int, recording: Boolean): Boolean =
             !recording && ((preparedRotation - nowRotation) % 360 + 360) % 360 != 0
 
+    /** A direct take can start only once the camera's session carries its own prepared surface
+     *  ([prepared] the same object as [session], #359): before, the start failed and the take was
+     *  thrown away. Pure; unit-tested. */
+    fun directStartable(prepared: Any?, session: Any?): Boolean = prepared != null && prepared === session
+
+    /** Whether the picture box stands upright before the press (#362): a direct take records the
+     *  camera's frame turned by its tag whatever Clip shape says, so the box follows that tag
+     *  ([directRotation]); a pipeline take follows Clip shape ([shapeVertical]). Pure; unit-tested. */
+    fun boxVertical(direct: Boolean, directRotation: Int, shapeVertical: Boolean): Boolean =
+            if (direct) playsVertical(0, 0, true, directRotation) else shapeVertical
+
     /** Why the Still tool takes no still now (#335), or null: while takes go straight from the
      *  camera, or the session doesn't feed the pipeline, its last frame would be old or black. */
-    fun stillRefusal(direct: Boolean, sessionFeedsPipeline: Boolean): String? = when {
+    fun stillRefusal(direct: Boolean, sessionFeedsPipeline: Boolean, needsPipeline: Boolean = true): String? = when {
+        // a DNG still comes from its own RAW photo session, never the pipeline (#361)
+        !needsPipeline -> null
         direct -> "No stills with takes straight from the camera"
         !sessionFeedsPipeline -> "No still: the picture isn't reaching the pipeline yet"
         else -> null

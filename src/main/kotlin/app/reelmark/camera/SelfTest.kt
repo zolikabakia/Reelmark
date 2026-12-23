@@ -141,6 +141,10 @@ internal class SelfTest(private val a: CineActivity, private val path: String) {
                                         .put("codec_recorded", a.recorder.lastStartedSpec?.let { (it.chosen ?: it.codec).key } ?: "")
                                         .put("direct", a.recorder.lastStartedSpec?.direct == true)
                                         .put("capture_fps", a.recorder.lastStartedSpec?.let { if (it.captureRate > 0) it.captureRate else it.fps.toDouble() } ?: 0.0)
+                                        // 1.0.0 (#357): what the lens lists, so phone-test can tell "can't" from "didn't"
+                                        .put("lens_high_speed", org.json.JSONArray(a.currentLens?.caps?.highSpeedFps().orEmpty()))
+                                        .put("lens_hlg10", a.currentLens?.caps?.hlg10 == true)
+                                        .put("lens_ten_bit", a.currentLens?.caps?.let { TakeKind.tenBitCamera(it.dynamicRange) } == true)
                                         // 0.4.0: the clip's shape, and the level as the app read it
                                         .put("clip_shape", Prefs.str(Prefs.CLIP_SHAPE))
                                         .put("level_roll", a.levelNow()?.first ?: JSONObject.NULL)

@@ -192,6 +192,26 @@ object RawRules {
         else -> Effective(chosen, null)
     }
 
+    /** Whether a press that takes [perPress] RAW frames may start while [held] RAW frames are
+     *  still waiting to be written (#355): together they must fit the RAW budget ([maxRaw], the
+     *  frames' memory), or quick presses overfilled it. Pure; unit-tested. */
+    fun pressFits(held: Int, perPress: Int, maxRaw: Int): Boolean = perPress <= 0 || held + perPress <= maxRaw
+
+    /** A RAW frame's rows copied out of the camera's buffer (#354): [rows] rows of [rowBytes] from
+     *  [src] laid out [rowStride] apart (padding dropped), into a buffer of their own, so the
+     *  camera's Image can be closed at once. Pure; unit-tested. */
+    fun copyRows(src: java.nio.ByteBuffer, rowStride: Int, rowBytes: Int, rows: Int, direct: Boolean = true): java.nio.ByteBuffer {
+        val dst = if (direct) java.nio.ByteBuffer.allocateDirect(rowBytes * rows) else java.nio.ByteBuffer.allocate(rowBytes * rows)
+        val s = src.duplicate()
+        for (y in 0 until rows) {
+            s.limit(minOf(s.capacity(), y * rowStride + rowBytes))
+            s.position(y * rowStride)
+            dst.put(s)
+        }
+        dst.flip()
+        return dst
+    }
+
     /** Why [f] can't be chosen as the Photo format here ("" if it can, #338): RAW without a RAW lens,
      *  or a still format this phone can't write ([stillWhy], from Formats.stills). */
     fun formatWhy(f: PhotoRules.Format, lensRaw: Boolean, stillWhy: (String) -> String): String = when {

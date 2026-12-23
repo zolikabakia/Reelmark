@@ -79,6 +79,10 @@ internal class PhotoMode(private val a: CineActivity) {
     /** Busy with something a mode, lens or drive change must not cut into. */
     val busy get() = state != State.IDLE || pending.get() > 0
 
+    /** The camera is taking pictures for a press now (#364): a countdown, a capture, an interval
+     *  run or a stack; pictures still being saved or fused in the background don't count. */
+    val capturing get() = capturingIn(state)
+
     /** The bracket's frame count (bracketing or HDR). */
     fun bracketCount() = if (drive() == PhotoRules.Drive.HDR) Prefs.integer(Prefs.HDR_N).coerceIn(3, 6)
     else Prefs.integer(Prefs.BRACKET_N).coerceIn(3, 7)
@@ -131,6 +135,12 @@ internal class PhotoMode(private val a: CineActivity) {
         }
         if (!Stills.queueAccepts(pending.get())) {
             a.showToast("Still saving the last pictures")
+            return
+        }
+        // the RAW frames still to be written count too (#355)
+        if (!RawRules.pressFits(rawHeld.get(), rawPerPress(), maxRawImages())) {
+            Log.i(TAG, "press refused: ${rawHeld.get()} RAW frames still to be written, ${rawPerPress()} more wouldn't fit (#355)")
+            a.showToast("Still writing RAW pictures: press again in a moment")
             return
         }
         val t = Prefs.integer(Prefs.PHOTO_TIMER)
@@ -263,7 +273,24 @@ internal class PhotoMode(private val a: CineActivity) {
         gotPicture()
         val n = nameNow()
         val asp = aspect()
-        save("DNG") { PhotoSaver.saveDng(a, raw, n, asp) }
+        // copied out and the camera's Image closed at once (#354); counted until written (#355)
+        val f = PhotoSaver.RawFrame.of(raw)
+        rawHeld.incrementAndGet()
+        save("DNG") { try { PhotoSaver.saveDng(a, f, n, asp) } finally { rawHeld.decrementAndGet() } }
+    }
+
+    /** RAW frames copied out and not yet written (#355). */
+    private val rawHeld = AtomicInteger(0)
+
+    /** The RAW frames one press takes now (0 when it takes no RAW). */
+    private fun rawPerPress(): Int {
+        val eff = effective()
+        if (!eff.format.raw) return 0
+        return when (drive()) {
+            PhotoRules.Drive.BURST -> Prefs.integer(Prefs.BURST_N)
+            PhotoRules.Drive.BRACKET -> bracketCount()
+            else -> 1
+        }
     }
 
     /** A burst or bracket of RAW frames. */
@@ -274,7 +301,12 @@ internal class PhotoMode(private val a: CineActivity) {
             raws.forEach { it.close() }   // the HDR is made from the JPEGs; no RAW is kept
             return
         }
-        raws.forEachIndexed { i, r -> save("DNG ${i + 1}/${raws.size}") { PhotoSaver.saveDng(a, r, "${n}_${i + 1}", asp) } }
+        // all copied out and the camera's Images closed before any is written (#354)
+        val frames = raws.map { PhotoSaver.RawFrame.of(it) }
+        rawHeld.addAndGet(frames.size)
+        frames.forEachIndexed { i, f ->
+            save("DNG ${i + 1}/${frames.size}") { try { PhotoSaver.saveDng(a, f, "${n}_${i + 1}", asp) } finally { rawHeld.decrementAndGet() } }
+        }
     }
 
     /** Every callback of one press has come (the engine's onPictureCompleted). */
@@ -476,6 +508,9 @@ internal class PhotoMode(private val a: CineActivity) {
 
     companion object {
         private const val TAG = "Reelmark"
+
+        /** Whether [s] keeps the lens from changing (#364). Pure; unit-tested. */
+        fun capturingIn(s: State): Boolean = s == State.COUNTDOWN || s == State.CAPTURING || s == State.INTERVAL || s == State.STACKING
 
         /** One saving thread: pictures are written one after another, at low priority. */
         private val work = Executors.newSingleThreadExecutor { r -> Thread(r, "rm-photo").apply { priority = Thread.NORM_PRIORITY - 1 } }

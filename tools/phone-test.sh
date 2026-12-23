@@ -97,8 +97,15 @@ LOGCAT_PID=$!
 rot_auto=""; rot_user=""; settings_back=0
 restore_phone() {
   if [ -n "$rot_auto" ]; then
-    timeout 10 adb shell settings put system user_rotation "${rot_user:-0}" >/dev/null 2>&1
-    timeout 10 adb shell settings put system accelerometer_rotation "${rot_auto:-1}" >/dev/null 2>&1
+    # with the cable pulled these fail: then the commands to run once the phone is back (#365)
+    if ! { timeout 10 adb shell settings put system user_rotation "${rot_user:-0}" >/dev/null 2>&1 &&
+           timeout 10 adb shell settings put system accelerometer_rotation "${rot_auto:-1}" >/dev/null 2>&1; }; then
+      {
+        echo "   The phone didn't answer, so its screen rotation is still forced. Once it is connected again, run:"
+        echo "     adb shell settings put system user_rotation ${rot_user:-0}"
+        echo "     adb shell settings put system accelerometer_rotation ${rot_auto:-1}"
+      } | tee -a "$LOG"
+    fi
     rot_auto=""
   fi
   if [ "$settings_back" = 0 ] && [ -s "$OUT/settings-before.xml" ]; then
@@ -107,7 +114,11 @@ restore_phone() {
     if timeout 20 adb exec-in run-as $PKG sh -c 'cat > shared_prefs/reelmark.xml' < "$OUT/settings-before.xml" 2>>"$LOG"; then
       echo "   your Reelmark settings are back as they were before the run" | tee -a "$LOG"
     else
-      echo "   (couldn't put your Reelmark settings back; they stay at the test's: automatic exposure)" | tee -a "$LOG"
+      {
+        echo "   (couldn't put your Reelmark settings back; they stay at the test's: automatic exposure)"
+        echo "   Once the phone is connected again, run:"
+        echo "     adb exec-in run-as $PKG sh -c 'cat > shared_prefs/reelmark.xml' < \"$OUT/settings-before.xml\""
+      } | tee -a "$LOG"
     fi
   fi
 }
@@ -282,21 +293,30 @@ check() {  # name, ok (0/1/skip), what
 }
 # what a take really recorded, from its JSON (0.5.3, #349): codec_recorded, capture_fps
 took() { grep -o "\"$2\": *[^,}]*" "$OUT/rec-$1.json" 2>/dev/null | head -1 | sed 's/.*: *//; s/"//g' | tr -d '\r'; }
+# what the lens lists (1.0.0, #357): lens_high_speed (a list), lens_hlg10, lens_ten_bit; SKIP only
+# when the lens doesn't list what was asked, else a lower rate or another codec is a FAIL
+lists() { grep -o "\"lens_high_speed\": *\[[^]]*\]" "$OUT/rec-$1.json" 2>/dev/null | grep -qw "$2"; }
 if command -v ffprobe >/dev/null; then
   say "Checks of the clips"
   # 10-bit straight from the camera: really 10 bits (run 3: Main 10 holding 8-bit pictures)
   # (a take the lens or encoder can't make as asked is lowered by design: SKIP with what it recorded)
   pf=$(probe hevc10 pix_fmt); cr=$(took hevc10 codec_recorded)
-  if [ -n "$cr" ] && [ "$cr" != hevc10 ]; then check hevc10 skip "recorded as $cr: no 10-bit route on this lens or encoder"
+  if [ -n "$cr" ] && [ "$cr" != hevc10 ]; then
+    if [ "$(took hevc10 lens_ten_bit)" = true ]; then check hevc10 0 "recorded as $cr, though the lens lists a 10-bit output"
+    else check hevc10 skip "recorded as $cr: this lens lists no 10-bit output"; fi
   else check hevc10 "$([[ "$pf" == *10le ]] && echo 1 || echo 0)" "pix_fmt $pf (want yuv420p10le)"; fi
   # HLG straight from the camera: 10 bits, HLG and BT.2020 tags
   pf=$(probe hlg pix_fmt); tr=$(probe hlg color_transfer); pr=$(probe hlg color_primaries); cr=$(took hlg codec_recorded)
-  if [ -n "$cr" ] && [ "$cr" != hlg ]; then check hlg skip "recorded as $cr: this lens gives no HLG here"
+  if [ -n "$cr" ] && [ "$cr" != hlg ]; then
+    if [ "$(took hlg lens_hlg10)" = true ]; then check hlg 0 "recorded as $cr, though the lens lists HLG10"
+    else check hlg skip "recorded as $cr: this lens lists no HLG10"; fi
   else check hlg "$([[ "$pf" == *10le && "$tr" == arib-std-b67 && "$pr" == bt2020 ]] && echo 1 || echo 0)" "pix_fmt $pf, transfer $tr, primaries $pr (want 10le, arib-std-b67, bt2020)"; fi
   # slow motion: as many frames as the rate captured in 4 s (written to play at 30 fps, slowed)
   for r in 120 240; do
     nf=$(probe slowmo$r nb_frames); fr=$(probe slowmo$r avg_frame_rate); cf=$(took slowmo$r capture_fps); cf=${cf%%.*}
-    if [ -n "$cf" ] && [ "${cf:-0}" -lt "$r" ]; then check slowmo$r skip "the lens offers no $r fps here: recorded at ${cf} fps"
+    if [ -n "$cf" ] && [ "${cf:-0}" -lt "$r" ]; then
+      if lists slowmo$r "$r"; then check slowmo$r 0 "recorded at ${cf} fps, though the lens lists $r fps"
+      else check slowmo$r skip "the lens lists no $r fps: recorded at ${cf} fps"; fi
     else check slowmo$r "$([ "${nf:-0}" -ge $(( r * 4 * 7 / 10 )) ] && echo 1 || echo 0)" "$nf frames for 4 s at $r fps (want about $(( r * 4 ))), plays at $fr"; fi
   done
   # timelapse: one frame every 0.5 s for 10 s, at 24 fps (run 3: 235 frames in 0.82 s); and short:

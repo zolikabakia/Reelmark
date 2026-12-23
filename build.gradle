@@ -23,8 +23,8 @@ android {
         // throughout (#27); Android 8-10 would need a second code path for each.
         minSdk 30
         targetSdk 35
-        versionCode 12
-        versionName '0.5.3'   // review cycle 14's fixes (#329-#353): RAW groups and lenses, the direct route's surface, tag and stills, DNG lens shading, phone-test
+        versionCode 13
+        versionName '1.0.0'   // the 1.0 release: review cycle 15's fixes (#354-#365), CHANGELOG.md, a full (not pre-) release
         // JPEG XL stills: libjxl (vendored in third_party/libjxl) built by ndk-build for phones
         // (arm64, 32-bit armeabi-v7a) and the emulator (x86_64); no CMake and no download needed
         externalNativeBuild {

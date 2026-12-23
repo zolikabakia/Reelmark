@@ -67,7 +67,10 @@ object DngWriter {
      *  the reader to the raw values over [area] (top, left, bottom, right), each channel's pixels
      *  every second row and column from its place in the pattern. Big-endian, as the DNG spec
      *  writes opcode lists in any file. Pure; unit-tested. */
-    fun opcodeList2(s: Shading, area: IntArray, cfa: Int): ByteArray {
+    fun opcodeList2(s: Shading, activeArea: IntArray?, width: Int, height: Int, cfa: Int): ByteArray {
+        // OpcodeList2 applies after the crop to the active area: the maps' rectangle is in the
+        // active area's own coordinates, from (0, 0), as Android's DNG writer gives it (#358)
+        val area = activeArea?.let { intArrayOf(0, 0, it[2] - it[0], it[3] - it[1]) } ?: intArrayOf(0, 0, height, width)
         val n = s.rows * s.cols
         val b = java.nio.ByteBuffer.allocate(4 + 4 * (16 + 76 + 4 * n)).order(java.nio.ByteOrder.BIG_ENDIAN)
         b.putInt(4)
@@ -201,7 +204,7 @@ object DngWriter {
         m.forwardMatrix2?.let { if (m.colorMatrix2 != null) t += 50965 to srats(it) }
         // the lens's fall-off, corrected by the reader (#337)
         m.shading?.takeIf { it.rows > 0 && it.cols > 0 && it.gains.size >= it.rows * it.cols * 4 }?.let { s ->
-            t += 51009 to V.Undefined(opcodeList2(s, m.activeArea ?: intArrayOf(0, 0, m.height, m.width), m.cfa))
+            t += 51009 to V.Undefined(opcodeList2(s, m.activeArea, m.width, m.height, m.cfa))
         }
         return t.sortedBy { it.first }
     }

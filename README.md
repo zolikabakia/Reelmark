@@ -14,8 +14,11 @@ logic of a well-known cinema camera app, with its own name, icon, look and wordi
 
 ![Reelmark in portrait, with the ISO ruler open](docs/images/camera-portrait-iso.png)
 
-> **Status: early; the current version is on the [Releases page](https://github.com/zolikabakia/Reelmark/releases).** Needs Android 11 or newer. Tested on the Android emulator (Android 15,
-> 4K and 1080p screens) with a back camera and a three-lens front camera. See [ISSUES(75).md](ISSUES(75).md) for what is open.
+> **Status: 1.0.** The current version is on the [Releases page](https://github.com/zolikabakia/Reelmark/releases);
+> what changed is in [CHANGELOG.md](CHANGELOG.md). Needs Android 11 or newer. Tested on the Android
+> emulator (Android 15, 4K and 1080p screens, a back camera and a three-lens front camera) and on a
+> real phone through `tools/phone-test.sh` (three runs so far; see [docs/PHONE-TESTING.md](docs/PHONE-TESTING.md)).
+> What is still open, and what only a phone can show, is in [ISSUES(76).md](ISSUES(76).md).
 
 ## Download
 
@@ -43,8 +46,11 @@ To test on your own phone from Linux, see [docs/PHONE-TESTING.md](docs/PHONE-TES
 - **Recording:** HEVC or H.264, any resolution the camera offers, standard or flat colour,
   anti-flicker, lens-distortion correction, mono or stereo sound from a chosen built-in
   microphone, 44.1 or 48 kHz, a dropped-frame warning (or stop), and an optional half-size proxy
-  of every clip. Clips always come out as the preview shows them: upright, 16:9 (or 9:16 with
-  vertical video), mirrored or flipped exactly when the preview is. A long take is never cut: near
+  of every clip. Clips come out as the preview shows them, upright, mirrored or flipped exactly
+  when the preview is: through the GPU pipeline the largest 16:9 or 9:16 part of the picture as the
+  phone is held (Settings > Clip shape); straight from the camera (10-bit, HLG and slow motion
+  where the GPU can't record them) the camera's full frame at the chosen resolution, turned by its
+  orientation tag. A long take is never cut: near
   the 4 GB file limit recording carries on into the next file (name, name_p2, ...) without a
   gap. With "Save location" on, each clip carries the phone's current GPS position.
 - **LUTs and RM Log:** record with a look, or record Reelmark's own log curve (RM Log) with the
@@ -72,9 +78,9 @@ To test on your own phone from Linux, see [docs/PHONE-TESTING.md](docs/PHONE-TES
   - Settings > Camera info lists what every lens offers.
 - **Licences:** Settings > About > Open-source licences shows the licence of every part the app
   carries (Open Camera's GPLv3, libjxl and its parts, the Kotlin standard library), offline.
-- **Instant record:** the next clip is prepared in advance; the first picture frame reaches the
-  clip about 0.07 s after the finger goes down (the original: about 0.43 s), measured the same way
-  from outside for both apps with sound off, so the picture, not the sound, is timed.
+- **Instant record:** the next clip is prepared in advance; on the emulator the first picture
+  frame reaches the clip about 0.06-0.18 s after the press ([docs/PERFORMANCE.md](docs/PERFORMANCE.md));
+  measured the same way from outside, the original took about 0.43 s.
 - **Offline only:** no account, no network, no cloud; nothing in the app goes online.
 - **Photo mode:** a Photo / Video switch, each mode with its own settings; full-size pictures
   from the camera's still stream in JPEG, RAW (DNG, written by Reelmark with the camera's levels,
@@ -82,12 +88,19 @@ To test on your own phone from Linux, see [docs/PHONE-TESTING.md](docs/PHONE-TES
   shutter up to 30 s, white balance and focus; shapes 4:3, 16:9, 1:1, 3:2 and 2.39:1; single,
   burst, exposure bracketing, HDR (exposures fused), interval and long exposure (light trails,
   smooth water, bulb); a self-timer; A / P / M exposure modes with two custom slots; photo presets.
+- **Shooting comforts (0.5.x):** pause and resume within one clip, a rotate button for phones
+  kept with auto-rotate off, a button that hides the controls (and auto-hide while recording), a
+  level (horizon, tilt, bubble or edge marks, with a quick toggle), volume keys for record, zoom,
+  exposure, ISO or focus, tap and long-press actions (focus, expose, AE/AF lock, shutter, hide the
+  controls) and a double tap back to autofocus, 24 accent colours or the phone's own, and frame
+  guides for 16:9 and 3:2 besides 2.39:1, 1.85:1, 4:3, 1:1 and 9:16.
 - **Media tab:** your clips with thumbnails, length, size and slate notes; sort, select, share,
   delete, import, and a "good takes" list.
 - **Settings tab:** recording, camera, audio, monitoring and file options; presets; reset.
-- **Fast:** about 0.4-0.5 s from tap to first frame and about 0.5 s to a live picture on the
-  emulator; no AppCompat or other runtime libraries (the Kotlin standard library, and libjxl for
-  JPEG XL stills).
+- **Fast:** on the emulator the release build draws its first frame about 0.35-0.4 s after the
+  tap and shows the camera's picture about 0.45-0.65 s after it starts (the debug build with test
+  hooks takes about 0.6-0.7 s); see [docs/PERFORMANCE.md](docs/PERFORMANCE.md). No AppCompat or
+  other runtime libraries (the Kotlin standard library, and libjxl for JPEG XL stills).
 
 ![Landscape](docs/images/camera-landscape.png)
 
@@ -121,6 +134,7 @@ See [BUILDING.md](BUILDING.md). In short: `gradlew assembleDebug` in this folder
 - [docs/COLOUR.md](docs/COLOUR.md): RM Log, the LUT modes, the built-in looks and the GPU pipeline.
 - [docs/EMULATOR.md](docs/EMULATOR.md): the test phone, its cameras and how to drive it.
 - [docs/PHONE-TESTING.md](docs/PHONE-TESTING.md): testing on a real phone from Fedora, and what to send back.
+- [CHANGELOG.md](CHANGELOG.md): what each version changed, and 1.0's known limits.
 - [MECHANICS.md](MECHANICS.md): every number that shapes how the camera behaves, with its source.
 
 ## Licence and credits

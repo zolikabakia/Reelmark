@@ -148,7 +148,7 @@ internal class Stills(private val a: CineActivity) {
     fun onRaw(raw: RawImage) {
         // Reelmark's own DNG writer, as in the photo mode (#273): Android's DngCreator refused the
         // emulator's metadata (closes the image)
-        val uri = PhotoSaver.saveDng(a, raw, dngName, null)
+        val uri = PhotoSaver.saveDng(a, PhotoSaver.RawFrame.of(raw), dngName, null)   // copied out at once (#354)
         a.ui.post { finishDng(if (uri != null) "Still saved: DNG (RAW)" else "The DNG couldn't be saved") }
     }
 
@@ -235,7 +235,7 @@ internal object StillSpeed {
         Log.i("Reelmark", "${s.title}${if (recording) " during a take" else ""}: $ms ms for %.1f MP, $v ms per MP (counts: $counts)"
                 .format(java.util.Locale.US, pixels / 1e6) +
                 if (Formats.slowWhy(counts).isNotEmpty()) " (too slow: greyed out" + (if (recording) " during takes" else "") +
-                        "; the self-test measures it again)" else "")
+                        "; tried again every ${RETRY_EVERY}th time, and by the self-test)" else "")
     }
 
     /** Adds [msPerMp] to [s]'s last figures, for this version of the app ([recording]: during a take). */
@@ -255,8 +255,23 @@ internal object StillSpeed {
 
     /** [s], or JPEG where [s] is too slow on this phone ([recording]: during a take, by the take's
      *  own figures; a format chosen before it was measured). */
-    fun usable(s: Formats.Still, recording: Boolean = false): Formats.Still =
-            if (Formats.slowWhy(figure(s, recording)).isNotEmpty()) Formats.Still.JPEG else s
+    /** A format greyed out for slowness is tried again every [RETRY_EVERY]th time it is asked for
+     *  (#360: nothing measured it again), so a fast figure can bring it back. */
+    const val RETRY_EVERY = 5
+    private val asked = HashMap<String, Int>()
+
+    /** For unit tests: the retry counts start afresh. */
+    internal fun resetRetries() = synchronized(asked) { asked.clear() }
+
+    /** Whether the [n]th request for a slow format is a retry. Pure; unit-tested. */
+    fun retryDue(n: Int): Boolean = n > 0 && n % RETRY_EVERY == 0
+
+    fun usable(s: Formats.Still, recording: Boolean = false): Formats.Still {
+        if (Formats.slowWhy(figure(s, recording)).isEmpty()) return s
+        val k = key(s, recording)
+        val n = synchronized(asked) { ((asked[k] ?: 0) + 1).also { asked[k] = it } }
+        return if (retryDue(n)) s else Formats.Still.JPEG
+    }
 
     /** The figures of this version of the app (Photo's, or during takes). */
     fun map(recording: Boolean = false): Map<Formats.Still, Int> =

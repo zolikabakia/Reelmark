@@ -62,7 +62,7 @@ person's decision as with #303). Don't change the repository's git config.
 ## Tests and checks
 
 ```
-gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 223): clip notes (incl. the move out of the
+gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 228): clip notes (incl. the move out of the
                             settings file and one save per burst), presets and lens limits, frame
                             watch, audio meter (incl. who releases the microphone), orientation,
                             lens rules (frame rates, correction, listing, LEGACY stream cap),
@@ -171,8 +171,9 @@ several screenshots for comparison. Screenshots are full device resolution (2160
   one JPEG in the same process, #331; its summary is `<name>_photo.json`), `--ei turn_before_press
   <deg>` (a record test: the phone taken as turned to that side 1 s before the press, #334),
   `--ez no_raw true` (the lens counts as giving no RAW, #330), `--ez stack_fail true` (the long
-  exposure's read-back fails, #344). The record test's JSON also gives `codec_recorded`, `direct`
-  and `capture_fps` (#349); the screen tour has 18 screens (a take with the ISO panel open, #339).
+  exposure's read-back fails, #344); 1.0.0: `--ez fail_encoder true` (every still format but JPEG
+  fails to encode, #356). The record test's JSON also gives `codec_recorded`, `direct` and
+  `capture_fps` (#349), and since 1.0.0 `lens_high_speed`, `lens_hlg10`, `lens_ten_bit` (#357); the screen tour has 18 screens (a take with the ISO panel open, #339).
 - `--es bench hdr|heic|avif` (0.5.2, any launch of a debug build): times work that was too slow on
   the test phone, at its picture sizes, and saves nothing: `hdr` fuses four 4624x3472 frames as the
   Photo mode's HDR does, `heic` and `avif` encode a 4032x2268 and a 1920x1080 picture; the times are
@@ -184,12 +185,14 @@ several screenshots for comparison. Screenshots are full device resolution (2160
 - The start is traced in every build's log (0.5.2): 'start to first frame: process to onCreate N
   ms, super, theme N, settings read N, ... layout and first draw N; N ms after onCreate began'.
   `build/r18_coldstart.py <apk> <label>` installs an APK and gives five cold starts with it.
-- `--es screen_tour <tag>` (0.5.1, any launch of a debug build): shows 17 screens in turn (Video,
-  its frame-rate, exposure, monitoring and LUT panels, a short take, the slate, Media, Settings'
+- `--es screen_tour <tag>` (0.5.1, any launch of a debug build): shows 18 screens in turn (Video,
+  its frame-rate, exposure, monitoring and LUT panels, a short take and the same take with the ISO
+  panel open (0.5.3), the slate, Media, Settings'
   three panels, Photo with its drive, format and timer panels, the controls hidden), saving
   `<tag>_NN_<screen>.png` for each in the app's files folder, then goes back to the mode it found.
-  `build/r17_tour.py` runs it upright and both landscape ways at the emulator's size and 1080x2340
-  and makes contact sheets; phone-test.sh pulls the phone's into its archive.
+  `build/r19_tour.py` runs it upright and both landscape ways and makes a contact sheet each
+  (`build/r17_tour.py`, also at 1080x2340, waits for the 17th screen only); phone-test.sh pulls the
+  phone's into its archive.
 - `tools/phototest.py <name> [out] [am extras]` (0.5.0): starts Reelmark in the Photo mode with
   `--es photo_test <name>`, presses the shutter once the camera is ready (a long exposure that
   runs until pressed again, or an interval run, is stopped after `--el hold_ms`), waits for every

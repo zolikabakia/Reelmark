@@ -93,7 +93,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          sparse-checkout: build.gradle
+          sparse-checkout: |
+            build.gradle
+            CHANGELOG.md
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -109,8 +111,16 @@ jobs:
             echo "v$V is already released; its downloads stay as published (raise versionName to publish again)"
             exit 0
           fi
-          gh release create "v$V" out/*.apk --target "$GITHUB_SHA" --title "Reelmark $V" --prerelease \
-            --notes "Android 11 or newer (arm64, 32-bit ARM and x86_64).
+          # a pre-release only while the major version is 0: 1.0.0 and later are full releases
+          PRE=""
+          case "$V" in 0.*) PRE="--prerelease";; esac
+          # the notes: CHANGELOG.md's section for this version ("## <V> ..." up to the next "## "),
+          # else the two lines about the downloads. The asset names stay as phone-test.sh matches them.
+          NOTES=$(awk -v v="$V" 'index($0, "## " v " ") == 1 || $0 == "## " v { on = 1; next } on && /^## / { exit } on { print }' CHANGELOG.md 2>/dev/null)
+          if [ -z "$(printf '%s' "$NOTES" | tr -d '[:space:]')" ]; then
+            NOTES="Android 11 or newer (arm64, 32-bit ARM and x86_64).
 
           - \`reelmark-$V.apk\`: the app.
           - \`reelmark-$V-debug-with-test-hooks.apk\`: the same app with the test hooks that \`tools/phone-test.sh\` drives (see docs/PHONE-TESTING.md). Both carry the same signature, so either installs over the other."
+          fi
+          gh release create "v$V" out/*.apk --target "$GITHUB_SHA" --title "Reelmark $V" $PRE --notes "$NOTES"

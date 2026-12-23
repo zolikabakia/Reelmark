@@ -6,7 +6,7 @@ every result into one file to hand back for the issue list.
 
 What it does on the phone: it installs Reelmark, grants Reelmark's own permissions, and records
 about 30 short test clips and stills with Reelmark's test hooks. It changes no phone setting and
-uses no network on the phone; Reelmark's own settings are put back to its defaults at the end. The clips stay in the phone's Movies/Reelmark and Pictures folders;
+uses no network on the phone; your own Reelmark settings, saved at the start, are put back at the end. The clips stay in the phone's Movies/Reelmark and Pictures folders;
 delete them afterwards if you like.
 
 ## 1. Once: set up the phone
@@ -84,9 +84,12 @@ bash tools/phone-test.sh
   debug build and then the release build (`reelmark-<version>.apk` from the same release), each
   with Reelmark's own start trace. Since 0.5.3: a take the lens or encoder can't make as asked (no
   240 fps, no 10-bit route) shows as SKIP with what it recorded, from the take's JSON
-  (`codec_recorded`, `capture_fps`), not FAIL; the phone's whole log is kept before the cold starts
-  (`logcat-full.txt`; `logcat-coldstart.txt` after them); and if the run stops early (Ctrl-C, the
-  cable pulled) the phone's auto-rotate and your Reelmark settings are still put back. Since 0.4.0 the takes follow how the phone is held: on a table (flat) they
+  (`codec_recorded`, `capture_fps`); since 1.0.0 only when the lens doesn't list what was asked
+  (`lens_high_speed`, `lens_hlg10`, `lens_ten_bit` in the same JSON), else it is a FAIL. The
+  phone's whole log is kept before the cold starts (`logcat-full.txt`; `logcat-coldstart.txt`
+  after them). If the run is stopped early with Ctrl-C, the phone's auto-rotate and your Reelmark
+  settings are put back; if the cable is pulled the phone can't be reached, so the script prints
+  the exact `adb` commands to run once it is connected again (also in `run.log`). Since 0.4.0 the takes follow how the phone is held: on a table (flat) they
   use the screen's orientation, and every take's JSON carries `clip_shape`, `level_roll` and
   `level_tilt`.
 - Near the end it asks you to work three controls by hand, because no script can judge them:

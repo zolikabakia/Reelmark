@@ -3,6 +3,22 @@
 Measured on the Android emulator "Blackmagic" (Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
 RAM), debug build, back camera unless noted.
 
+## 1.0.0 (2026-12-23): the fix round after review cycle 15
+
+Same emulator, debug build, a fresh cold boot (`build/r18_coldstart.py`, then the self-test):
+
+| | 0.5.3 | 1.0.0 |
+|---|---|---|
+| Launch, debug build (5 cold starts) | 601, 742, 1128, 700, 639 ms (median 700) | 861, 776, 694, 692, 650 ms (median 694) |
+| Camera ready, the same starts | 590-1062 ms (median 714) | 611-877 ms (median 691) |
+| Record start, press to first frame (self-test, both LUT paths) | 115, 73 ms | 196, 99 ms (recording started 125, 81 ms) |
+
+What 1.0.0 adds to these paths: nothing at start or at a Video press except one check that a
+direct take's surface is in the session (direct takes only); a RAW frame is now copied out when it
+arrives (about 10-20 ms a 16 MP frame on the camera thread, in the Photo mode with RAW only). The
+numbers are within this emulator's spread (record start ranged 56-196 ms over the last rounds,
+measured the same way).
+
 ## 0.5.3 (2026-12-23): the fix round after review cycle 14
 
 Same emulator, debug build, after a cold boot (`build/r18_coldstart.py`: install, a warm-up start,

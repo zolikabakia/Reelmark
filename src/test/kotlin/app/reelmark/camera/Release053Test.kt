@@ -127,7 +127,9 @@ class Release053Test {
         // a 2x2 shading map: corners brighter by 2x, red and blue a little more
         val gains = FloatArray(2 * 2 * 4) { i -> 2f + (i % 4) * 0.1f }
         val s = DngWriter.Shading(2, 2, gains)
-        val ops = DngWriter.opcodeList2(s, intArrayOf(8, 16, 3008, 4016), 0)
+        // an active area of (8, 16)-(3008, 4016) in the stored picture: the maps cover it from its own
+        // (0, 0), 3000 x 4000 (#358: they were given in stored-picture coordinates)
+        val ops = DngWriter.opcodeList2(s, intArrayOf(8, 16, 3008, 4016), 4032, 3024, 0)
         val b = ByteBuffer.wrap(ops).order(ByteOrder.BIG_ENDIAN)
         assertEquals(4, b.int)                      // four opcodes
         for (ch in 0 until 4) {
@@ -137,11 +139,11 @@ class Release053Test {
             assertEquals(76 + 4 * 4, b.int)
             val top = b.int
             val left = b.int
-            assertEquals(3008, b.int)
-            assertEquals(4016, b.int)
+            assertEquals(3000, b.int)
+            assertEquals(4000, b.int)
             // RGGB: red at (0,0), green on red rows (0,1), green on blue rows (1,0), blue (1,1)
-            assertEquals(8 + intArrayOf(0, 0, 1, 1)[ch], top)
-            assertEquals(16 + intArrayOf(0, 1, 0, 1)[ch], left)
+            assertEquals(intArrayOf(0, 0, 1, 1)[ch], top)
+            assertEquals(intArrayOf(0, 1, 0, 1)[ch], left)
             assertEquals(0, b.int); assertEquals(1, b.int); assertEquals(2, b.int); assertEquals(2, b.int)
             assertEquals(2, b.int); assertEquals(2, b.int)
             assertEquals(1.0, b.double, 1e-9); assertEquals(1.0, b.double, 1e-9)

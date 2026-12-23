@@ -45,7 +45,49 @@ object DngWriter {
         /** The sensor's active area inside the picture: top, left, bottom, right; null = all. */
         val activeArea: IntArray? = null,
         val baselineExposure: Double = 0.0,
+        /** The capture's lens shading map (#337): RAW_SENSOR data isn't corrected for the lens's
+         *  fall-off, so a DNG reader applies it as gain maps; null = none given. */
+        val shading: Shading? = null,
     )
+
+    /** A lens shading map: [rows] x [cols] points over the active area, four gains a point in the
+     *  camera's order (red, green on the red rows, green on the blue rows, blue), row-major. */
+    class Shading(val cols: Int, val rows: Int, val gains: FloatArray)
+
+    /** Where each Bayer channel (red, green on even rows, green on odd rows, blue) sits in the 2x2
+     *  pattern of [cfa]: row and column offsets. */
+    fun channelOffsets(cfa: Int): Array<IntArray> = when (cfa) {
+        1 -> arrayOf(intArrayOf(0, 1), intArrayOf(0, 0), intArrayOf(1, 1), intArrayOf(1, 0))   // GRBG
+        2 -> arrayOf(intArrayOf(1, 0), intArrayOf(0, 0), intArrayOf(1, 1), intArrayOf(0, 1))   // GBRG
+        3 -> arrayOf(intArrayOf(1, 1), intArrayOf(0, 1), intArrayOf(1, 0), intArrayOf(0, 0))   // BGGR
+        else -> arrayOf(intArrayOf(0, 0), intArrayOf(0, 1), intArrayOf(1, 0), intArrayOf(1, 1)) // RGGB
+    }
+
+    /** OpcodeList2 (tag 51009, #337): one GainMap opcode (DNG 1.3) per Bayer channel, applied by
+     *  the reader to the raw values over [area] (top, left, bottom, right), each channel's pixels
+     *  every second row and column from its place in the pattern. Big-endian, as the DNG spec
+     *  writes opcode lists in any file. Pure; unit-tested. */
+    fun opcodeList2(s: Shading, area: IntArray, cfa: Int): ByteArray {
+        val n = s.rows * s.cols
+        val b = java.nio.ByteBuffer.allocate(4 + 4 * (16 + 76 + 4 * n)).order(java.nio.ByteOrder.BIG_ENDIAN)
+        b.putInt(4)
+        val offsets = channelOffsets(cfa)
+        for (ch in 0 until 4) {
+            b.putInt(9)              // GainMap
+            b.putInt(0x01030000)     // DNG 1.3
+            b.putInt(1)              // optional: a reader that can't apply it may skip it
+            b.putInt(76 + 4 * n)
+            b.putInt(area[0] + offsets[ch][0]); b.putInt(area[1] + offsets[ch][1]); b.putInt(area[2]); b.putInt(area[3])
+            b.putInt(0); b.putInt(1)   // plane 0 of 1
+            b.putInt(2); b.putInt(2)   // every second row and column
+            b.putInt(s.rows); b.putInt(s.cols)
+            b.putDouble(1.0 / maxOf(1, s.rows - 1)); b.putDouble(1.0 / maxOf(1, s.cols - 1))
+            b.putDouble(0.0); b.putDouble(0.0)
+            b.putInt(1)                // map planes
+            for (i in 0 until n) b.putFloat(s.gains[i * 4 + ch])
+        }
+        return b.array()
+    }
 
     /** sRGB (D65) to XYZ's inverse, the camera's matrix when it gives none. */
     val SRGB_FROM_XYZ = doubleArrayOf(
@@ -84,6 +126,7 @@ object DngWriter {
         class Longs(val v: LongArray) : V(4, v.size)
         class Rationals(val v: LongArray) : V(5, v.size / 2)
         class SRationals(val v: LongArray) : V(10, v.size / 2)
+        class Undefined(val v: ByteArray) : V(7, v.size)
     }
 
     private fun bytesOf(v: V): ByteArray {
@@ -97,6 +140,7 @@ object DngWriter {
             is V.Longs -> v.v.forEach(::le32)
             is V.Rationals -> v.v.forEach(::le32)
             is V.SRationals -> v.v.forEach(::le32)
+            is V.Undefined -> b.write(v.v)
         }
         return b.toByteArray()
     }
@@ -155,6 +199,10 @@ object DngWriter {
         m.activeArea?.let { a -> t += 50829 to V.Longs(LongArray(4) { a[it].toLong() }) }
         m.forwardMatrix1?.let { t += 50964 to srats(it) }
         m.forwardMatrix2?.let { if (m.colorMatrix2 != null) t += 50965 to srats(it) }
+        // the lens's fall-off, corrected by the reader (#337)
+        m.shading?.takeIf { it.rows > 0 && it.cols > 0 && it.gains.size >= it.rows * it.cols * 4 }?.let { s ->
+            t += 51009 to V.Undefined(opcodeList2(s, m.activeArea ?: intArrayOf(0, 0, m.height, m.width), m.cfa))
+        }
         return t.sortedBy { it.first }
     }
 

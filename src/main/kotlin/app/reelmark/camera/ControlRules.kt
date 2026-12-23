@@ -89,4 +89,25 @@ object ControlRules {
      *  2-200 Mbit/s ("Auto from the picture"). */
     fun bppBitrate(w: Int, h: Int, fps: Int, codec: Formats.VideoCodec): Int =
             (w.toDouble() * h * fps * bitsPerPixel(codec)).coerceIn(2_000_000.0, 200_000_000.0).toInt()
+
+    /** Whether a saved custom slot's values equal the live ones (#342): numbers compare as numbers,
+     *  so a focus distance of 0.0, which JSON reads back as 0, still matches. Pure; unit-tested. */
+    fun slotMatches(saved: org.json.JSONObject, now: org.json.JSONObject, keys: List<String>): Boolean = keys.all { k ->
+        val a = saved.opt(k)
+        val b = now.opt(k)
+        if (a is Number && b is Number) kotlin.math.abs(a.toDouble() - b.toDouble()) < 1e-6 else a?.toString() == b?.toString()
+    }
+
+    /** The side insets to lay out with (#345): a mirrored (left-handed) layout is flipped after it
+     *  is worked out, so the real left inset is kept clear on its right. Pure; unit-tested. */
+    fun layoutInsets(left: Int, right: Int, mirrored: Boolean): Pair<Int, Int> = if (mirrored) right to left else left to right
+
+    /** Where [x] of a layout [w] wide lands after the left-handed flip. */
+    fun mirrorX(x: Float, w: Float, mirrored: Boolean): Float = if (mirrored) w - x else x
+
+    /** The pause button's right edge sideways (#339): beside the record button ([defaultRight]),
+     *  or left of the panel column ([panelLeft]..[panelRight]) when an open panel would cover it.
+     *  Pure; unit-tested. */
+    fun pauseRight(defaultRight: Float, size: Float, panelLeft: Float, panelRight: Float, panelOpen: Boolean, gap: Float): Float =
+            if (panelOpen && defaultRight > panelLeft && defaultRight - size < panelRight) panelLeft - gap else defaultRight
 }

@@ -35,7 +35,7 @@ internal class Stills(private val a: CineActivity) {
         if (busy) return
         val chosen = Formats.Still.of(Prefs.str(Prefs.STILL_FORMAT))
         // a format too slow on this phone is saved as JPEG, and the person is told why (0.5.2)
-        val fmt = StillSpeed.usable(chosen)
+        val fmt = StillSpeed.usable(chosen, a.isRecording)
         if (fmt != chosen) a.showToast("${chosen.title} is too slow on this phone: saving JPEG")
         val lens = a.currentLens
         if (fmt == Formats.Still.DNG) {
@@ -49,6 +49,13 @@ internal class Stills(private val a: CineActivity) {
         val pl = a.pipelineOrNull()
         if (pl == null || !pl.isOk) {
             a.showToast("Stills aren't available: the video pipeline isn't running")
+            return
+        }
+        // while takes go straight from the camera the pipeline gets no frames: its last one would be
+        // old or black (#335)
+        TakeKind.stillRefusal(a.directNow, a.sessionFeedsPipeline())?.let {
+            Log.i(TAG, "still refused: $it (#335)")
+            a.showToast(it)
             return
         }
         // only the grab holds the Still tool; encoding waits in a queue, so a slow HEIC or AVIF
@@ -196,7 +203,23 @@ internal class Stills(private val a: CineActivity) {
  *  [Formats.SLOW_MS_PER_MP], with the reason. */
 internal object StillSpeed {
     private const val VERSION_KEY = "still_speed_version"
-    private fun key(s: Formats.Still) = "still_ms_mp_" + s.key
+
+    /** Photo figures and figures taken during a take are kept apart (#340): an encoder busy with
+     *  the recording took 12-14 s a still on the test phone, which mustn't grey HEIC out for Photo. */
+    private fun key(s: Formats.Still, recording: Boolean = false) = "still_ms_mp_" + s.key + if (recording) "_take" else "_photo"
+
+    /** How many of the last figures are kept; the best of them counts (#340: one slow encode among
+     *  fast ones doesn't grey a format out). */
+    const val KEPT = 3
+
+    /** The figures after [v] is added to [last]: the newest [KEPT]. Pure; unit-tested. */
+    fun push(last: List<Int>, v: Int): List<Int> = (last + v).takeLast(KEPT)
+
+    /** The figure that counts: the best (fastest) of the last ones, 0 when none. Pure; unit-tested. */
+    fun best(last: List<Int>): Int = last.filter { it > 0 }.minOrNull() ?: 0
+
+    private fun read(s: Formats.Still, recording: Boolean): List<Int> =
+            Prefs.sp.getString(key(s, recording), "").orEmpty().split(',').mapNotNull { it.trim().toIntOrNull() }
 
     /** Milliseconds per megapixel for [ms] over [pixels]; an encode stopped for slowness counts
      *  as too slow whatever it measured. Pure; unit-tested. */
@@ -205,24 +228,37 @@ internal object StillSpeed {
         return if (tooSlow) maxOf(v, Formats.SLOW_MS_PER_MP + 1) else v
     }
 
-    fun record(s: Formats.Still, ms: Long, pixels: Long, tooSlow: Boolean) {
+    fun record(s: Formats.Still, ms: Long, pixels: Long, tooSlow: Boolean, recording: Boolean) {
         val v = msPerMp(ms, pixels, tooSlow)
-        store(s, v)
-        Log.i("Reelmark", "${s.title}: $ms ms for %.1f MP, $v ms per MP".format(java.util.Locale.US, pixels / 1e6) +
-                if (Formats.slowWhy(v).isNotEmpty()) " (too slow: greyed out until the app is updated)" else "")
+        store(s, v, recording)
+        val counts = figure(s, recording)
+        Log.i("Reelmark", "${s.title}${if (recording) " during a take" else ""}: $ms ms for %.1f MP, $v ms per MP (counts: $counts)"
+                .format(java.util.Locale.US, pixels / 1e6) +
+                if (Formats.slowWhy(counts).isNotEmpty()) " (too slow: greyed out" + (if (recording) " during takes" else "") +
+                        "; the self-test measures it again)" else "")
     }
 
-    /** Keeps [msPerMp] for [s], for this version of the app. */
-    fun store(s: Formats.Still, msPerMp: Int) {
-        Prefs.edit().putInt(key(s), msPerMp).putInt(VERSION_KEY, net.sourceforge.opencamera.BuildConfig.VERSION_CODE).apply()
+    /** Adds [msPerMp] to [s]'s last figures, for this version of the app ([recording]: during a take). */
+    fun store(s: Formats.Still, msPerMp: Int, recording: Boolean = false) {
+        if (Prefs.sp.getInt(VERSION_KEY, 0) != net.sourceforge.opencamera.BuildConfig.VERSION_CODE) {
+            // another version's figures don't count: start afresh
+            val e = Prefs.edit()
+            for (f in listOf(Formats.Still.HEIC, Formats.Still.AVIF)) for (r in listOf(false, true)) e.remove(key(f, r))
+            e.putInt(VERSION_KEY, net.sourceforge.opencamera.BuildConfig.VERSION_CODE).apply()
+        }
+        Prefs.edit().putString(key(s, recording), push(read(s, recording), msPerMp).joinToString(",")).apply()
     }
 
-    /** [s], or JPEG where [s] is too slow on this phone (a format chosen before it was measured). */
-    fun usable(s: Formats.Still): Formats.Still =
-            if (Formats.slowWhy(map()[s] ?: 0).isNotEmpty()) Formats.Still.JPEG else s
+    /** The figure that counts for [s] (0 = not measured in this version). */
+    fun figure(s: Formats.Still, recording: Boolean = false): Int =
+            if (Prefs.sp.getInt(VERSION_KEY, 0) != net.sourceforge.opencamera.BuildConfig.VERSION_CODE) 0 else best(read(s, recording))
 
-    /** The measurements of this version of the app. */
-    fun map(): Map<Formats.Still, Int> =
-            if (Prefs.sp.getInt(VERSION_KEY, 0) != net.sourceforge.opencamera.BuildConfig.VERSION_CODE) emptyMap()
-            else listOf(Formats.Still.HEIC, Formats.Still.AVIF).associateWith { Prefs.sp.getInt(key(it), 0) }
+    /** [s], or JPEG where [s] is too slow on this phone ([recording]: during a take, by the take's
+     *  own figures; a format chosen before it was measured). */
+    fun usable(s: Formats.Still, recording: Boolean = false): Formats.Still =
+            if (Formats.slowWhy(figure(s, recording)).isNotEmpty()) Formats.Still.JPEG else s
+
+    /** The figures of this version of the app (Photo's, or during takes). */
+    fun map(recording: Boolean = false): Map<Formats.Still, Int> =
+            listOf(Formats.Still.HEIC, Formats.Still.AVIF).associateWith { figure(it, recording) }.filterValues { it > 0 }
 }

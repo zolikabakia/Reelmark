@@ -57,7 +57,19 @@ internal object PhotoSaver {
         val crop = if (aspect != null && PhotoRules.needsCrop(aw, ah, aspect)) PhotoRules.crop(aw, ah, aspect).let {
             intArrayOf(it[0] and 1.inv(), it[1] and 1.inv(), it[2], it[3]) } else null
         val two = mat(ch.get(CameraCharacteristics.SENSOR_COLOR_TRANSFORM2))
+        // the lens shading map the camera measured for this frame (#337: without it phone DNGs
+        // opened with dark, tinted corners)
+        val shading = try {
+            res.get(CaptureResult.STATISTICS_LENS_SHADING_CORRECTION_MAP)?.let { map ->
+                val g = FloatArray(map.gainFactorCount)
+                map.copyGainFactors(g, 0)
+                DngWriter.Shading(map.columnCount, map.rowCount, g)
+            }
+        } catch (_: RuntimeException) {
+            null
+        }
         return DngWriter.Meta(
+                shading = shading,
                 width = w, height = h,
                 cfa = ch.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT) ?: 0,
                 black = black, white = white,
@@ -104,7 +116,8 @@ internal object PhotoSaver {
                 Log.i(TAG, "DNG ${m.width}x${m.height} written in ${SystemClock.uptimeMillis() - t0} ms: CFA ${m.cfa}, black " +
                         m.black.joinToString("/") { "%.1f".format(Locale.US, it) } + ", white ${m.white}, orientation ${m.orientation}, " +
                         "colour matrix ${if (raw.characteristics.get(CameraCharacteristics.SENSOR_COLOR_TRANSFORM1) != null) "from the camera" else "sRGB (none given)"}" +
-                        (m.crop?.let { ", cropped to ${it[2]}x${it[3]}" } ?: ""))
+                        (m.crop?.let { ", cropped to ${it[2]}x${it[3]}" } ?: "") +
+                        (m.shading?.let { ", lens shading map ${it.cols}x${it.rows} as gain maps" } ?: ", no lens shading map"))
             }
         }
         uri
@@ -160,7 +173,11 @@ internal object PhotoSaver {
             if (still == Formats.Still.JPEG && !PhotoRules.needsCrop(rw, rh, aspect))
                 return StillWriter.save(c, name, still) { it.write(jpeg) }
             val b = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return null
-            saveBitmap(c, uprightCrop(b, deg, aspect), name, still, quality)
+            // the chosen format's encoder gave nothing (#338): the camera's own JPEG is kept
+            saveBitmap(c, uprightCrop(b, deg, aspect), name, still, quality) ?: run {
+                Log.w(TAG, "photo $name: ${format.title} couldn't be written; the camera's JPEG is saved instead")
+                if (still == Formats.Still.JPEG) null else StillWriter.save(c, name, Formats.Still.JPEG) { it.write(jpeg) }
+            }
         } catch (e: Throwable) {
             Log.w(TAG, "photo $name (${format.title}) not saved: $e")
             null

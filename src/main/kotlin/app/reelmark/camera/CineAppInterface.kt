@@ -260,9 +260,16 @@ class CineAppInterface internal constructor(private val activity: CineActivity, 
 
     // a DNG still: the engine's photo mode captures RAW beside its JPEG for that one picture; in
     // the Photo mode, the RAW formats (the RAW stream is part of the session only then)
-    override fun getRawPref(): ApplicationInterface.RawPref =
-            if (activity.stills.wantRaw || (photoNow && activity.photo.format().raw)) ApplicationInterface.RawPref.RAWPREF_JPEG_DNG
-            else ApplicationInterface.RawPref.RAWPREF_JPEG_ONLY
+    override fun getRawPref(): ApplicationInterface.RawPref {
+        // the format a press really saves on this lens and drive (#329, #330)
+        val photoRaw = photoNow && activity.photo.format().raw
+        activity.rawInSession = photoRaw
+        return if (activity.stills.wantRaw || photoRaw) ApplicationInterface.RawPref.RAWPREF_JPEG_DNG
+        else ApplicationInterface.RawPref.RAWPREF_JPEG_ONLY
+    }
+
+    // the RAW reader holds a bracket's or burst's frames, not the engine's 2 (#329)
+    override fun getMaxRawImages(): Int = activity.photo.maxRawImages()
 
     override fun onRawPictureTaken(raw_image: RawImage?, current_date: Date?): Boolean {
         raw_image?.let { if (activity.stills.wantRaw) activity.stills.onRaw(it) else activity.photo.onRaw(it) }

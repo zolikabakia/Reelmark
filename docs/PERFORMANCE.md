@@ -3,6 +3,25 @@
 Measured on the Android emulator "Blackmagic" (Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
 RAM), debug build, back camera unless noted.
 
+## 0.5.3 (2026-12-23): the fix round after review cycle 14
+
+Same emulator, debug build, after a cold boot (`build/r18_coldstart.py`: install, a warm-up start,
+5 cold starts; the set right after the boot is given too, as it still carries the boot's warm-up):
+
+| | 0.5.2 | 0.5.3 |
+|---|---|---|
+| Launch, debug build (5 cold starts) | 612, 702, 641, 604, 662 ms (median 641) | 601, 742, 1128, 700, 639 ms (median 700); right after the boot 2243, 988, 1061, 698, 844 |
+| Camera ready, the same starts | 552-724 ms | 590-1062 ms (median 714) |
+| Record start, press to first frame (self-test, both LUT paths) | 146, 56 ms | 115, 73 ms (recording started 98, 65 ms) |
+| Photo, press to capture / to the picture (2 presses, JPEG) | 385 / 582 ms (0.5.1) | 405, 419 / 608, 609 ms |
+
+What 0.5.3 adds to these paths: nothing at start in Video (the RAW rules run only when a Photo
+session with RAW is built, the direct-route clean-up only when leaving it), one comparison per
+orientation change while takes go straight from the camera, and the round buttons drawn after the
+panel. The launch and camera-ready medians are within this emulator's spread (0.5.0 measured 653-903
+ms the same way); the one start of 1128 ms is the kind of outlier it shows every few starts. Record
+start and shutter lag are unchanged.
+
 ## 0.5.2 (2026-12-23): real-phone run 3
 
 Run 3 measured a cold start of 1209-1326 ms (TotalTime) on the test phone, with the **debug**

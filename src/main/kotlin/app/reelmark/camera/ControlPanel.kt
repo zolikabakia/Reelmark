@@ -103,9 +103,12 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
     fun close() = open(Mode.NONE)
 
     private fun open(m: Mode) {
+        val wasOpen = isOpen
         mode = m
         subTool = -1
         refresh()
+        // the pause button moves beside an open panel sideways (#339)
+        if (wasOpen != isOpen) a.relayout()
         a.refreshReadouts()
         a.refreshTools()
     }
@@ -217,16 +220,22 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         val formats = PhotoRules.Format.entries
         val raw = a.currentLens?.caps?.raw == true
         chips.setChips(formats.map { it.short }.toTypedArray(), null)
-        chips.setDescriptions(formats.map { f -> f.title + if (f.raw && !raw) ", not available: this lens gives no RAW" else "" }.toTypedArray())
-        val f = a.photo.format()
+        val eff = a.photo.effective()
+        chips.setDescriptions(formats.map { f -> f.title + when {
+            f.raw && !raw -> ", not available: this lens gives no RAW"
+            f.raw && f == a.photo.chosenFormat() && eff.note != null -> ", " + eff.note
+            else -> ""
+        } }.toTypedArray())
+        val f = a.photo.chosenFormat()
         // which still formats this phone can write (the encoder list, once read)
+        // the same rule as Settings' Photo format (#338)
         val offered = app.reelmark.camera.rec.ClipRecorder.encoderListOrNull()?.let { enc ->
-            app.reelmark.camera.rec.Formats.stills(enc, android.os.Build.VERSION.SDK_INT, raw, app.reelmark.camera.rec.JxlNative.loaded,
-                    StillSpeed.map()).associate { it.key to it.available }
+            RawRules.photoFormatOptions(raw, app.reelmark.camera.rec.Formats.stills(enc, android.os.Build.VERSION.SDK_INT, raw,
+                    app.reelmark.camera.rec.JxlNative.loaded, StillSpeed.map())).associate { it.key to it.available }
         }
         formats.forEachIndexed { i, x ->
             chips.setOn(i, x == f)
-            chips.setChipEnabled(i, !busy && (!x.raw || raw) && (x.still == null || offered?.get(x.still.key) != false))
+            chips.setChipEnabled(i, !busy && (!x.raw || raw) && offered?.get(x.key) != false)
         }
         chips.visibility = View.VISIBLE
         val asp = PhotoRules.Aspect.entries
@@ -257,7 +266,7 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
                 if (was != d) a.showToast(d.title)
             }
             Mode.FORMAT -> {
-                val was = a.photo.format()
+                val was = a.photo.chosenFormat()
                 val f = PhotoRules.Format.entries.getOrNull(i) ?: return
                 Prefs.put(Prefs.PHOTO_FORMAT, f.key)
                 // the RAW stream is part of the session only with a RAW format
@@ -323,7 +332,7 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
                 IntArray(lensChips.size) { if (lensChips[it].front) Icons.LENS_FRONT else Icons.LENS })
         lensChips.forEachIndexed { i, l ->
             chips.setOn(i, l === a.currentLens)
-            chips.setChipEnabled(i, !rec)
+            chips.setChipEnabled(i, !rec && !a.capturingNow())   // not during a capture either (#336)
         }
         chips.visibility = View.VISIBLE
     }

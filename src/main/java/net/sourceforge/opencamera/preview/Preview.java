@@ -8127,6 +8127,11 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             catch(ExecutionException | InterruptedException e) {
                 MyDebug.logStackTrace(TAG, "exception while waiting for background_task to finish", e);
             }
+            catch(java.util.concurrent.CancellationException e) {
+                // Reelmark: onPause() has just cancelled the task (freePreviewBitmap), so get()
+                // throws; uncaught, it crashed a screen rebuild (recreate) made while the task ran
+                Log.w(TAG, "preview bitmap task was cancelled");
+            }
         }
         freePreviewBitmap(); // in case onDestroy() called directly without onPause()
 

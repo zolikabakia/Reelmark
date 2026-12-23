@@ -37,6 +37,19 @@ internal class LensTaps<L : Any> {
      *  it isn't the one now open ([current]). Also asked once more just after a set-up, for a tap
      *  made during the set-up itself (below Android 14 the engine sets up before it counts the
      *  camera as open, #210). */
+    enum class AfterSetUp { DONE, CHECK_AGAIN, OPEN }
+
+    /** Just after a set-up (#210, #222): a tap made during the set-up itself waits while the
+     *  engine still counts the camera as opening ([busy], below Android 14), so it is looked at
+     *  again ([tries] so far, every 100 ms, up to [maxTries]) and opened once the camera is open;
+     *  it is never dropped while it waits. */
+    fun afterSetUp(busy: Boolean, tries: Int, maxTries: Int = 20): AfterSetUp = when {
+        waiting == null -> AfterSetUp.DONE
+        !busy -> AfterSetUp.OPEN
+        tries < maxTries -> AfterSetUp.CHECK_AGAIN
+        else -> AfterSetUp.DONE   // still opening after 2 s: the next set-up or failure opens it
+    }
+
     fun settled(current: L?): L? {
         val w = waiting ?: return null
         waiting = null

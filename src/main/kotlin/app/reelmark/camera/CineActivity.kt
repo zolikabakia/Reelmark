@@ -110,6 +110,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     /** (A take not started by a press is unusual; it gets the slate as it is now.) */
     private fun takeSlate(): JSONObject = pressSlate ?: SlateScreen.snapshot().also { pressSlate = it }
+    /** The last take's notes, as written to its files (record test, #214, #215). */
+    internal val takeNotes: JSONObject? get() = pressSlate
 
     private var warnDrop = false
     private var barInsets: Insets = Insets.NONE
@@ -186,7 +188,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         ClipNotes.init(this)
         readTestExtras(intent, savedInstanceState)
         // read the phone's encoder list in the background, not at camera-ready (#87)
-        Thread({ ClipRecorder.warmCodecs() }, "rm-codecs").apply {
+        // the encoder list too, so the first prepare never builds it on the UI thread (#217); once
+        // it is ready, a codec decision waiting for it is made (prepareRecorder)
+        Thread({
+            ClipRecorder.encoderList()
+            ui.post { if (codecDecisionWaiting) { codecDecisionWaiting = false; prepareRecorder() } }
+        }, "rm-codecs").apply {
             priority = Thread.MIN_PRIORITY   // never competes with opening the camera
             start()
         }
@@ -274,6 +281,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** The app is rebuilding this screen for the other bit depth: nothing more is started here (#204). */
     private var rebuilding = false
 
+    /** A codec decision waited for the encoder list: made once rm-codecs has built it (#217). */
+    private var codecDecisionWaiting = false
+
     /** The codec setting changed: a change between 8 and 10 bits needs a new pipeline. */
     internal fun codecChanged() {
         if (rebuildIfBitDepthChanged())
@@ -291,15 +301,23 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // with the camera and the pipeline up the real clip is known (and kept for the next start);
         // before, the setting and what was found for it last time decide
         // (an 8-bit codec is always 8-bit: no encoder list read on the UI thread for it)
-        val known = cameraOpen() && pipeline.isOk && codec.tenBit
-        val want = if (known) recordedCodec(recordSpec())?.tenBit == true
+        // The encoder list is built on rm-codecs, never here on the UI thread (#217): until it is
+        // ready the saved decision stands, and the check is made again once it is
+        val enc = ClipRecorder.encoderListOrNull()
+        val ready = cameraOpen() && pipeline.isOk && codec.tenBit
+        if (ready && enc == null) {
+            codecDecisionWaiting = true
+            Log.i(TAG, "encoder list not built yet: the saved bit depth stands until it is (#217)")
+        }
+        val known = ready && enc != null
+        val want = if (known && enc != null) recordedCodec(recordSpec(), enc)?.tenBit == true
         else codec.tenBit && Prefs.sp.getBoolean(tenBitKey(codec.key), true)
         if (known && codec.tenBit) Prefs.put(tenBitKey(codec.key), want)
         if (want == pipelineTenBit)
             return false
         rebuilding = true
         // a test running now goes on in the rebuilt screen
-        if (recordTestPath != null || selfTestPath != null) carriedTest = Triple(recordTestPath, selfTestPath, testLens)
+        if (recordTestPath != null || selfTestPath != null) carriedExtras = testExtras
         Log.i(TAG, "8/10-bit change: rebuilding the screen for ${if (want) 10 else 8}-bit GL surfaces (${codec.title} wanted)")
         recreate()
         return true
@@ -307,11 +325,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     /** What a clip of [s] will really be recorded as (#204, #205): the same rule as the
      *  recorder, with what the GPU and the lens really offer. */
-    private fun recordedCodec(s: ClipRecorder.Spec): Formats.VideoCodec? {
+    private fun recordedCodec(s: ClipRecorder.Spec, enc: List<Formats.Encoder>): Formats.VideoCodec? {
         val l = currentLens
         val hlgLens = s.codec == Formats.VideoCodec.HDR_HLG && l != null && l.hlg10 &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && ClipRecorder.hlgProfile(l.cameraId) != null
-        return Formats.recorded(s.codec, ClipRecorder.encoderList(), Build.VERSION.SDK_INT, s.width, s.height, s.fps, hlgLens,
+        return Formats.recorded(s.codec, enc, Build.VERSION.SDK_INT, s.width, s.height, s.fps, hlgLens,
                 pipeline.hlgSurfaces && !ClipRecorder.hlgSurfaceRefused, pipeline.tenBitAvailable)
     }
 
@@ -321,8 +339,15 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private fun matchRecordedCodec(): Boolean {
         if (rebuildIfBitDepthChanged())
             return true
-        // only the HLG codec can need HLG10 (the encoder list is read for it alone)
-        val real = if (Formats.VideoCodec.of(Prefs.str(Prefs.CODEC)) == Formats.VideoCodec.HDR_HLG) recordedCodec(recordSpec()) else null
+        // only the HLG codec can need HLG10 (the encoder list is read for it alone, once built: until
+        // then the camera keeps what it was asked for, #217)
+        val hlgCodec = Formats.VideoCodec.of(Prefs.str(Prefs.CODEC)) == Formats.VideoCodec.HDR_HLG
+        val enc = ClipRecorder.encoderListOrNull()
+        if (hlgCodec && enc == null) {
+            codecDecisionWaiting = true
+            return false
+        }
+        val real = if (hlgCodec && enc != null) recordedCodec(recordSpec(), enc) else null
         val range = if (forceHlgProfileForTest || real == Formats.VideoCodec.HDR_HLG) LensCaps.HLG10 else 0L
         if (range == CameraController2.dynamic_range_profile)
             return false
@@ -381,19 +406,31 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         if (replay)
             Log.i(TAG, "test '$testName' already ran: this launch is a replay, ignored")
         // a test that was running when the app rebuilt its own screen for the other bit depth
-        // goes on here (#204); its settings extras are saved already
-        carriedTest?.let { (rec, self, lens) ->
-            carriedTest = null
+        // goes on here with its whole configuration: hold time, stills, hooks (#204, #216)
+        carriedExtras?.let { extras ->
+            carriedExtras = null
             if (BuildConfig.DEBUG && savedInstanceState != null) {
-                recordTestPath = rec
-                selfTestPath = self
-                testLens = lens
-                Log.i(TAG, "test carried into the screen rebuilt for the other bit depth")
+                testExtras = extras
+                applyTestExtras(Intent().putExtras(extras))
+                Log.i(TAG, "test carried into the screen rebuilt for the other bit depth (${extras.keySet().size} extras)")
                 return
             }
         }
         if (intent == null || !BuildConfig.DEBUG || savedInstanceState != null || fromHistory || replay)
             return
+        // a fresh test launch finds out afresh whether the GPU takes HLG (never a rebuild, #213)
+        if (testName != null) ClipRecorder.hlgSurfaceRefused = false
+        // kept, so a rebuild of this screen by the app can carry the whole test over (#216)
+        testExtras = intent.extras?.let { Bundle(it) }
+        applyTestExtras(intent)
+        intent.replaceExtras(null as Bundle?)   // read once: never replayed
+    }
+
+    /** This launch's test extras, kept for a rebuild of the screen by the app (#216). */
+    private var testExtras: Bundle? = null
+
+    /** Reads a test launch's extras: the test, its hooks and its settings. */
+    private fun applyTestExtras(intent: Intent) {
         screenshotPath = plainName(intent.getStringExtra("screenshot"))
         selfTestPath = plainName(intent.getStringExtra("self_test"))
         recordTestPath = plainName(intent.getStringExtra("record_test"))
@@ -447,7 +484,6 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             testHoldMs = getLongExtra("hold_ms", 2500)
             testDoublePress = getBooleanExtra("double_press", false)
         }
-        intent.replaceExtras(null as Bundle?)   // read once: never replayed
     }
 
     // ------------------------------------------------------------------------------------------
@@ -923,13 +959,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     }
 
     /** After a set-up: once the engine counts the camera as open, a tap that waited during the
-     *  set-up is opened (#210); checked again every 100 ms for up to 2 s. */
+     *  set-up is opened (#210); checked again every 100 ms for up to 2 s (the decision is
+     *  LensTaps.afterSetUp, unit-tested, #222). */
     private fun settleAfterSetup(tries: Int) {
         ui.post {
-            when {
-                lensTaps.waiting == null -> Unit
-                preview.isCameraBusy && tries < 20 -> ui.postDelayed({ settleAfterSetup(tries + 1) }, 100)
-                !preview.isCameraBusy -> openWaitingLens()
+            when (lensTaps.afterSetUp(preview.isCameraBusy, tries)) {
+                LensTaps.AfterSetUp.CHECK_AGAIN -> ui.postDelayed({ settleAfterSetup(tries + 1) }, 100)
+                LensTaps.AfterSetUp.OPEN -> openWaitingLens()
+                LensTaps.AfterSetUp.DONE -> Unit
             }
         }
     }
@@ -1188,8 +1225,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             showToast("Recording isn't available with this camera setting")
             return
         }
+        // whether this take really has a proxy: the recorder drops one it can't prepare, so the
+        // press rule, the notes and the proxy's look go by the prepared take (#215)
+        val hasProxy = TakeProxy.atPress(recorder.preparedProxy, Prefs.bool(Prefs.PROXY))
         // 'Look in clip' records the look from the first frame: not before the GPU has it (#160)
-        colour.pressRefusal()?.let {
+        colour.pressRefusal(hasProxy)?.let {
             Log.i(TAG, "press refused: $it")
             lastPressRefusal = it
             showToast(it)
@@ -1206,9 +1246,17 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             put("colour", plan.mode.key)
             // a LUT is named only when it is really on the GPU (#160)
             put("lut", if (plan.active && colour.lutUploaded()) plan.lutId ?: "" else "")
-            put("colour_note", colour.noteForPress())
+            put("colour_note", colour.noteForPress(hasProxy))
+            pressHadProxy = hasProxy
+            pressNoteNoProxy = colour.noteForPress(false)
             // what the proxy carries (#212): the LUT id, or "" for the clip's own picture
-            put("proxy_lut", if (Prefs.bool(Prefs.PROXY) && plan.proxyLut && colour.lutUploaded()) plan.lutId ?: "" else "")
+            put("proxy_lut", if (hasProxy && plan.proxyLut && colour.lutUploaded()) plan.lutId ?: "" else "")
+        }
+        // a LUT only the proxy wants and that can't be read: the take records, its proxy without
+        // the look, and says so (#214)
+        colour.proxyWarning(hasProxy)?.let {
+            Log.w(TAG, "proxy look dropped: $it")
+            showToast(it)
         }
         setRecState(RecState.STARTING)
         audio.stop()      // hand the microphone to the recorder before it starts
@@ -1220,11 +1268,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         val nh = if (sideways) pipeline.inputWidth else pipeline.inputHeight
         val mirror = l != null && l.front && !Prefs.bool(Prefs.MIRROR_FRONT)
         // the proxy carries the look on its own with "Look in proxy" (#212); only once it is on the GPU
-        val proxyLut = Prefs.bool(Prefs.PROXY) && plan.proxyLut && colour.lutUploaded()
+        val proxyLut = hasProxy && plan.proxyLut && colour.lutUploaded()
         recorder.start(pressUptime, nw, nh, recordRotation(), mirror, CineAppInterface.clipName(), plan.active, plan.recordLut, proxyLut)
     }
 
     private var autoStopUptime = 0L
+    /** At the press: whether the take was to have a proxy, and its note without one (#215). */
+    private var pressHadProxy = false
+    private var pressNoteNoProxy = ""
     @Volatile
     internal var lastPressToFrame = -1L
     @Volatile
@@ -1249,6 +1300,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 preview.toggleWhiteBalanceLock()
             panel.close()
             refreshReadouts()
+            // the proxy failed to start and was dropped: the notes say what the take really has (#215)
+            if (TakeProxy.rewriteNotes(pressHadProxy, recorder.startedWithProxy)) {
+                pressSlate?.put("colour_note", pressNoteNoProxy)
+                pressSlate?.put("proxy_lut", "")
+                Log.i(TAG, "notes without the proxy: it didn't start (#215)")
+            }
             Log.i(TAG, "recording started $pressToStartMs ms after press")
         }
 
@@ -2011,7 +2068,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             errorLoopForTest = false
             failReopenForTest = false
             FramePipeline.hlgRefusedForTest = false
-            ClipRecorder.hlgSurfaceRefused = false   // each test run finds out afresh
+            // not ClipRecorder.hlgSurfaceRefused: that is what the GPU did, not a hook, and it
+            // must outlive the app's own rebuilds, or a refusal flips the bit depth for ever (#213)
             ClipRecorder.forceHlgForTest = false
             ClipRecorder.hlgPrepareFailOnceForTest = false
         }
@@ -2021,9 +2079,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
          *  no HLG) starts on 8-bit surfaces next time, without a rebuild at every start. */
         fun tenBitKey(codecKey: String) = "pipeline_ten_bit_$codecKey"
 
-        /** A record or self-test running when the app rebuilt its own screen (#204): carried
-         *  into the rebuilt one (path, self-test path, lens index). */
-        private var carriedTest: Triple<String?, String?, Int>? = null
+        /** The extras of a record or self-test running when the app rebuilt its own screen: carried
+         *  into the rebuilt one whole, hooks and settings included (#204, #216). */
+        private var carriedExtras: Bundle? = null
 
         /** Debug test hook (error_drop): see errorThenDrop (#201). */
         @Volatile var errorThenDropForTest = false

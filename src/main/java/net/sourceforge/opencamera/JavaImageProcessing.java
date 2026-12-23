@@ -256,6 +256,20 @@ public class JavaImageProcessing {
         }
         catch(InterruptedException e) {
             Log.e(TAG, "applyFunction threads interrupted");
+            // Reelmark: the worker threads still read and write the bitmaps; returning now let the
+            // caller recycle them under the workers (a cancelled preview-bitmap task, then
+            // "Can't call getPixels() on a recycled bitmap" killed the app). Wait for them first.
+            for(int i=0;i<n_threads;i++) {
+                while( threads[i].isAlive() ) {
+                    try {
+                        threads[i].join();
+                    }
+                    catch(InterruptedException ignored) {
+                        // keep waiting: the bitmaps must outlive the workers
+                    }
+                }
+            }
+            Thread.currentThread().interrupt();
             throw new RuntimeException(e);
         }
 

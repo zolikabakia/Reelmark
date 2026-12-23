@@ -44,15 +44,24 @@ class LutState {
 
     companion object {
         /** Why a press must not start a take now, or null: "Look in clip" records the LUT from
-         *  the first frame, so the take waits until the GPU has the table ([uploaded]). */
+         *  the first frame, so the take waits until the GPU has the table ([uploaded]). [proxy]:
+         *  the prepared take really has a proxy (#215), not just the Proxy setting. */
         fun refusal(plan: ColourPlan, failed: Boolean, uploaded: Boolean, title: String?, proxy: Boolean = false): String? = when {
             // a proxy that carries the look needs the table from the first frame too (#212)
             !plan.lutAtPress(proxy) -> null
             failed && plan.recordLut -> "The LUT ${title ?: ""} can't be read: choose another for 'Look in clip'"
-            failed -> "The LUT ${title ?: ""} can't be read: choose another, or turn 'Look in proxy' off"
+            // a LUT only the proxy wants never blocks the main take: the proxy records without it
+            // and [proxyWarning] says so (#214)
+            failed -> null
             !uploaded -> "The look is still loading: press again in a moment"
             else -> null
         }
+
+        /** The warning for a take whose proxy wanted a LUT that can't be read, or null (#214). */
+        fun proxyWarning(plan: ColourPlan, failed: Boolean, title: String?, proxy: Boolean): String? =
+                if (failed && proxy && !plan.recordLut && plan.proxyLut)
+                    "The LUT ${title ?: ""} can't be read: the proxy records without the look"
+                else null
 
         /** The take's colour note: a LUT is named only when it is really on the GPU; with a
          *  proxy that carries it, the note says so (#212). */

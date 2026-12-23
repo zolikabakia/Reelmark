@@ -127,6 +127,20 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
     private val h = Handler(thread.looper)
     private val proxyWork = Executors.newSingleThreadExecutor()
     private var ready: Slot? = null              // prepared, waiting for the press
+        set(v) {
+            field = v
+            preparedProxy = v?.let { it.ptarget != null }
+        }
+
+    /** Whether the prepared take really has a proxy (null: none prepared yet): the press rule,
+     *  the notes and the proxy's look go by this, not by the Proxy setting, since the recorder
+     *  drops a proxy it can't prepare (#215). */
+    @Volatile var preparedProxy: Boolean? = null
+        private set
+
+    /** Whether the take now recording really has a proxy: one that failed to start was dropped (#215). */
+    @Volatile var startedWithProxy = false
+        private set
     @Volatile private var recording: Slot? = null   // running
     @Volatile var isRecording = false
         private set
@@ -249,6 +263,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             }
             target.active = true
             s.ptarget?.active = true
+            startedWithProxy = s.ptarget != null
             s.uri?.let { s.parts += it }
             recording = s
             isRecording = true
@@ -1000,6 +1015,10 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         }
 
         @Volatile private var encoderCache: List<Formats.Encoder>? = null
+
+        /** The encoder list if already built, else null: never builds it (the UI thread asks this,
+         *  the rm-codecs thread builds it at start, #217). */
+        fun encoderListOrNull(): List<Formats.Encoder>? = encoderCache
 
         /** The phone's encoders as plain values, for [Formats] (Settings, Camera info, and the
          *  recorder's codec choice): sizes, profiles and the frame rate each takes per size (#169). */

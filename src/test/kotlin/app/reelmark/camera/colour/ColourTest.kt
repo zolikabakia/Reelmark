@@ -191,6 +191,14 @@ class ColourTest {
         for (l in Looks.ALL) {
             val g = RmLog.encode(0.18)
             Looks.apply(l, g, g, g, o)
+            // graded looks (0.4.0: warmth, tints, lifted blacks) move grey and black on purpose:
+            // their grey stays near its place, their black sits at the lift
+            if (l.warmth != 0.0 || l.shadows != null || l.highlights != null || l.lift != 0.0) {
+                assertEquals(l.title, Transfer.rec709(l.grey), o.average(), 0.06)
+                Looks.apply(l, RmLog.encode(0.0), RmLog.encode(0.0), RmLog.encode(0.0), o)
+                assertTrue(l.title, o.all { it in l.lift - 1e-6..l.lift + 0.03 })
+                continue
+            }
             assertEquals(l.title, Transfer.rec709(l.grey), o[0], 1e-6)
             // clip stays white, black stays black
             Looks.apply(l, RmLog.encode(1.0), RmLog.encode(1.0), RmLog.encode(1.0), o)

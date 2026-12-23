@@ -580,6 +580,10 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     }
     public static volatile BitmapFilter preview_bitmap_filter = null;
 
+    /** Reelmark addition: set by the app from ApplicationInterface.touchEvent when it handled the
+     *  touch itself; the engine then does nothing more with it (and clears the flag). */
+    public static volatile boolean reelmark_touch_consumed = false;
+
     // Reelmark: public, so the app's debug face hook maps a test face as getFacesDetected() does (#225)
     public Matrix getCameraToPreviewMatrix() {
         calculateCameraToPreviewMatrix();
@@ -651,6 +655,12 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             return true;
         }
         applicationInterface.touchEvent(event);
+        // Reelmark: the app took this touch itself (its own tap and long-press actions, or touch on
+        // the picture turned off): no touch-to-focus of the engine's
+        if( reelmark_touch_consumed ) {
+            reelmark_touch_consumed = false;
+            return true;
+        }
 		/*if( MyDebug.LOG ) {
 			Log.d(TAG, "touch event: " + event.getAction());
 		}*/

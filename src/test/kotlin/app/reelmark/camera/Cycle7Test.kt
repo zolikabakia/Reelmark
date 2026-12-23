@@ -43,7 +43,8 @@ class Cycle7Test {
         // on an 8-bit pipeline the fallback is H.264 as before
         assertEquals(Formats.VideoCodec.H264, Formats.choose(Formats.VideoCodec.HEVC10, listOf(avc), 35, 1920, 1080, 30, false, true, false))
         assertEquals(listOf(Formats.VideoCodec.HDR_HLG, Formats.VideoCodec.HEVC10), Formats.fallbacks(Formats.VideoCodec.HDR_HLG, true))
-        assertEquals(listOf(Formats.VideoCodec.HDR_HLG, Formats.VideoCodec.H264), Formats.fallbacks(Formats.VideoCodec.HDR_HLG, false))
+        // (0.4.0, A2: on 8 bits an HEVC codec falls back to HEVC 8-bit before H.264)
+        assertEquals(listOf(Formats.VideoCodec.HDR_HLG, Formats.VideoCodec.HEVC, Formats.VideoCodec.H264), Formats.fallbacks(Formats.VideoCodec.HDR_HLG, false))
         // the proxy: H.264 on 8 bits, HEVC 10-bit on 10 bits, none without a 10-bit encoder
         assertEquals(Formats.VideoCodec.H264, Formats.proxyCodec(listOf(avc, hevc10), 35, 480, 270, 30, false))
         assertEquals(Formats.VideoCodec.HEVC10, Formats.proxyCodec(listOf(avc, hevc10), 35, 480, 270, 30, true))

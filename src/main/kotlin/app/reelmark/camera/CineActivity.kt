@@ -190,14 +190,19 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     internal var lastPressRefusal = ""
     private var testLens = -1
     private var testMainLens = false
+    private var testResolution = 0
 
     internal val cells = Array(CELL_LABELS.size) { Hud.ReadoutStrip.Cell(CELL_LABELS[it]) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         startUptime = SystemClock.uptimeMillis()
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback)
         Theme.init(this)
         Prefs.init(this)
+        // the look chosen in Settings (B13), before any view is made
+        Theme.applyLook(Prefs.str(Prefs.ACCENT_COLOR), Prefs.str(Prefs.OVERLAY_OPACITY).toIntOrNull() ?: 70)
         ClipNotes.init(this)
         readTestExtras(intent, savedInstanceState)
         // read the phone's encoder list in the background, not at camera-ready (#87)
@@ -274,7 +279,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 if (deg == ORIENTATION_UNKNOWN)
                     return
                 // hysteresis, and no skipped jumps (a flip between landscape sides counts, #76)
+                val upright = heldUpright()
                 deviceOrientation = OrientationMath.next(deviceOrientation, deg)
+                if (heldUpright() != upright) ui.post { clipShapeChanged() }
             }
         }
         buildViews()
@@ -500,6 +507,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         testLens = intent.getIntExtra("lens", -1)
         // the main back lens, whatever its index on this phone (#240): resolved once the lenses are read
         testMainLens = intent.getBooleanExtra("main_lens", false)
+        // the resolution by its short side (2160 = 4K, 1080, 720), resolved once the camera is open (A3)
+        testResolution = intent.getStringExtra("resolution")?.toIntOrNull() ?: 0
         // any test: the tiled 2D LUT texture even where 3D textures work (checks the other path)
         FramePipeline.tiledLutForTest = intent.getBooleanExtra("lut_tiled", false)
         // any test: every LUT load takes this much longer (an early press must be refused, #160)
@@ -538,7 +547,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             FramePipeline.delayForTestMs = getLongExtra("gl_delay_ms", 0)
             CameraController2.test_no_extra = getBooleanExtra("no_surface", false)
             // record test only: optional settings for the test run (they stay saved)
-            if (hasExtra("vertical")) Prefs.put(Prefs.VERTICAL, getBooleanExtra("vertical", false))
+            // the old extra: true = always vertical; false = the default (follow the phone)
+            if (hasExtra("vertical")) Prefs.put(Prefs.CLIP_SHAPE, if (getBooleanExtra("vertical", false)) "vertical" else "auto")
+            getStringExtra("clip_shape")?.let { Prefs.put(Prefs.CLIP_SHAPE, ClipShape.Mode.of(it).key) }
             if (hasExtra("proxy")) Prefs.put(Prefs.PROXY, getBooleanExtra("proxy", false))
             if (hasExtra("look_in_proxy")) Prefs.put(Prefs.LOOK_IN_PROXY, getBooleanExtra("look_in_proxy", true))   // #212
             if (hasExtra("flip")) Prefs.put(Prefs.FLIP, getBooleanExtra("flip", false))
@@ -636,14 +647,17 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     private fun applyOrientation() {
         val l = landscape
-        readouts.setOverlay(l)
+        // upright with a vertical picture, the readouts and tools lie over the picture, as in landscape
+        val over = l || clipVertical()
+        shapeShown = clipVertical()
+        readouts.setOverlay(over)
         readoutsRight.setOverlay(l)
         readoutsRight.visibility = if (l) View.VISIBLE else View.GONE
-        histogram.setCard(!l)
-        meters.setCard(!l)
-        storage.setCard(!l)
+        histogram.setCard(!over)
+        meters.setCard(!over)
+        storage.setCard(!over)
         tools.setVertical(l)
-        tools.setOverlay(false)
+        tools.setOverlay(over && !l)
         if (l) {
             tools.setIcons(TOOL_ORDER_LANDSCAPE.map { TOOL_ICONS.getOrElse(it) { 0 } }.toIntArray(),
                     TOOL_ORDER_LANDSCAPE.map { TOOL_NAMES.getOrElse(it) { "" } }.toTypedArray())
@@ -731,6 +745,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         updateTone()
         startTicker()
         startAudio()
+        ui.postDelayed(startLevelLater, 600)   // the level (B12): after the camera starts, never before it
         if (tab == TAB_MEDIA)
             media?.reload()
     }
@@ -739,6 +754,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         resumed = false
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
         orientation.disable()
+        ui.removeCallbacks(startLevelLater)
+        stopLevel()
         deviceOrientation = -1   // the phone may be turned while away; read it afresh (#76)
         ui.removeCallbacks(startLocation)
         app.stopLocation()
@@ -854,15 +871,35 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         media?.onActivityResult(requestCode, resultCode, data)
     }
 
+    /** What the back gesture does now (B9): close the slate, then a Settings page, then leave
+     *  Media or Settings for the camera, then close the open panel; only then leave the app. */
+    enum class BackStep { CLOSE_SLATE, CLOSE_SETTINGS_PAGE, TO_CAMERA, CLOSE_PANEL, LEAVE }
+
+    /** Does the next back step; false when the app should be left. */
+    private fun backOnce(): Boolean {
+        val step = backStep(slate?.isShowing == true, settings?.hasPage() == true && tab == TAB_SETTINGS, tab != TAB_CAMERA, panel.isOpen)
+        Log.i(TAG, "back: $step")
+        when (step) {
+            BackStep.CLOSE_SLATE -> slate?.hide()
+            BackStep.CLOSE_SETTINGS_PAGE -> settings?.back()
+            BackStep.TO_CAMERA -> showTab(TAB_CAMERA)
+            BackStep.CLOSE_PANEL -> panel.close()
+            BackStep.LEAVE -> return false
+        }
+        return true
+    }
+
+    /** Android 13 and later deliver the back gesture here (the manifest opts in); on newer
+     *  Android onBackPressed may never be called (the real-phone run: back did nothing). */
+    private val backCallback by lazy {
+        android.window.OnBackInvokedCallback {
+            if (!backOnce()) moveTaskToBack(true)   // leave the app, as Android does for a root screen
+        }
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        when {
-            slate?.isShowing == true -> slate?.hide()
-            settings?.back() == true -> Unit   // a settings sub-page closed
-            tab != TAB_CAMERA -> showTab(TAB_CAMERA)
-            panel.isOpen -> panel.close()
-            else -> @Suppress("DEPRECATION") super.onBackPressed()
-        }
+        if (!backOnce()) @Suppress("DEPRECATION") super.onBackPressed()
     }
 
     private fun isVolumeRecord(keyCode: Int) = (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) &&
@@ -1187,10 +1224,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         val open = if (::panel.isInitialized) panel.openCell() else -1
         cells.forEachIndexed { i, c -> c.selected = i == open }
         if (landscape) {
-            readouts.setCells(cells.copyOfRange(0, 4), floatArrayOf(1.1f, 0.8f, 1.3f, 1f))
-            readoutsRight.setCells(cells.copyOfRange(4, 7), floatArrayOf(0.9f, 1.3f, 0.9f))
+            readouts.setCells(cells.copyOfRange(0, 4), shownWeights(floatArrayOf(1.1f, 0.8f, 1.3f, 1f), 0))
+            readoutsRight.setCells(cells.copyOfRange(4, 7), shownWeights(floatArrayOf(0.9f, 1.3f, 0.9f), 4))
         } else {
-            readouts.setCells(cells, floatArrayOf(1.15f, 0.8f, 1.35f, 1.05f, 0.95f, 1.35f, 0.85f))
+            readouts.setCells(cells, shownWeights(floatArrayOf(1.15f, 0.8f, 1.35f, 1.05f, 0.95f, 1.35f, 0.85f), 0))
         }
         if (cc != null)
             resBadge.text = "${preview.videoProfile.videoFrameHeight}p"
@@ -1213,6 +1250,16 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     private fun visibleIf(b: Boolean) = if (b) View.VISIBLE else View.GONE
 
+    /** The readouts' widths with the hidden ones at 0 (Settings > Readouts shown, B13); cells
+     *  [first].. of the full row. A hidden cell takes no room, isn't drawn or tapped. */
+    private fun shownWeights(w: FloatArray, first: Int): FloatArray {
+        val shown = readoutsShown(Prefs.str(Prefs.READOUTS))
+        return FloatArray(w.size) { if (first + it in shown) w[it] else 0f }
+    }
+
+    /** Lays the screen out again (a Settings change to the layout, B13). */
+    internal fun relayout() = root.requestLayout()
+
     // ------------------------------------------------------------------------------------------
     // recording
 
@@ -1231,13 +1278,49 @@ class CineActivity : Activity(), CineAppInterface.Listener {
      *  tabs and settings that would disturb it stay locked. */
     internal val isRecording get() = recState.busy
 
+    /** The shape of the take being recorded, kept for its whole length; null when idle. */
+    private var recordingVertical: Boolean? = null
+
+    /** Whether the phone is held upright now (the motion sensor, else the screen). */
+    internal fun heldUpright() = ClipShape.heldUpright(deviceOrientation, landscape)
+
+    /** Whether the clip is vertical (9:16): Settings > Clip shape, by default as the phone is
+     *  held (the real-phone run's highest finding); a take keeps the shape it started with. */
+    internal fun clipVertical(): Boolean = recordingVertical
+            ?: ClipShape.vertical(ClipShape.Mode.of(Prefs.str(Prefs.CLIP_SHAPE)), deviceOrientation, landscape)
+
+    /** The long side the chosen resolution asks for (1920 for 1080p, 3840 for 4K). */
+    private fun wantedLong(): Int {
+        val vp = preview.videoProfile
+        return maxOf(320, maxOf(vp.videoFrameWidth, vp.videoFrameHeight) / 16 * 16)
+    }
+
+    /** The shape last laid out and prepared, to notice a change (a turn, the setting). */
+    private var shapeShown: Boolean? = null
+
+    /** The phone was turned, the screen turned or the setting changed: when the clip's shape
+     *  changes, the picture and the controls are laid out for it and the next clip prepared. */
+    internal fun clipShapeChanged() {
+        val v = clipVertical()
+        if (v == shapeShown) return
+        shapeShown = v
+        Log.i(TAG, "clip shape now ${if (v) "vertical 9:16" else "landscape 16:9"} (held ${if (heldUpright()) "upright" else "sideways"})")
+        applyOrientation()
+        root.requestLayout()
+        if (::preview.isInitialized && preview.cameraController != null)
+            keepPictureUpright()
+        prepareRecorder()
+    }
+
     /** What the next clip looks like (size, rate, codec, sound, proxy), from the settings and
-     *  the camera's video profile. The clip is 16:9, or 9:16 with vertical video on. */
+     *  the camera's video profile. The clip is 16:9 or 9:16 (ClipShape), the full picture of
+     *  that shape, never a small part of it scaled up (the real-phone run). */
     private fun recordSpec(): ClipRecorder.Spec {
         val vp = preview.videoProfile
-        val ow = maxOf(320, maxOf(vp.videoFrameWidth, vp.videoFrameHeight) / 16 * 16)
-        val oh = (ow * 9f / 16f / 2f).roundToInt() * 2
-        val vertical = Prefs.bool(Prefs.VERTICAL)
+        val vertical = clipVertical()
+        val size = ClipShape.size(wantedLong(), pipeline.inputWidth, pipeline.inputHeight, heldUpright(), vertical)
+        val ow = maxOf(size.first, size.second)
+        val oh = minOf(size.first, size.second)
         val fps = Prefs.integer(Prefs.FPS)
         val area = ow.toDouble() * oh / maxOf(1.0, vp.videoFrameWidth.toDouble() * vp.videoFrameHeight)
         val channels = if (Prefs.str(Prefs.CHANNELS) == "mono") 1 else 2
@@ -1386,6 +1469,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         val mirror = l != null && l.front && !Prefs.bool(Prefs.MIRROR_FRONT)
         // the proxy carries the look on its own with "Look in proxy" (#212); only once it is on the GPU
         val proxyLut = hasProxy && plan.proxyLut && colour.lutUploaded()
+        // the take keeps the shape it was prepared in, whichever way the phone turns meanwhile
+        recordingVertical = lastSpec?.let { it.height > it.width } ?: clipVertical()
         recorder.start(pressUptime, nw, nh, recordRotation(), mirror, CineAppInterface.clipName(), plan.active, plan.recordLut, proxyLut)
     }
 
@@ -1400,6 +1485,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     /** The take is over (stopped, or never started): the button, meters and next clip. */
     private fun backToIdle(warning: Boolean) {
+        recordingVertical = null   // the next take follows how the phone is held again
+        clipShapeChanged()
         setRecState(RecState.IDLE)
         record.set(false, warning)
         refreshReadouts()
@@ -1850,6 +1937,24 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** Starts a screenshot, self-test or record test asked for at launch (once the camera is set
      *  up and the codec decided, #227). */
     private fun startTests() {
+        if (testResolution > 0) {
+            val want = testResolution
+            testResolution = 0
+            val id = try {
+                preview.getSupportedVideoQuality(Prefs.integer(Prefs.FPS).toString()).firstOrNull {
+                    val p = preview.getCamcorderProfile(it)
+                    minOf(p.videoFrameWidth, p.videoFrameHeight) == want
+                }
+            } catch (_: Exception) {
+                null
+            }
+            Log.i(TAG, "resolution for the test: ${want}p -> ${id ?: "not offered here"}")
+            if (id != null && id != Prefs.str(Prefs.QUALITY)) {
+                Prefs.put(Prefs.QUALITY, id)
+                preview.reopenCamera()   // the test starts after the next set-up
+                return
+            }
+        }
         screenshotPath?.let {
             screenshotPath = null
             // about 120 frames at 60 Hz
@@ -1895,7 +2000,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // a long side of 3840, not the 1080p-class default. Now that the clip size is known,
         // remember it for this lens and resolution and reopen once with the bigger stream.
         val spec = recordSpec()
-        val need = maxOf(spec.width, spec.height)
+        val need = wantedLong()   // the stream is chosen for the size wanted, then the clip fits it
         val failedHere = Prefs.sp.getBoolean(needKey(lens) + "_failed", false)
         if (!failedHere && Prefs.sp.getInt(needKey(lens), 0) != need) {
             Prefs.put(needKey(lens), need)
@@ -1909,19 +2014,18 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 return true
             }
         }
-        // and say so when even the largest stream can't fill the clip (it would be scaled up)
-        val sideways = lens.sensorOrientation % 180 == 90
-        val uw = if (sideways) pipeline.inputHeight else pipeline.inputWidth
-        val uh = if (sideways) pipeline.inputWidth else pipeline.inputHeight
-        if (!LensCatalog.fills(uw, uh, spec.width, spec.height)) {
-            val c = LensCatalog.cropFor(uw, uh, spec.width, spec.height)
+        // the clip is the full picture of its shape, never scaled up; say so when the stream can't
+        // give the size wanted (the clip is then smaller, not blown up)
+        val wantShort = (need * 9f / 16f).roundToInt()
+        Log.i(TAG, "clip ${spec.width}x${spec.height} (${if (spec.height > spec.width) "vertical" else "landscape"}), " +
+                "${(ClipShape.share(spec.width, spec.height, pipeline.inputWidth, pipeline.inputHeight) * 100).roundToInt()}% of the " +
+                "${pipeline.inputWidth}x${pipeline.inputHeight} stream, not scaled up")
+        if (maxOf(spec.width, spec.height) < need) {
             // said once per lens, clip size and stream (remembered), not at every start
-            val k = "told_unfilled_" + lens.cameraId + "_" + lens.physicalId + "_" + spec.width + "x" + spec.height + "_" + c[0] + "x" + c[1]
-            Log.i(TAG, "clip " + spec.width + "x" + spec.height + " is cut from " + c[0] + "x" + c[1] + " of the stream")
+            val k = "told_smaller_" + lens.cameraId + "_" + lens.physicalId + "_" + spec.width + "x" + spec.height
             if (toldUnfilled.add(k) && !Prefs.sp.getBoolean(k, false)) {
                 Prefs.put(k, true)
-                showToast("This lens gives " + c[0] + "x" + c[1] + " for a " + spec.width + "x" + spec.height +
-                        " clip here: the picture is scaled up")
+                showToast("This lens gives ${spec.width}x${spec.height} here, not ${need}x$wantShort: recorded at that size, not scaled up")
             }
         }
         return false
@@ -1949,9 +2053,136 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         canvas.restore()
     }
 
+    // ---- the level (B12): the gravity sensor, while the camera screen is shown ----
+
+    private val levelListener = object : android.hardware.SensorEventListener {
+        override fun onSensorChanged(e: android.hardware.SensorEvent) {
+            val rot = display?.rotation ?: 0
+            // a little smoothing, so the line doesn't shiver
+            val roll = Level.roll(e.values[0], e.values[1], rot)
+            val tilt = Level.tilt(e.values[0], e.values[1], e.values[2])
+            overlay.levelRoll = if (overlay.levelKnown) overlay.levelRoll * 0.7f + roll * 0.3f else roll
+            overlay.levelTilt = if (overlay.levelKnown) overlay.levelTilt * 0.7f + tilt * 0.3f else tilt
+            overlay.levelKnown = true
+        }
+
+        override fun onAccuracyChanged(s: android.hardware.Sensor?, accuracy: Int) = Unit
+    }
+
+    /** The level's roll and tilt now, in degrees; null before the sensor has reported (B12). */
+    internal fun levelNow(): Pair<Double, Double>? =
+            if (overlay.levelKnown) Math.round(overlay.levelRoll * 10) / 10.0 to Math.round(overlay.levelTilt * 10) / 10.0 else null
+
+    private val startLevelLater = Runnable { if (resumed) startLevel() }
+
+    private fun startLevel() {
+        val sm = getSystemService(android.hardware.SensorManager::class.java) ?: return
+        val s = sm.getDefaultSensor(android.hardware.Sensor.TYPE_GRAVITY) ?: sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER) ?: return
+        sm.registerListener(levelListener, s, android.hardware.SensorManager.SENSOR_DELAY_UI)
+    }
+
+    private fun stopLevel() {
+        getSystemService(android.hardware.SensorManager::class.java)?.unregisterListener(levelListener)
+        overlay.levelKnown = false
+    }
+
+    // ---- touch on the picture (B11): tap to focus, long press for AE/AF lock, both settings ----
+
+    /** Focus and exposure held by a long press; what autofocus was before it. */
+    private var aeAfLocked = false
+    private var autoBeforeLock = true
+    private var aeLockBeforeLock = false
+    private var longPressed = false
+    private var tapped = false
+
+    private val pictureGestures by lazy {
+        android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapUp(e: MotionEvent): Boolean {
+                tapped = true
+                return false
+            }
+
+            override fun onLongPress(e: MotionEvent) {
+                longPressed = true
+                onPictureHold(e.x, e.y)
+            }
+        })
+    }
+
     override fun onPreviewTouch(event: MotionEvent) {
-        if (event.actionMasked == MotionEvent.ACTION_UP && panel.isOpen)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            longPressed = false
+            tapped = false
+        }
+        pictureGestures.onTouchEvent(event)
+        if (event.actionMasked != MotionEvent.ACTION_UP)
+            return
+        if (panel.isOpen) {   // a tap with a panel open only closes it
             panel.close()
+            Preview.reelmark_touch_consumed = true
+            return
+        }
+        if (longPressed) {   // the long press was the action; its lift focuses nothing
+            Preview.reelmark_touch_consumed = true
+            return
+        }
+        if (!tapped) return   // a swipe: the engine ignores it too
+        val tap = TouchRules.Tap.of(Prefs.str(Prefs.TAP_ACTION))
+        when (TouchRules.tap(Prefs.bool(Prefs.TOUCH_ON), tap, aeAfLocked)) {
+            TouchRules.Act.FOCUS -> {
+                // the engine focuses (and meters, unless focus only) on the tapped point
+                CameraController2.reelmark_tap_meters = tap == TouchRules.Tap.FOCUS_EXPOSURE
+                overlay.markTap(event.x, event.y)
+                Log.i(TAG, "tap on the picture: ${tap.title}")
+            }
+            TouchRules.Act.UNLOCK -> {
+                releaseAeAf()
+                Preview.reelmark_touch_consumed = true
+            }
+            else -> Preview.reelmark_touch_consumed = true
+        }
+    }
+
+    private fun onPictureHold(x: Float, y: Float) {
+        val hold = TouchRules.Hold.of(Prefs.str(Prefs.HOLD_ACTION))
+        when (TouchRules.hold(Prefs.bool(Prefs.TOUCH_ON), hold, aeAfLocked)) {
+            TouchRules.Act.LOCK -> lockAeAf(x, y)
+            TouchRules.Act.UNLOCK -> releaseAeAf()
+            else -> Unit
+        }
+    }
+
+    /** AE/AF lock: the distance autofocus found is held (manual focus at it) and auto exposure
+     *  is locked where the lens can; "AE/AF lock" shows on the picture until released. */
+    private fun lockAeAf(x: Float, y: Float) {
+        val cc = preview.cameraController ?: return
+        previewHost.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        autoBeforeLock = Prefs.bool(Prefs.FOCUS_AUTO)
+        aeLockBeforeLock = Prefs.bool(Prefs.AE_LOCK)
+        if (autoBeforeLock && cc.captureResultHasFocusDistance())
+            Prefs.put(Prefs.FOCUS_DIST, cc.captureResultFocusDistance())
+        Prefs.put(Prefs.FOCUS_AUTO, false)
+        panel.applyFocus()
+        val canAe = currentLens?.caps?.aeLock == true
+        if (canAe) Prefs.put(Prefs.AE_LOCK, true)
+        applyRequestKeys()
+        aeAfLocked = true
+        overlay.setLock(x, y, if (canAe) "AE/AF lock" else "AF lock")
+        Log.i(TAG, "AE/AF lock on (AE lock ${if (canAe) "on" else "not offered by this lens"})")
+        refreshAll()
+    }
+
+    private fun releaseAeAf() {
+        if (!aeAfLocked) return
+        aeAfLocked = false
+        Prefs.put(Prefs.FOCUS_AUTO, autoBeforeLock)
+        Prefs.put(Prefs.AE_LOCK, aeLockBeforeLock)
+        panel.applyFocus()
+        applyRequestKeys()
+        overlay.clearLock()
+        Log.i(TAG, "AE/AF lock released")
+        showToast("AE/AF lock released")
+        refreshAll()
     }
 
     override fun onZoomGesture(zoom: Int) {
@@ -2030,7 +2261,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
         override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) = layoutChildren(r - l, b - t, false)
 
-        private fun place(v: View, l: Float, t: Float, r: Float, b: Float, measure: Boolean) {
+        /** Left-handed (B13): sideways, everything is laid out mirrored, the controls on the left. */
+        private var mirrorW = 0f
+
+        private fun place(v: View, l0: Float, t: Float, r0: Float, b: Float, measure: Boolean) {
+            val l = if (mirrorW > 0) mirrorW - r0 else l0
+            val r = if (mirrorW > 0) mirrorW - l0 else r0
             val pl = l.roundToInt()
             val pt = t.roundToInt()
             val pr = r.roundToInt()
@@ -2042,7 +2278,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 v.layout(pl, pt, pr, pb)
         }
 
-        private fun placeWrap(v: View, cx: Float, top: Float, measure: Boolean) {
+        private fun placeWrap(v: View, cx0: Float, top: Float, measure: Boolean) {
+            val cx = if (mirrorW > 0) mirrorW - cx0 else cx0
             if (measure) {
                 v.measure(MeasureSpec.makeMeasureSpec(if (width > 0) width else 4000, MeasureSpec.AT_MOST),
                         MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
@@ -2053,7 +2290,55 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             }
         }
 
+        /** Upright with a vertical clip (the real-phone run's highest finding): the 9:16 picture as
+         *  wide as the screen and as tall as fits above the tabs, showing the whole frame being
+         *  recorded, with the controls lying over it: timecode and readouts at the top; the panel,
+         *  tools and the record row at the bottom (below the picture where the screen leaves room). */
+        private fun layoutUprightVertical(left: Float, top: Float, right: Float, contentBottom: Float, d: Float, m: Boolean) {
+            val maxW = right - left
+            val maxH = contentBottom - top
+            var pvW = maxW
+            var pvH = pvW * 16f / 9f
+            if (pvH > maxH) {
+                pvH = maxH
+                pvW = pvH * 9f / 16f
+            }
+            val pl = left + (maxW - pvW) / 2
+            val pt = top
+            val pr = pl + pvW
+            val pb = pt + pvH
+            place(previewHost, pl, pt, pr, pb, m)
+            val cx = (pl + pr) / 2
+            val tcH = 46 * d
+            val tcW = minOf(240 * d, pvW * 0.55f)
+            place(timecode, cx - tcW / 2, pt + 2 * d, cx + tcW / 2, pt + tcH, m)
+            place(battery, pl + 10 * d, pt + 14 * d, pl + 110 * d, pt + 38 * d, m)
+            val readH = 54 * d
+            place(readouts, pl + 4 * d, pt + tcH, pr - 4 * d, pt + tcH + readH, m)
+            place(readoutsRight, 0f, 0f, 0f, 0f, m)
+            val sw = minOf(200 * d, pvW * 0.42f)
+            val sh = 48 * d
+            val st = pt + tcH + readH + 4 * d
+            place(storage, pr - sw - 6 * d, st, pr - 6 * d, st + sh, m)
+            place(resBadge, 0f, 0f, 0f, 0f, m)
+            // the record row: right below the picture where the screen leaves room, else over it
+            val rowH = 84 * d
+            val rowTop = minOf(pb, contentBottom - rowH)
+            val sideW = pvW * 0.27f
+            place(histogram, pl + 8 * d, rowTop + 10 * d, pl + 8 * d + sideW, rowTop + rowH - 10 * d, m)
+            place(meters, pr - 8 * d - sideW, rowTop + 10 * d, pr - 8 * d, rowTop + rowH - 10 * d, m)
+            val rb = 70 * d
+            place(record, cx - rb / 2, rowTop + (rowH - rb) / 2, cx + rb / 2, rowTop + (rowH + rb) / 2, m)
+            val toolH = 50 * d
+            val toolTop = rowTop - toolH
+            place(tools, pl + 8 * d, toolTop, pr - 8 * d, rowTop, m)
+            val panelH = 124 * d
+            place(panel.view(), pl, toolTop - 6 * d - panelH, pr, toolTop - 6 * d, m)
+            placeWrap(toast, cx, st + sh + 8 * d, m)
+        }
+
         private fun layoutChildren(fw: Int, fh: Int, m: Boolean) {
+            mirrorW = if (landscape && Prefs.bool(Prefs.LEFT_HANDED)) fw.toFloat() else 0f
             val d = Theme.dp(1f)
             val w = fw.toFloat()
             val h = fh.toFloat()
@@ -2080,13 +2365,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 val panelH = 124 * d
                 val storH = 58 * d
                 val avail = contentBottom - y - (statusH + readH + toolH + panelH + 12 * d)
-                if (Prefs.bool(Prefs.VERTICAL)) {
-                    // vertical clips: a 9:16 picture, as tall as the screen allows
-                    val pvH = maxOf(120 * d, minOf(avail, (right - left) * 16f / 9f))
-                    val pvW = pvH * 9f / 16f
-                    place(previewHost, (left + right - pvW) / 2, y, (left + right + pvW) / 2, y + pvH, m)
-                    y += pvH
-                } else {
+                if (clipVertical()) {
+                    layoutUprightVertical(left, top, right, contentBottom, d, m)
+                    return
+                }
+                run {
                     var pvH = minOf((right - left) * 9f / 16f, avail - storH - 16 * d)
                     if (pvH < 120 * d)
                         pvH = maxOf(100 * d, avail)
@@ -2124,21 +2407,20 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 val colL = railLeft - colW
                 // control column: tools above and below the record button
                 place(tools, colL, top + 8 * d, railLeft, bottom - 8 * d, m)
-                // the record button sits in the middle slot of nine; on a short screen it shrinks
-                // so it doesn't cover the tools beside it
-                val rb = minOf(70 * d, (bottom - top - 16 * d) / TOOL_ORDER_LANDSCAPE.size * 1.5f)
+                // the record button sits in the two middle slots of ten, never larger than they are
+                val rb = landscapeRecordSize(bottom - top - 16 * d, d)
                 val midY = (top + bottom) / 2
                 place(record, colL + (colW - rb) / 2, midY - rb / 2, colL + (colW + rb) / 2, midY + rb / 2, m)
                 // the preview fills the rest, 16:9 centred
                 val pw = colL - 4 * d - left
                 val ph = bottom - top
-                val shape = if (Prefs.bool(Prefs.VERTICAL)) 9f / 16f else 16f / 9f   // the clip's shape
+                val shape = if (clipVertical()) 9f / 16f else 16f / 9f   // the clip's shape
                 var vw = minOf(pw, ph * shape)
                 var vh = vw / shape
                 var vl = left + (pw - vw) / 2
                 var vt = top + (ph - vh) / 2
                 place(previewHost, vl, vt, vl + vw, vt + vh, m)
-                if (Prefs.bool(Prefs.VERTICAL)) {
+                if (clipVertical()) {
                     // a tall picture: the readouts and meters use the whole area beside it
                     vl = left
                     vt = top
@@ -2193,6 +2475,31 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         const val C_WB = 5
         const val C_TINT = 6
         private val CELL_LABELS = arrayOf("LENS", "FPS", "SHUTTER", "IRIS", "ISO", "WB", "TINT")
+        /** The readout cells shown (B13): indices into LENS, FPS, SHUTTER, IRIS, ISO, WB, TINT. Pure. */
+        fun readoutsShown(key: String): Set<Int> = when (key) {
+            "exposure" -> setOf(C_SHUTTER, C_ISO, C_WB)
+            "minimal" -> setOf(C_FPS, C_SHUTTER, C_ISO)
+            else -> setOf(C_LENS, C_FPS, C_SHUTTER, C_IRIS, C_ISO, C_WB, C_TINT)
+        }
+
+        /** The back gesture's order (B9). Pure; unit-tested. */
+        fun backStep(slateOpen: Boolean, settingsPageOpen: Boolean, otherTab: Boolean, panelOpen: Boolean): BackStep = when {
+            slateOpen -> BackStep.CLOSE_SLATE
+            settingsPageOpen -> BackStep.CLOSE_SETTINGS_PAGE
+            otherTab -> BackStep.TO_CAMERA
+            panelOpen -> BackStep.CLOSE_PANEL
+            else -> BackStep.LEAVE
+        }
+
+        /** The landscape record button's size (B7): at most 70 dp, and no taller than the two
+         *  middle slots of the tool rail ([railH] tall) that are kept for it, so it never covers
+         *  the tools above and below. Pure; unit-tested. */
+        fun landscapeRecordSize(railH: Float, dp: Float): Float =
+                minOf(70 * dp, railH / TOOL_ORDER_LANDSCAPE.size * 2 * 0.92f)
+
+        /** How many slots of the landscape rail are kept for the record button. */
+        fun landscapeRecordSlots() = TOOL_ORDER_LANDSCAPE.count { it < 0 }
+
         const val T_SLATE = 0
         const val T_ZOOM = 1
         const val T_STAB = 2
@@ -2206,7 +2513,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         private val TOOL_ORDER = intArrayOf(T_SLATE, T_ZOOM, T_STAB, T_EV, T_FOCUS, T_TOOLS, T_LUT, T_STILL)
         /** In landscape the tool column runs top to bottom with the record button in the middle
          *  (slot 3 is left empty for it; -1). */
-        private val TOOL_ORDER_LANDSCAPE = intArrayOf(T_TOOLS, T_FOCUS, T_EV, T_LUT, -1, T_STILL, T_STAB, T_ZOOM, T_SLATE)
+        // the record button takes the two middle slots, so it never covers the tools beside it
+        // (the real-phone run: they overlapped on a 1080x2340 screen)
+        private val TOOL_ORDER_LANDSCAPE = intArrayOf(T_TOOLS, T_FOCUS, T_EV, T_LUT, -1, -1, T_STILL, T_STAB, T_ZOOM, T_SLATE)
 
         /** A test hook's file name: letters, digits, dot, dash and underscore only (no folders),
          *  so the file can only land in the app's own files folder (#68). Else null. */

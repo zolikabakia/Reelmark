@@ -129,13 +129,32 @@ class ItemNodes(private val host: View, private val items: Items) : Accessibilit
     /** The item states changed (labels, selection): accessibility services read them afresh. */
     fun changed() {
         val am = host.context.getSystemService(AccessibilityManager::class.java) ?: return
-        if (am.isEnabled && host.isAttachedToWindow)
+        if (!am.isEnabled) return
+        // only a real change is announced: the readouts refresh every second, and an event each
+        // time kept accessibility services from ever seeing the screen settle (0.4.0)
+        val now = signature()
+        if (now == lastSignature) return
+        lastSignature = now
+        if (host.isAttachedToWindow)
             host.parent?.let {
                 val ev = AccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
                 ev.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
                 ev.setSource(host)
                 it.requestSendAccessibilityEvent(host, ev)
             }
+    }
+
+    private var lastSignature = 0
+
+    /** What the items say now, in one number: labels, states. */
+    private fun signature(): Int {
+        var h = items.count()
+        for (i in 0 until items.count()) {
+            if (!items.present(i)) continue
+            h = h * 31 + items.label(i).hashCode()
+            h = h * 31 + (if (items.enabled(i)) 1 else 0) + (if (items.selected(i)) 2 else 0)
+        }
+        return h
     }
 
     private fun at(x: Int, y: Int): Int {

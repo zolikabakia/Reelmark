@@ -424,6 +424,9 @@ public class CameraController2 extends CameraController {
      *  (set by the app only to a mode the lens lists). */
     public static volatile int distortion_correction_mode = -1;
 
+    /** Reelmark addition: whether a tap's area also meters exposure (false: focus only). */
+    public static volatile boolean reelmark_tap_meters = true;
+
     /** Reelmark addition: a tone curve of the app's own (RM Log, see Reelmark's docs/COLOUR.md),
      *  as TONEMAP_CURVE points (x0, y0, x1, y1, ...). When set it replaces the curve of a curve-type
      *  tonemap profile (the app asks for TONEMAPPROFILE_LOG then); null leaves the profile's own. */
@@ -4985,7 +4988,8 @@ public class CameraController2 extends CameraController {
         }
         else
             camera_settings.af_regions = null;
-        if( characteristics.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) > 0 ) {
+        // Reelmark: a tap that only focuses leaves the exposure area as it was (the app's tap action)
+        if( reelmark_tap_meters && characteristics.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) > 0 ) {
             has_metering = true;
             camera_settings.ae_regions = new MeteringRectangle[areas.size()];
             int i = 0;

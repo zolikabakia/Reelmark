@@ -110,6 +110,23 @@ object Hud {
                 return
             val channels = d.size / 256
             val max = maxOf(1, d.maxOrNull() ?: 1)
+            // Settings > Histogram (B13): colour (filled channels), brightness (one), or outlines
+            val style = app.reelmark.camera.Prefs.str(app.reelmark.camera.Prefs.HISTO_STYLE)
+            if (style == "luma" && channels >= 3) {
+                path.reset()
+                path.moveTo(l, b)
+                var lmax = 1
+                for (i in 0 until 256) lmax = maxOf(lmax, (d[i] + d[256 + i] + d[512 + i]) / 3)
+                for (i in 0 until 256) {
+                    val v = (d[i] + d[256 + i] + d[512 + i]) / 3
+                    path.lineTo(l + (rr - l) * i / 255f, b - (b - t) * sqrt(v / lmax.toDouble()).toFloat())
+                }
+                path.lineTo(rr, b)
+                path.close()
+                c.drawPath(path, ch[3])
+                return
+            }
+            for (p in ch) p.style = if (style == "outline") Paint.Style.STROKE else Paint.Style.FILL
             var clip = 0L
             var total = 0L
             for (k in 0 until channels) {
@@ -258,7 +275,11 @@ object Hud {
                 free = fr
                 rec = recording
                 // TalkBack reads the card too (#250's round): the time left and the free space
-                contentDescription = "Recording time left $rem, ${(usedFrac * 100).roundToInt()}% used, $fr"
+                // (to the minute: a description that changed every second kept TalkBack and
+                // uiautomator from ever seeing the screen settle)
+                val spoken = "Recording time left " + (if (remainingSec >= 3600) "${remainingSec / 3600} h ${remainingSec / 60 % 60} min"
+                else "${remainingSec / 60} min") + ", ${(usedFrac * 100).roundToInt()}% used, $fr"
+                if (contentDescription != spoken) contentDescription = spoken
                 invalidate()
             }
         }
@@ -398,6 +419,7 @@ object Hud {
             }
             override fun enabled(i: Int) = cells[i].enabled
             override fun selected(i: Int) = cells[i].selected
+            override fun present(i: Int) = cellX(i + 1) - cellX(i) >= 1f || width == 0
             override fun click(i: Int) {
                 onItem?.onItem(this@ReadoutStrip, i)
             }
@@ -446,6 +468,7 @@ object Hud {
             for ((i, cell) in cells.withIndex()) {
                 val x0 = cellX(i)
                 val x1 = cellX(i + 1)
+                if (x1 - x0 < 1f) continue   // hidden (Settings > Readouts shown)
                 val pad = Theme.dp(6f)
                 if (cell.selected) {
                     r.set(x0 + Theme.dp(2f), Theme.dp(2f), x1 - Theme.dp(2f), h - Theme.dp(2f))
@@ -763,6 +786,10 @@ object Hud {
                 txt.color = colour(i)
                 icon.color = colour(i)
                 txt.textSize = minOf(Theme.dp(13f), h * 0.26f)
+                // a long label (a look's name) is made smaller to fit its slot, never run into the next
+                val room = slot - Theme.dp(8f)
+                val tw = txt.measureText(labels[i])
+                if (tw > room && tw > 0) txt.textSize *= room / tw
                 if (hasIcon) {
                     Icons.draw(c, iconAt(i), cx, h * 0.38f, minOf(h * 0.38f, Theme.dp(24f)), icon)
                     if (labels[i].isNotEmpty())
@@ -845,7 +872,7 @@ object Hud {
         private val bg = Theme.fill(0xFF0E0D0C.toInt())
         private val icon = Theme.stroke(Theme.TEXT_DIM, 1.6f)
         private val txt = Theme.text(11.5f, Theme.TEXT_DIM, Theme.BOLD).apply { textAlign = Paint.Align.CENTER }
-        private val sel = Theme.fill(0x33FFB43A)
+        private val sel = Theme.fill((0x33 shl 24) or (Theme.ACCENT and 0xFFFFFF))   // the accent, faint (B13)
         private val r = RectF()
 
         fun setVertical(v: Boolean) {

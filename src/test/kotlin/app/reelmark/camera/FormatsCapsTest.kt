@@ -71,8 +71,9 @@ class FormatsCapsTest {
         assertFalse(v.getValue("hlg").available)
         assertTrue(v.getValue("hevc10").why.contains("10-bit surfaces"))
         assertTrue(v.getValue("hevc").available)
-        assertEquals(Formats.VideoCodec.H264, Formats.choose(Formats.VideoCodec.HEVC10, listOf(avc, hevc10), 35, 1920, 1080, 30, false, true, false))
-        assertEquals(Formats.VideoCodec.H264, Formats.choose(Formats.VideoCodec.HDR_HLG, listOf(avc, hevc10), 35, 1920, 1080, 30, true, true, false))
+        // no 10-bit surfaces: HEVC 8-bit where the HEVC encoder takes Main (0.4.0, A2), not H.264
+        assertEquals(Formats.VideoCodec.HEVC, Formats.choose(Formats.VideoCodec.HEVC10, listOf(avc, hevc10), 35, 1920, 1080, 30, false, true, false))
+        assertEquals(Formats.VideoCodec.HEVC, Formats.choose(Formats.VideoCodec.HDR_HLG, listOf(avc, hevc10), 35, 1920, 1080, 30, true, true, false))
         // with them: offered
         assertEquals(Formats.VideoCodec.HEVC10, Formats.choose(Formats.VideoCodec.HEVC10, listOf(avc, hevc10), 35, 1920, 1080, 30, false, true, true))
     }
@@ -180,7 +181,7 @@ class FormatsCapsTest {
         val v = video(listOf(avc, hevc10), hlg = true, hlgSurface = false).getValue("hlg")
         assertFalse(v.available)
         assertTrue(v.why.contains("HLG"))
-        assertEquals(Formats.VideoCodec.H264, Formats.choose(Formats.VideoCodec.HDR_HLG, listOf(avc, hevc10), 35, 1920, 1080, 30, true, false))
+        assertEquals(Formats.VideoCodec.HEVC, Formats.choose(Formats.VideoCodec.HDR_HLG, listOf(avc, hevc10), 35, 1920, 1080, 30, true, false))   // (A2)
     }
 
     @Test

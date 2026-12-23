@@ -17,12 +17,40 @@ object Theme {
     const val TEXT = 0xFFF4F1EC.toInt()
     const val TEXT_DIM = 0xFF9C958C.toInt()
     const val TEXT_OFF = 0xFF5C5650.toInt()    // unavailable controls
-    const val ACCENT = 0xFFFFB43A.toInt()      // amber: selection, auto badges
-    const val ACCENT_INK = 0xFF1B1408.toInt()  // text on amber
+    /** The accent (selection, auto badges, the level when level): amber unless chosen in
+     *  Settings > Accent colour (0.4.0); set before the screen is built. */
+    var ACCENT = 0xFFFFB43A.toInt()
+        private set
+    /** Text on the accent: dark on a light accent, white on a dark one. */
+    var ACCENT_INK = 0xFF1B1408.toInt()
+        private set
     const val REC = 0xFFE8452C.toInt()         // recording red
     const val OK = 0xFF59C36A.toInt()
     const val WARN = 0xFFF2C94C.toInt()
-    const val SCRIM = 0xB0141312.toInt()       // translucent panels over the preview
+    /** Translucent panels over the preview; their opacity is Settings > Overlay opacity. */
+    var SCRIM = 0xB0141312.toInt()
+        private set
+
+    /** The accents offered, by key: Reelmark's amber first. */
+    val ACCENTS = linkedMapOf(
+            "amber" to ("Amber" to 0xFFFFB43A.toInt()),
+            "coral" to ("Coral" to 0xFFFF7A59.toInt()),
+            "lime" to ("Lime" to 0xFFB6E04A.toInt()),
+            "cyan" to ("Cyan" to 0xFF4FD3E8.toInt()),
+            "blue" to ("Blue" to 0xFF5B8CFF.toInt()),
+            "violet" to ("Violet" to 0xFFB58CFF.toInt()),
+            "white" to ("White" to 0xFFF4F1EC.toInt()))
+
+    /** Applies the chosen accent and overlay opacity (percent); before any view is made. */
+    fun applyLook(accentKey: String, opacityPct: Int) {
+        ACCENT = ACCENTS[accentKey]?.second ?: ACCENTS.getValue("amber").second
+        ACCENT_INK = inkOn(ACCENT)
+        SCRIM = scrim(opacityPct)
+    }
+
+    fun inkOn(c: Int) = Look.inkOn(c)
+
+    fun scrim(pct: Int) = Look.scrim(pct)
 
     val BOLD: Typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
     val REG: Typeface = Typeface.create("sans-serif-condensed", Typeface.NORMAL)

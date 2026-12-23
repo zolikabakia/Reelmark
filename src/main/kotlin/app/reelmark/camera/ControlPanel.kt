@@ -197,33 +197,93 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         }
         if (cur == "none") return
         val entries = app.reelmark.camera.colour.LutLibrary.entries()
-        lutIds = entries.map { it.id }
-        sub.setChips(entries.map { it.title }.toTypedArray(), null)
         val lut = Prefs.str(Prefs.LUT)
+        // a page of looks at a time, with ‹ and › to turn (0.4.0: 18 built-in looks and the
+        // person's own would make a single row unreadable); it opens on the current look's page
+        if (lutPage < 0) lutPage = maxOf(0, entries.indexOfFirst { it.id == lut }) / LUT_PAGE
+        lutPage = lutPage.coerceIn(0, maxOf(0, (entries.size - 1) / LUT_PAGE))
+        val page = lutPageIds(entries.map { it.id }, lutPage)
+        lutIds = page
+        sub.setChips(page.map { id ->
+            when (id) {
+                LUT_PREV -> "‹"
+                LUT_NEXT -> "›"
+                else -> entries.first { it.id == id }.title.removePrefix("RM ")
+            }
+        }.toTypedArray(), null)
+        sub.setDescriptions(page.map { id ->
+            when (id) {
+                LUT_PREV -> "Previous looks"
+                LUT_NEXT -> "More looks"
+                else -> entries.first { it.id == id }.title
+            }
+        }.toTypedArray())
         lutIds.forEachIndexed { i, id ->
             sub.setOn(i, id == lut)
-            sub.setChipEnabled(i, !rec)
+            sub.setChipEnabled(i, !rec || id == LUT_PREV || id == LUT_NEXT)
         }
         sub.visibility = View.VISIBLE
     }
 
+    /** The page of looks shown (-1: the current look's page, worked out at the next build). */
+    private var lutPage = -1
+
     /** Frame rates the current lens can run in a normal session (its own ranges, #39) that the
      *  engine also has a video profile for. High-speed rates (120/240) aren't offered: a
      *  constrained high-speed session can't carry the recording pipeline yet (#162). */
-    fun supportedFps(): List<Int> = LensCatalog.offeredFps(a.currentLens?.fpsRanges) { f ->
-        try {
-            if (a.preview.cameraController == null) f <= 30
-            else a.preview.getSupportedVideoQuality(f.toString()).isNotEmpty()
-        } catch (_: Exception) {
-            false   // an fps the engine can't evaluate is simply not offered
+    fun supportedFps(): List<Int> {
+        val lens = a.currentLens
+        val open = a.preview.cameraController != null
+        val list = LensCatalog.offeredFps(lens?.fpsRanges) { f ->
+            try {
+                if (!open) f <= 30
+                else a.preview.getSupportedVideoQuality(f.toString()).isNotEmpty()
+            } catch (_: Exception) {
+                false   // an fps the engine can't evaluate is simply not offered
+            }
         }
+        if (open) {
+            fpsSeen = list
+            fpsSeenLens = lens
+        }
+        // while the camera reopens for a new rate, the rates this lens offered stay offered, so
+        // the ruler doesn't jump back to 24 fps for a moment (B6, the real-phone run)
+        return fpsWhileReopening(fpsSeen, fpsSeenLens === lens && lens != null, open, list)
     }
+
+    /** The rates the camera offered when it was last open with this lens (B6). */
+    private var fpsSeen: List<Int>? = null
+    private var fpsSeenLens: LensCatalog.Lens? = null
 
     private fun buildFps(rec: Boolean) {
         rulerInts = supportedFps().toIntArray()
         val cur = rulerInts.indexOf(Prefs.integer(Prefs.FPS)).coerceAtLeast(0)
         showRuler(Array(rulerInts.size) { rulerInts[it].toString() }, BooleanArray(rulerInts.size) { true },
                 0, rulerInts.size - 1, cur, !rec)
+        // the resolutions this lens records at this rate, 4K where the phone has it (A3: the
+        // real-phone run never left 1080p, the choice was only in Settings)
+        resIds = try {
+            a.preview.getSupportedVideoQuality(Prefs.integer(Prefs.FPS).toString())
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (resIds.isNotEmpty()) {
+            chips.setChips(Array(resIds.size) { resolutionLabel(resIds[it]) }, null)
+            val now = a.preview.videoQualityHander?.getCurrentVideoQuality() ?: Prefs.str(Prefs.QUALITY)
+            chips.setOnlyOn(resIds.indexOf(now))
+            for (i in resIds.indices) chips.setChipEnabled(i, !rec)
+            chips.visibility = View.VISIBLE
+        }
+    }
+
+    /** The resolutions offered in the frame-rate panel (engine quality ids). */
+    private var resIds: List<String> = emptyList()
+
+    private fun resolutionLabel(id: String): String = try {
+        val p = a.preview.getCamcorderProfile(id)
+        resolutionName(maxOf(p.videoFrameWidth, p.videoFrameHeight), minOf(p.videoFrameWidth, p.videoFrameHeight))
+    } catch (_: Exception) {
+        a.preview.getCamcorderProfileDescriptionShort(id)
     }
 
     /** First and last index whose value lies within the lens's range, or the whole ruler. */
@@ -468,6 +528,11 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         val cc = a.preview.cameraController
         when (mode) {
             Mode.LENS -> a.selectLens(lensChips[i])
+            Mode.FPS -> resIds.getOrNull(i)?.let { id ->
+                if (a.isRecording || id == Prefs.str(Prefs.QUALITY)) return@let
+                Prefs.put(Prefs.QUALITY, id)
+                a.preview.reopenCamera()   // the stream follows the new size; the next clip is prepared then
+            }
             Mode.ISO -> {
                 if (Prefs.bool(Prefs.ISO_LOCK)) return
                 setManualIso(chipInts[i])
@@ -535,6 +600,11 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
     private fun onSubChip(i: Int) {
         if (mode == Mode.LUT) {
             val id = lutIds.getOrNull(i) ?: return
+            if (id == LUT_PREV || id == LUT_NEXT) {   // turn the page of looks
+                lutPage += if (id == LUT_NEXT) 1 else -1
+                refresh()
+                return
+            }
             if (a.isRecording) return
             a.colour.retryIfFailed(id)   // a re-tap after a failed load tries again (#200)
             Prefs.put(Prefs.LUT, id)
@@ -868,6 +938,33 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
     }
 
     companion object {
+        const val LUT_PAGE = 4
+        const val LUT_PREV = "<prev>"
+        const val LUT_NEXT = "<next>"
+
+        /** The ids shown on look page [page] of [all]: up to [LUT_PAGE] looks, with ‹ before them
+         *  when there is a page before and › after them when there is one after. Pure. */
+        fun lutPageIds(all: List<String>, page: Int): List<String> {
+            val from = page * LUT_PAGE
+            val shown = all.drop(from).take(LUT_PAGE)
+            return (if (from > 0) listOf(LUT_PREV) else emptyList()) + shown +
+                    (if (from + LUT_PAGE < all.size) listOf(LUT_NEXT) else emptyList())
+        }
+
+        /** A resolution's short name: 4K, 1080p, 720p..., or the size itself. Pure. */
+        fun resolutionName(long: Int, short: Int): String = when {
+            long >= 3840 && short >= 2160 -> if (long > 3840) "${long}x$short" else "4K"
+            long == 1920 && short == 1080 -> "1080p"
+            long == 1280 && short == 720 -> "720p"
+            long == 2560 && short == 1440 -> "1440p"
+            else -> "${short}p"
+        }
+
+        /** The rates to offer (B6): the camera's own list while it is open; while it reopens (no
+         *  camera for a moment), the list it gave for the same lens, else the safe list. Pure. */
+        fun fpsWhileReopening(seen: List<Int>?, sameLens: Boolean, open: Boolean, now: List<Int>): List<Int> =
+                if (open || !sameLens || seen == null) now else seen
+
         /** The LUT tool's "Look in proxy" chip, after the three mode chips (#212). */
         private const val PROXY_LOOK_CHIP = 3
 
@@ -904,8 +1001,10 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
                 null,
                 ToolOptions(Prefs.T_SAFE_PCT, arrayOf("80%", "85%", "90%", "95%"), arrayOf("80", "85", "90", "95")),
                 ToolOptions(Prefs.T_GUIDE_RATIO, arrayOf("2.39:1", "1.85:1", "4:3", "1:1", "9:16"), arrayOf("2.39", "1.85", "1.333", "1.0", "0.5625")),
-                ToolOptions(Prefs.T_GRID_KIND, arrayOf("Thirds", "Cross", "Dot"), arrayOf("thirds", "cross", "dot")),
-                ToolOptions(Prefs.PEAK_COLOR, arrayOf("White", "Red", "Green", "Blue", "Black"), arrayOf("white", "red", "green", "blue", "black")),
+                ToolOptions(Prefs.T_GRID_KIND, arrayOf("Thirds", "4x4", "Golden", "Diagonal", "Cross", "Dot"),
+                        arrayOf("thirds", "quarters", "golden", "diagonal", "cross", "dot")),
+                ToolOptions(Prefs.PEAK_COLOR, arrayOf("White", "Red", "Green", "Blue", "Yellow", "Cyan", "Magenta", "Orange", "Accent", "Black"),
+                        arrayOf("white", "red", "green", "blue", "yellow", "cyan", "magenta", "orange", "amber", "black")),
                 ToolOptions(Prefs.T_ZEBRA_PCT, arrayOf("75%", "80%", "85%", "90%", "95%", "100%"), arrayOf("75", "80", "85", "90", "95", "100")),
         )
     }

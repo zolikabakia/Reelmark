@@ -381,6 +381,37 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
         }
     }
 
+    /** Self-test (A5): the same camera frame drawn twice in one GL task, without and then with
+     *  the colour pipeline, read straight back. A comparison of the two measures the pipeline
+     *  alone: two separate grabs of a live picture also differ by the camera's noise and exposure
+     *  from frame to frame (on the test phone's dark test picture, about 3 levels). Small sizes only. */
+    fun grabPairForTest(w: Int, hgt: Int, tex: FloatArray): Pair<Bitmap, Bitmap>? {
+        if (!isOk || w <= 0 || hgt <= 0) return null
+        var out: Pair<Bitmap, Bitmap>? = null
+        val done = CountDownLatch(1)
+        val posted = h.post {
+            try {
+                val plain = ByteBuffer.allocateDirect(w * hgt * 4).order(ByteOrder.nativeOrder())
+                val graded = ByteBuffer.allocateDirect(w * hgt * 4).order(ByteOrder.nativeOrder())
+                if (grabOnGl(w, hgt, tex, false, false, true)) {
+                    GLES20.glReadPixels(0, 0, w, hgt, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, plain)
+                    if (grabOnGl(w, hgt, tex, true, true, true)) {
+                        GLES20.glReadPixels(0, 0, w, hgt, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, graded)
+                        out = Bitmap.createBitmap(w, hgt, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(plain.rewind()) } to
+                                Bitmap.createBitmap(w, hgt, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(graded.rewind()) }
+                    }
+                }
+            } catch (e: Throwable) {
+                Log.e(TAG, "test pair grab failed", e)
+            } finally {
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+                done.countDown()
+            }
+        }
+        if (!posted || !await(done, 4)) return null
+        return out
+    }
+
     private var pbo = 0
     private var pboSize = 0
 

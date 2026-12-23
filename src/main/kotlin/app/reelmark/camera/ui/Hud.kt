@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.view.HapticFeedbackConstants
@@ -25,6 +26,9 @@ object Hud {
     fun interface OnItem {
         fun onItem(v: View, index: Int)
     }
+
+    /** Whether the finger is inside [this] view (the bars act only on a lift inside, #245). */
+    private fun View.inside(e: MotionEvent) = e.x >= 0 && e.y >= 0 && e.x < width && e.y < height
 
     private fun baseline(p: Paint, cy: Float): Float {
         val fm = p.fontMetrics
@@ -362,7 +366,34 @@ object Hud {
             this.cells = cells
             this.weights = weights
             invalidate()
+            nodes.changed()
         }
+
+        /** The cells' values or states changed (they are changed in place): TalkBack reads them afresh. */
+        fun cellsChanged() = nodes.changed()
+
+        // TalkBack: one node per readout, "Shutter 1/100, auto"; a click opens it as a tap does (#242)
+        private val nodes = ItemNodes(this, object : ItemNodes.Items {
+            override fun count() = cells.size
+            override fun bounds(i: Int, out: Rect) = out.set(cellX(i).toInt(), 0, cellX(i + 1).toInt(), height)
+            override fun label(i: Int) = cells[i].let { c ->
+                c.label.lowercase(Locale.US).replaceFirstChar { it.titlecase(Locale.US) } + " " + c.value +
+                        (if (c.locked) ", locked" else if (c.auto) ", auto" else "")
+            }
+            override fun enabled(i: Int) = cells[i].enabled
+            override fun selected(i: Int) = cells[i].selected
+            override fun click(i: Int) {
+                onItem?.onItem(this@ReadoutStrip, i)
+            }
+        })
+
+        override fun getAccessibilityNodeProvider() = nodes
+
+        override fun dispatchHoverEvent(e: MotionEvent) = nodes.onHover(e) || super.dispatchHoverEvent(e)
+
+        private var downItem = BarTouch.NONE
+
+        private fun hitCell(x: Float) = cells.indices.firstOrNull { x >= cellX(it) && x < cellX(it + 1) } ?: BarTouch.NONE
 
         /** Drawn over the preview: a soft shadow under the text. */
         fun setOverlay(o: Boolean) {
@@ -438,11 +469,17 @@ object Hud {
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             val l = onItem
-            if (e.actionMasked == MotionEvent.ACTION_UP && l != null) {
-                val i = cells.indices.firstOrNull { e.x >= cellX(it) && e.x < cellX(it + 1) }
-                if (i != null && cells[i].enabled) {
-                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    l.onItem(this, i)
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> downItem = hitCell(e.x)
+                MotionEvent.ACTION_CANCEL -> downItem = BarTouch.NONE
+                MotionEvent.ACTION_UP -> {
+                    // only on the cell the finger went down on, lifted inside the strip (#245)
+                    val i = BarTouch.itemOnLift(downItem, hitCell(e.x), inside(e))
+                    downItem = BarTouch.NONE
+                    if (l != null && i != BarTouch.NONE && cells[i].enabled) {
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        l.onItem(this, i)
+                    }
                 }
             }
             return true
@@ -473,7 +510,33 @@ object Hud {
             auto = BooleanArray(icons.size)
             enabled = BooleanArray(icons.size) { true }
             invalidate()
+            nodes.changed()
         }
+
+        // TalkBack: one node per tool, named by its description (#242)
+        private val nodes = ItemNodes(this, object : ItemNodes.Items {
+            override fun count() = icons.size
+            override fun bounds(i: Int, out: Rect) {
+                val s = slot()
+                if (vertical) out.set(0, (s * i).toInt(), width, (s * (i + 1)).toInt())
+                else out.set((s * i).toInt(), 0, (s * (i + 1)).toInt(), height)
+            }
+            override fun label(i: Int) = (descriptions.getOrNull(i) ?: "Tool ${i + 1}") + if (auto[i]) ", auto" else ""
+            override fun enabled(i: Int) = enabled[i]
+            override fun selected(i: Int) = selected[i]
+            override fun click(i: Int) {
+                onItem?.onItem(this@IconBar, i)
+            }
+        })
+
+        override fun getAccessibilityNodeProvider() = nodes
+
+        override fun dispatchHoverEvent(e: MotionEvent) = nodes.onHover(e) || super.dispatchHoverEvent(e)
+
+        private var downItem = BarTouch.NONE
+
+        private fun hitIcon(e: MotionEvent) =
+                if (icons.isEmpty()) BarTouch.NONE else ((if (vertical) e.y else e.x) / slot()).toInt().coerceIn(0, icons.size - 1)
 
         fun setVertical(v: Boolean) {
             vertical = v
@@ -495,6 +558,7 @@ object Hud {
                 selected[i] = isSelected
                 auto[i] = isAuto
                 invalidate()
+                nodes.changed()
             }
         }
 
@@ -536,11 +600,17 @@ object Hud {
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             val l = onItem
-            if (e.actionMasked == MotionEvent.ACTION_UP && l != null && icons.isNotEmpty()) {
-                val i = ((if (vertical) e.y else e.x) / slot()).toInt().coerceIn(0, icons.size - 1)
-                if (enabled[i]) {
-                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    l.onItem(this, i)
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> downItem = hitIcon(e)
+                MotionEvent.ACTION_CANCEL -> downItem = BarTouch.NONE
+                MotionEvent.ACTION_UP -> {
+                    // only on the icon the finger went down on, lifted inside the bar (#245)
+                    val i = BarTouch.itemOnLift(downItem, hitIcon(e), inside(e))
+                    downItem = BarTouch.NONE
+                    if (l != null && i != BarTouch.NONE && enabled[i]) {
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        l.onItem(this, i)
+                    }
                 }
             }
             return true
@@ -566,15 +636,26 @@ object Hud {
         fun setChips(labels: Array<String>, icons: IntArray?) {
             this.labels = labels
             this.icons = icons
+            descriptions = null
             on = BooleanArray(labels.size)
             enabled = BooleanArray(labels.size) { true }
             invalidate()
+            nodes.changed()
         }
+
+        /** Names for TalkBack where a chip shows only an icon (#242). */
+        fun setDescriptions(d: Array<String>) {
+            descriptions = d
+            nodes.changed()
+        }
+
+        private var descriptions: Array<String>? = null
 
         fun setOn(i: Int, v: Boolean) {
             if (i in on.indices && on[i] != v) {
                 on[i] = v
                 invalidate()
+                nodes.changed()
             }
         }
 
@@ -582,14 +663,45 @@ object Hud {
             for (i in on.indices)
                 on[i] = i == index
             invalidate()
+            nodes.changed()
         }
 
         fun setChipEnabled(i: Int, v: Boolean) {
             if (i in enabled.indices) {
                 enabled[i] = v
                 invalidate()
+                nodes.changed()
             }
         }
+
+        // TalkBack: one node per chip (lens, mode, option), selected when on (#242)
+        private val nodes = ItemNodes(this, object : ItemNodes.Items {
+            override fun count() = labels.size
+            override fun bounds(i: Int, out: Rect) {
+                val n = labels.size
+                if (!vertical) {
+                    val slot = width / n.toFloat()
+                    out.set((slot * i).toInt(), 0, (slot * (i + 1)).toInt(), height)
+                } else {
+                    val slot = minOf(height / n.toFloat(), Theme.dp(64f))
+                    val top = (height - slot * n) / 2
+                    val y0 = top + slot * (n - 1 - i)
+                    out.set(0, y0.toInt(), width, (y0 + slot).toInt())
+                }
+            }
+            override fun label(i: Int) = descriptions?.getOrNull(i)?.takeIf { it.isNotEmpty() } ?: labels[i].ifEmpty { "Option ${i + 1}" }
+            override fun enabled(i: Int) = enabled[i]
+            override fun selected(i: Int) = on[i]
+            override fun click(i: Int) {
+                onItem?.onItem(this@ChipRow, i)
+            }
+        })
+
+        override fun getAccessibilityNodeProvider() = nodes
+
+        override fun dispatchHoverEvent(e: MotionEvent) = nodes.onHover(e) || super.dispatchHoverEvent(e)
+
+        private var downItem = BarTouch.NONE
 
         fun count() = labels.size
 
@@ -681,11 +793,18 @@ object Hud {
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             val l = onItem
-            if (e.actionMasked == MotionEvent.ACTION_UP && l != null && labels.isNotEmpty()) {
-                val i = hit(e)
-                if (i >= 0 && enabled[i]) {
-                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    l.onItem(this, i)
+            if (labels.isEmpty()) return true
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> downItem = hit(e)
+                MotionEvent.ACTION_CANCEL -> downItem = BarTouch.NONE
+                MotionEvent.ACTION_UP -> {
+                    // only on the chip the finger went down on, lifted inside the row (#245)
+                    val i = BarTouch.itemOnLift(downItem, hit(e), inside(e))
+                    downItem = BarTouch.NONE
+                    if (l != null && i != BarTouch.NONE && enabled[i]) {
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        l.onItem(this, i)
+                    }
                 }
             }
             return true
@@ -714,7 +833,36 @@ object Hud {
         fun setCurrent(i: Int) {
             current = i
             invalidate()
+            nodes.changed()
         }
+
+        private fun slot() = (if (vertical) height else width) / labels.size.toFloat()
+
+        // TalkBack: the tabs Camera, Media, Settings, the current one selected (#242)
+        private val nodes = ItemNodes(this, object : ItemNodes.Items {
+            override fun count() = labels.size
+            override fun bounds(i: Int, out: Rect) {
+                val s = slot()
+                if (vertical) out.set(0, (s * i).toInt(), width, (s * (i + 1)).toInt())
+                else out.set((s * i).toInt(), 0, (s * (i + 1)).toInt(), height)
+            }
+            override fun label(i: Int) = labels[i]
+            override fun selected(i: Int) = i == current
+            override fun click(i: Int) {
+                onItem?.onItem(this@TabBar, i)
+            }
+        })
+
+        override fun getAccessibilityNodeProvider() = nodes
+
+        override fun dispatchHoverEvent(e: MotionEvent) = nodes.onHover(e) || super.dispatchHoverEvent(e)
+
+        /** Test hook (#242): the click TalkBack would make on tab [i]'s node. */
+        fun clickNodeForTest(i: Int) = nodes.performAction(i, android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null)
+
+        private var downItem = BarTouch.NONE
+
+        private fun hitTab(e: MotionEvent) = ((if (vertical) e.y else e.x) / slot()).toInt().coerceIn(0, labels.size - 1)
 
         fun setOnItem(l: OnItem?) {
             onItem = l
@@ -744,9 +892,16 @@ object Hud {
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             val l = onItem
-            if (e.actionMasked == MotionEvent.ACTION_UP && l != null) {
-                val slot = (if (vertical) height else width) / labels.size.toFloat()
-                l.onItem(this, ((if (vertical) e.y else e.x) / slot).toInt().coerceIn(0, labels.size - 1))
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> downItem = hitTab(e)
+                MotionEvent.ACTION_CANCEL -> downItem = BarTouch.NONE
+                MotionEvent.ACTION_UP -> {
+                    // only on the tab the finger went down on, lifted inside the bar (#245)
+                    val i = BarTouch.itemOnLift(downItem, hitTab(e), inside(e))
+                    downItem = BarTouch.NONE
+                    if (l != null && i != BarTouch.NONE)
+                        l.onItem(this, i)
+                }
             }
             return true
         }

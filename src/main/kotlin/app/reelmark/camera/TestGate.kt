@@ -6,6 +6,9 @@ package app.reelmark.camera
  *  those can rebuild the screen or the session, and a test started before would be lost. A
  *  pipeline that failed doesn't hold a test (it reports the failure). Pure; unit-tested. */
 internal object TestGate {
-    fun canStart(rebuilding: Boolean, codecWaiting: Boolean, pipelineOk: Boolean, pipelineFailed: Boolean): Boolean =
-            !rebuilding && !codecWaiting && (pipelineOk || pipelineFailed)
+    fun canStart(rebuilding: Boolean, codecWaiting: Boolean, pipelineOk: Boolean, pipelineFailed: Boolean,
+                 cameraOpen: Boolean = true): Boolean =
+            // and the camera still open: the first prepare may reopen it (HLG10 asked for, #205),
+            // and a test started then would press with no camera (#243)
+            cameraOpen && !rebuilding && !codecWaiting && (pipelineOk || pipelineFailed)
 }

@@ -54,7 +54,7 @@ The app needs Android 11 (API 30) or newer.
 ## Tests and checks
 
 ```
-gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 157): clip notes (incl. the move out of the
+gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 163): clip notes (incl. the move out of the
                             settings file and one save per burst), presets and lens limits, frame
                             watch, audio meter (incl. who releases the microphone), orientation,
                             lens rules (frame rates, correction, listing, LEGACY stream cap),
@@ -67,7 +67,7 @@ gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 157): clip notes (i
                             barycentric reference, 10-bit tables (LoaderAndTableTest); codec rate
                             limits, the 8/10-bit rule, time left, frame-rate clamp and fallback,
                             multi-lens capabilities and the shipped licence texts (FormatsCapsTest);
-                            review-cycle tests (Cycle6Test ... Cycle11Test: the HLG fallback, the
+                            review-cycle tests (Cycle6Test ... Cycle12Test: the HLG fallback, the
                             take's real proxy, taps during a set-up, face boxes, the codec wait), Look in proxy (ProxyLookTest)
 gradlew lintDebug           lint; fails the build on any new error, and a call newer than
                             Android 11 (NewApi) is always one. Release builds run it too.
@@ -146,7 +146,8 @@ too), `start`, `stop`, `top`, `sh`. `tools/step.py` does one tap + screenshot + 
 several screenshots for comparison. Screenshots are full device resolution (2160x3840).
 
 - `tools/rectest.py <name> [lens] [out] [am extras]`: starts Reelmark with `--es record_test
-  <name>` (optionally `--ei lens N`, `--ez vertical true`, `--ez proxy true`, `--ez look_in_proxy true|false` (#212), `--ez flip true`,
+  <name>` (optionally `--ei lens N` or `--ez main_lens true` (the main back lens, role W or nearest
+  26 mm, whatever its index on the phone, #240), `--ez vertical true`, `--ez proxy true`, `--ez look_in_proxy true|false` (#212), `--ez flip true`,
   `--ez mirror false`, `--ei fps N`, `--es audio_src none|camcorder|mic|unprocessed`,
   `--el hold_ms N` (take length, default 2500)), records,
   then fetches a still from the clip and a summary (size, press-to-start, press-to-first-frame,
@@ -180,7 +181,13 @@ several screenshots for comparison. Screenshots are full device resolution (2160
   next still's copy-out has the pipeline released between two slices: the copy must stop without
   reading the buffer, #229), `--ez proxy_on_at_press true` (record test: Proxy turned on and the
   press made at once, while the new take is being prepared, #230), `--ez proxy_race true` (record test: a take without a proxy is being
-  prepared when Proxy is turned on, and the press comes while the newer take is built, #236), `--ez test_faces true` (any
+  prepared when Proxy is turned on, and the press comes while the newer take is built, #236),
+  `--el proxy_delay_ms N` (record test: each proxy file waits N ms before it is published, so its
+  clip can be deleted meanwhile: the proxy must go too, #244), `--ez reopen_once true` (any test:
+  the first prepare reopens the camera as an HLG10 decision does: the test must wait for the
+  reopened camera, #243), `--ez a11y_click_media true` (any launch: 2 s after camera-ready the
+  Media tab's accessibility node is clicked, as TalkBack does, #242), `--ez a11y_ruler_step true`
+  (any launch: the ISO readout's node is clicked and its ruler scrolled forward one tick, #242), `--ez test_faces true` (any
   launch, with Show detected faces on: two test faces drawn as detected ones, mapped by the
   engine's own matrix, #225). Every hook is reset at each fresh start (#193). A test running when Reelmark
   rebuilds its own screen for the other bit depth goes on in the rebuilt one (#204). Before cycle

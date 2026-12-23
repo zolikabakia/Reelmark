@@ -3,6 +3,33 @@
 Measured on the Android emulator "Blackmagic" (Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
 RAM), debug build, back camera unless noted.
 
+## Fix round after review cycle 12 (2026-12-23, version 0.3.0)
+
+Same emulator, back camera, portrait, debug build (`build/r10_perf.py`), measured three times
+after a restart:
+
+| | HEVC 10-bit saved | H.264 saved |
+|---|---|---|
+| Launch, right after boot | 1170, 995, 1077, 560 ms | 1028, 1217, 548, 549 ms |
+| Launch, a minute later (load 1.8) | 720, 534, 529, 533 ms (median 534) | 607, 570, 492, 701 ms (median 607) |
+| Launch, quiet (load 0.9) | 540, 504, 508, 544 ms (median 540) | 523, 509, 544, 493 ms (median 523) |
+| Camera ready, quiet | 534, 499, 485, 548 ms (median 534) | 533, 540, 542, 506 ms (median 540) |
+
+The first set ran while the freshly booted emulator was still busy (its last starts were back at
+550 ms); the quiet set is within the emulator's usual spread of last round's 491 / 480 ms and
+511 / 485 ms. Nothing new runs at start beyond the main-lens choice (#240, a few comparisons) and
+each drawn bar's accessibility helper, which does nothing unless an accessibility service is on.
+
+**Record start** (codec HEVC, recorded as H.264 here, proxy on, sound off), press to first
+recorded frame, quiet: 60, 85, 58, 39 ms (median 60); before that 37, 88, 69, 53 ms. The same
+as before (41-70 ms medians): where the press falls between the emulator camera's frames.
+
+- **Storage guard (#241)** adds the sizes of the take's proxy pieces (one or two files) to its
+  check, once per tick.
+- **TalkBack (#242):** the bars build their accessibility nodes only when a service asks for them;
+  with TalkBack off nothing changes.
+- **ProxyFlag (#246):** one uncontended lock per prepare and per press.
+
 ## Fix round after review cycle 11 (2026-12-23)
 
 Same emulator, back camera, portrait, debug build (`build/r10_perf.py`).

@@ -23,8 +23,8 @@ android {
         // throughout (#27); Android 8-10 would need a second code path for each.
         minSdk 30
         targetSdk 35
-        versionCode 5
-        versionName '0.2.3'   // review cycle 11 fixes (#235-#239)
+        versionCode 6
+        versionName '0.3.0'   // TalkBack, the main lens by default; review cycle 12 fixes (#240-#246)
         // JPEG XL stills: libjxl (vendored in third_party/libjxl) built by ndk-build for phones
         // (arm64, 32-bit armeabi-v7a) and the emulator (x86_64); no CMake and no download needed
         externalNativeBuild {

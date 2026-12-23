@@ -54,6 +54,34 @@ class PresetsTest {
         // clip notes surviving a reset: ClipNotesTest.notesMoveOutOfTheSettingsAndSurviveAReset
     }
 
+    /** #238: Reset keeps the slate: reel, scene, take, interior/day and the names. */
+    @Test
+    fun resetKeepsTheSlate() {
+        Prefs.useForTests(FakePrefs())
+        Prefs.put(Prefs.S_REEL, 3)
+        Prefs.put(Prefs.S_SCENE, 12)
+        Prefs.put(Prefs.S_TAKE, 7)
+        Prefs.put(Prefs.S_INTERIOR, false)
+        Prefs.put(Prefs.S_DAY, false)
+        Prefs.put(Prefs.S_PROJECT, "X")
+        Prefs.put(Prefs.S_DIRECTOR, "D")
+        Prefs.put(Prefs.S_CAMERA, "B")
+        Prefs.put(Prefs.S_OPERATOR, "O")
+        Prefs.put(Prefs.CODEC, "h264")
+        Prefs.reset()
+        assertEquals(3, Prefs.integer(Prefs.S_REEL))
+        assertEquals(12, Prefs.integer(Prefs.S_SCENE))
+        assertEquals(7, Prefs.integer(Prefs.S_TAKE))
+        assertEquals(false, Prefs.bool(Prefs.S_INTERIOR))
+        assertEquals(false, Prefs.bool(Prefs.S_DAY))
+        assertEquals("X", Prefs.str(Prefs.S_PROJECT))
+        assertEquals("D", Prefs.str(Prefs.S_DIRECTOR))
+        assertEquals("B", Prefs.str(Prefs.S_CAMERA))
+        assertEquals("O", Prefs.str(Prefs.S_OPERATOR))
+        // the settings themselves still go back to their defaults
+        assertEquals("hevc", Prefs.str(Prefs.CODEC))
+    }
+
     /** #122: Reset keeps what Android said about permissions (onboarding's 'blocked' flags). */
     @Test
     fun resetKeepsPermissionBlockedFlags() {

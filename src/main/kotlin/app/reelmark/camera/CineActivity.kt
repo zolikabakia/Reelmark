@@ -173,6 +173,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     internal var testHoldMs = 2500L
     internal var testDoublePress = false
     internal var testProxyOnAtPress = false
+    internal var testProxyRace = false
     /** Record test: also take a still half way through (the still_format extra). */
     internal var testStills = 0
     /** The reason the last press was refused (record test, #160). */
@@ -215,8 +216,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         colour = ColourController(this)
         pipeline.start {
             ui.post {
-                if (!pipeline.isOk)
-                    return@post   // no GPU pipeline: recording reports it instead of crashing (#61)
+                if (!pipeline.isOk) {
+                    // no GPU pipeline: recording reports it instead of crashing (#61); a test that
+                    // waited for the pipeline runs now and reports that (#235)
+                    if (cameraOpen()) startTestsIfDue()
+                    return@post
+                }
                 if (resumed)
                     publishPipelineSurface()
                 if (::colour.isInitialized)
@@ -224,9 +229,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 // the camera was quicker: its session doesn't use this pipeline, so build it once more
                 if (::preview.isInitialized && preview.cameraController != null && !sessionUsesPipeline()) {
                     Log.i(TAG, "recording pipeline ready after the camera; rebuilding the session")
-                    rebuildForPipeline()
+                    // the rebuilt session's set-up starts a waiting test (#235); if no rebuild is
+                    // allowed any more, it starts now
+                    if (!rebuildForPipeline() && cameraOpen()) startTestsIfDue()
                 } else {
                     prepareRecorder()   // now that the pipeline exists; quietly (#85)
+                    if (cameraOpen()) startTestsIfDue()   // a test that waited for the pipeline (#235)
                 }
             }
         }
@@ -294,8 +302,23 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         codecDecisionWaiting = false
         Log.i(TAG, "encoder list ready: the codec decision is made now (#226)")
         prepareRecorder()
-        if (!rebuilding && !codecDecisionWaiting && cameraOpen() && pipeline.isOk)
+        if (cameraOpen()) startTestsIfDue()
+    }
+
+    /** Starts a test asked for at launch once nothing can rebuild the screen or the session under
+     *  it any more (TestGate, #227, #235); otherwise it waits, and is started from the call that
+     *  ends the wait (encoder list ready, pipeline ready, or the next camera set-up). */
+    private fun startTestsIfDue() {
+        if (TestGate.canStart(rebuilding, codecDecisionWaiting, pipeline.isOk, pipeline.isFailed)) {
             startTests()
+            return
+        }
+        if (screenshotPath != null || selfTestPath != null || recordTestPath != null)
+            Log.i(TAG, "test waits: " + when {
+                rebuilding -> "the screen is being rebuilt (#204)"
+                codecDecisionWaiting -> "the codec decision (#227)"
+                else -> "the recording pipeline is still starting (#235)"
+            })
     }
 
     /** The codec setting changed: a change between 8 and 10 bits needs a new pipeline. */
@@ -510,6 +533,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             testHoldMs = getLongExtra("hold_ms", 2500)
             testDoublePress = getBooleanExtra("double_press", false)
             testProxyOnAtPress = getBooleanExtra("proxy_on_at_press", false)   // #230
+            testProxyRace = getBooleanExtra("proxy_race", false)   // #236
         }
     }
 
@@ -1710,13 +1734,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         applyAnalysis()
         refreshAll()
         prepareRecorder()
-        if (rebuilding)   // this screen is being rebuilt for the other bit depth: tests go on there (#204)
-            return
-        // a test waits for the codec decision: it may rebuild the screen, and a test started before
-        // would be lost with it (#227); encoderListReady() starts it
-        if (codecDecisionWaiting)
-            return
-        startTests()
+        // a test starts only once nothing can rebuild the screen or the session under it: not
+        // while this screen is rebuilt for the other bit depth (the test goes on there, #204), the
+        // codec decision waits (#227) or the recording pipeline is still starting (#235)
+        startTestsIfDue()
     }
 
     /** Starts a screenshot, self-test or record test asked for at launch (once the camera is set

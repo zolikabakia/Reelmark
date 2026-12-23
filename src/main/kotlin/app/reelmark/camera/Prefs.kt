@@ -198,16 +198,31 @@ object Prefs {
     fun put(k: String, v: Long) = sp.edit().putLong(k, v).apply()
     fun put(k: String, v: Float) = sp.edit().putFloat(k, v).apply()
 
-    /** Forget every setting except the onboarding flag, saved presets and what Android said
-     *  about permissions (the 'blocked' flags are facts, not settings, #122). Clip notes (slate,
-     *  good takes) are in their own file (ClipNotes) and are never touched (#29). */
+    /** The slate a reset keeps (#238): where the shoot is (reel, scene, take, interior/day) and
+     *  who it is for (project, director, camera, operator). Mid-shoot a reset must not make the
+     *  next take R1 S1 T1 with empty names, or repeat the day's first file name. */
+    val SLATE_KEPT = listOf(S_REEL, S_SCENE, S_TAKE, S_INTERIOR, S_DAY, S_PROJECT, S_DIRECTOR, S_CAMERA, S_OPERATOR)
+
+    /** Forget every setting except the onboarding flag, saved presets, the slate (#238) and what
+     *  Android said about permissions (the 'blocked' flags are facts, not settings, #122). Clip
+     *  notes (slate, good takes) are in their own file (ClipNotes) and are never touched (#29). */
     fun reset() {
         val onboarded = bool(ONBOARDED)
         val presets = str(PRESETS)
-        val blocked = sp.all.filter { (k, v) -> k.startsWith("blocked_") && v is Boolean }
+        val all = sp.all
+        val blocked = all.filter { (k, v) -> k.startsWith("blocked_") && v is Boolean }
+        val slate = all.filterKeys { it in SLATE_KEPT }
         val ed = sp.edit().clear().putBoolean(ONBOARDED, onboarded).putString(PRESETS, presets)
         for ((k, v) in blocked)
             ed.putBoolean(k, v as Boolean)
+        for ((k, v) in slate)
+            when (v) {
+                is Int -> ed.putInt(k, v)
+                is Boolean -> ed.putBoolean(k, v)
+                is Long -> ed.putLong(k, v)
+                is Float -> ed.putFloat(k, v)
+                is String -> ed.putString(k, v)
+            }
         ed.apply()
     }
 }

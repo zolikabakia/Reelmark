@@ -27,6 +27,7 @@ import android.view.ViewGroup
 import android.webkit.MimeTypeMap
 import android.widget.BaseAdapter
 import android.widget.GridView
+import app.reelmark.camera.rec.ClipRecorder
 import app.reelmark.camera.ui.Icons
 import java.io.IOException
 import java.util.Locale
@@ -171,6 +172,7 @@ internal class MediaScreen(private val a: CineActivity) {
         if (s.isEmpty()) return
         AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle(if (s.size == 1) "Delete this clip?" else "Delete ${s.size} clips?")
+                .setMessage(if (s.size == 1) "Its proxy copy is deleted too." else "Their proxy copies are deleted too.")   // #239
                 .setPositiveButton("Delete") { _, _ -> doDelete(s) }
                 .setNegativeButton("Cancel", null).show()
     }
@@ -192,6 +194,17 @@ internal class MediaScreen(private val a: CineActivity) {
                     needAsk.add(c.uri)
                 } catch (e: Exception) {
                     Log.w(TAG, "delete failed", e)
+                }
+                // and its proxy, which Media never shows (#239)
+                for (pu in proxiesOf(a.contentResolver, c.name)) {
+                    try {
+                        if (a.contentResolver.delete(pu, null, null) > 0)
+                            Log.i(TAG, "deleted the proxy of ${c.name} (#239)")
+                    } catch (_: RecoverableSecurityException) {
+                        needAsk.add(pu)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "proxy delete failed", e)
+                    }
                 }
             }
             ClipNotes.removeAll(gone)   // one save for all of them (#89)
@@ -594,6 +607,24 @@ internal class MediaScreen(private val a: CineActivity) {
                 Log.w(TAG, "query failed", e)
             }
             return null
+        }
+
+        /** The MediaStore entries of [clipName]'s proxy in Movies/Reelmark/Proxy (#239). */
+        private fun proxiesOf(cr: ContentResolver, clipName: String): List<Uri> {
+            if (clipName.isEmpty()) return emptyList()
+            val base = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            val where = MediaStore.Video.Media.RELATIVE_PATH + " LIKE ? AND " + MediaStore.Video.Media.DISPLAY_NAME + " = ?"
+            val args = arrayOf(Environment.DIRECTORY_MOVIES + "/" + CineAppInterface.FOLDER + "/Proxy%", ClipRecorder.proxyNameOf(clipName))
+            val out = ArrayList<Uri>()
+            try {
+                cr.query(base, arrayOf(MediaStore.Video.Media._ID), where, args, null)?.use { c ->
+                    while (c.moveToNext())
+                        out.add(ContentUris.withAppendedId(base, c.getLong(0)))
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "proxy query failed", e)
+            }
+            return out
         }
 
         fun fmtDur(ms: Long): String {

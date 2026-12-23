@@ -11,10 +11,10 @@ themselves; a separate review or the person checks the proof and moves it.
 
 | | Count |
 |---|---|
-| Open | 11 |
+| Open | 12 |
 | Fixed in part | 3 |
-| Fixed, not yet verified by a separate check | 59 |
-| Total here | 73 |
+| Fixed, not yet verified by a separate check | 60 |
+| Total here | 75 |
 
 Review cycle 1 (2026-12-22, four medium-depth reviews of Reelmark's own code, its engine changes, tools and build; see [REVIEW.md](REVIEW.md)) added #27-#74: 4 High, 19 Medium, 25 Low.
 
@@ -155,6 +155,8 @@ Review cycle 16 (2026-12-23) verified 7 fixes (moved to FIXED.md), found 3 fixed
 
 1.0.1 (2026-12-23, the fix round after review cycle 16): #367 (High) first: the RAW frames held are capped by the free Java heap and copied one at a time, the rest closed if a copy fails; then the direct route's press during a rebuild (#368), its one note (#369) and a take that never became ready (#370). #366 stays open (offline: no commit hash to pin). Every new unit test was checked to fail with its fix reverted (build/r21_revert.py, 5 reverts); #368-#370 have dated emulator runs. The counts are counted from the rows (open; fixed in part with no later 'Completed'; else fixed but not verified): 12 open, 3 fixed in part (#65, #151, #157), 58 fixed but not verified. Version 1.0.1 (code 14). **Test phone only:** a full-size RAW + JPEG bracket of 7, and the direct route's press on a real 10-bit encoder.
 
+Review cycle 16 (2026-12-23) verified 2 fixes (moved to FIXED.md), found 1 fixed only in part, and added #371-#374: 0 High, 1 Medium, 3 Low.
+
 ## Work list
 
 | # | Area | Finding | Status |
@@ -218,20 +220,22 @@ Review cycle 16 (2026-12-23) verified 7 fixes (moved to FIXED.md), found 3 fixed
 | 326 | Recording | The 4K clip is tagged color_primaries bt2020 while its transfer is bt709 and it is 8-bit Main (Low). Found 2026-12-23, real-phone run 3. | Fixed 2026-12-23 (0.5.2): the GPU pipeline's encoder surface carried no colour tag (an EGL window surface leaves its data space 'unknown'), and for a 4K picture the encoder picked BT.2020 by its own default. The clip's and the proxy's surfaces are now tagged BT.709 (ANativeWindow_setBuffersDataSpace right after the EGL surface is made: SurfaceTags, through Reelmark's own small native helper src/main/cpp/rmsurface.cc, NDK only; Android's Java API can't set it); HLG surfaces keep their HLG tag. Emulator 2026-12-23 (build/r18_colr.py reads the clip's colr box): a take tagged BT.709 reads primaries 1, transfer 1, matrix 1; with the test hook `--ei surface_dataspace 281149440` (BT.601 625) the same take reads primaries 5, matrix 6, so the encoder follows the surface's tag. **Test phone only:** 'PASS 4k: 8-bit, primaries bt709' (its hardware encoder at 4K). Cycle 14: not verified: emulator hook shows the tag reaches the encoder; phone PASS 4k primaries bt709 owed. |
 | 337 | Photo | Phone DNGs carry no lens-shading gain map, so corners come out dark and tinted (Medium). Found 2026-12-23, review cycle 14. | Fixed 2026-12-23 (0.5.3): the DNG carries the capture's lens shading map as OpcodeList2 (tag 51009): one GainMap opcode per Bayer channel (DngWriter.opcodeList2, from CaptureResult.STATISTICS_LENS_SHADING_CORRECTION_MAP, which the engine asks for with RAW on); the DNG log line says 'lens shading map CxR as gain maps' or 'no lens shading map'. Distortion (WarpRectilinear) is not written. To verify: Release053Test.theDngCarriesTheLensShadingAsFourGainMaps (a 2x2 map gives four GainMaps with the right offsets and gains, and tag 51009 only with a map) (fails with the fix reverted, build/r19_revert.py). **Test phone only** (the emulator's RAW has no shading): an evenly lit wall's DNG has its corners within about 0.3 EV of the centre in a RAW editor. |
 | 345 | Layout | Left-handed layout puts the tabs and tool rail under a side cutout or navigation bar (Low). Found 2026-12-23, review cycle 14. | Fixed 2026-12-23 (0.5.3): left-handed, the side insets swap before the layout is mirrored (ControlRules.layoutInsets), so the tabs and the rail keep clear of a left inset. To verify: Release053Test.thePauseButtonStaysClearOfAnOpenPanelAndInsetsSwapWhenMirrored (left inset 120: the rail lands at x >= 120) (fails with the fix reverted, build/r19_revert.py). **Test phone or a 3-button-navigation emulator:** the emulator uses gesture navigation and has no side cutout, so it shows no side inset. **Fixed in part, see #363** (cycle 15). Completed 2026-12-23 by #363 (Fixed, not yet verified). |
-| 349 | Tools | phone-test's checks.txt reports FAIL for clips the phone can't make by design (Low). Found 2026-12-23, review cycle 14. | Fixed 2026-12-23 (0.5.3): the record test's JSON now says what the take really recorded (codec_recorded, direct, capture_fps), and phone-test prints SKIP with that for a take the lens or encoder can't make as asked. To verify: build/r19_phonecheck.sh 2026-12-23: a slowmo240 JSON with capture_fps 60 gives 'SKIP slowmo240: the lens offers no 240 fps here: recorded at 60 fps'; capture_fps 120 with 230 frames still FAILs; hevc10 recorded as hevc gives SKIP. **Fixed in part, see #357** (cycle 15). Completed 2026-12-23 by #357 (Fixed, not yet verified). |
 | 353 | Docs | PHONE-TESTING says the run takes about 15 minutes; it now takes over 20 (Low). Found 2026-12-23, review cycle 14. | Fixed 2026-12-23 (0.5.3): PHONE-TESTING says about 25-30 minutes. To verify: the next run's log span. Cycle 15: not verified: the doc says 25-30 minutes; run 4's log span owed. |
 | 354 | Photo | RAW frames not yet written are lost (or read after free) when the camera closes (Medium). Found 2026-12-23, review cycle 15. | Fixed 2026-12-23 (1.0.0): each RAW frame's rows are copied into the app's own memory the moment it arrives and the camera's Image is closed at once (PhotoSaver.RawFrame, RawRules.copyRows), so a camera closing (Home, a reopen, a Settings change) never takes a frame still to be written with it; the Still tool's DNG does the same. To verify: Release100Test.rawFramesAreCopiedOutAndCountedForThePress (rows copied without the padding, a short last row too) (fails with the fix reverted, build/r20_revert.py). Emulator 2026-12-23 (build/r20_emu.py): a RAW + JPEG bracket of 5, Home 300 ms after the shutter: all 5 DNGs saved, no 'DNG not saved', no crash. **Test phone:** the same at full size (16-bit RAW of the main lens). **Fixed in part, see #367** (cycle 16). Completed 2026-12-23 by #367 (Fixed, not yet verified). |
-| 357 | Tools | phone-test marks the failures it was written to catch as SKIP (Medium). Found 2026-12-23, review cycle 15. | Fixed 2026-12-23 (1.0.0): the record test's JSON gives what the lens lists (lens_high_speed, lens_hlg10, lens_ten_bit), and phone-test prints SKIP only when the lens doesn't list what was asked, else FAIL with what was recorded. To verify: build/r20_phonecheck.sh 2026-12-23: slowmo120 recorded at 60 with the lens listing [120, 240] gives FAIL, with an empty list SKIP; hlg and hevc10 recorded as hevc give FAIL with lens_hlg10 / lens_ten_bit true and SKIP with false. **Test phone:** run 4's checks.txt. |
 | 359 | Recording | A press soon after a direct take is prepared fails with 'Recording could not start' (Low). Found 2026-12-23, review cycle 15. | Fixed 2026-12-23 (1.0.0): while takes go straight from the camera, a press waits until the camera's session carries the prepared take's own surface ('Preparing the take: press again'; TakeKind.directStartable, ClipRecorder.preparedDirectSurface); nothing is thrown away. To verify: Release100Test.aDirectTakeStartsOnlyOnceTheSessionCarriesItsSurface (fails with the fix reverted, build/r20_revert.py); emulator 2026-12-23 (build/r20_emu.py, `--ez direct true`, a turn 1 s before the press): the take was prepared again ('its turn 180 is now 0') and started ('direct take started ... direct (turn 0)'), no 'direct start failed' (the new surface was in place in time, so the refusal itself didn't fire). **Test phone:** a press right after a turn. **Fixed in part, see #368** (cycle 16). Completed 2026-12-23 by #368 (Fixed, not yet verified). |
 | 361 | Stills | On the direct route the greyed Still tool also blocks DNG stills, which never use the pipeline (Low). Found 2026-12-23, review cycle 15. | Fixed 2026-12-23 (1.0.0): the Still tool greys out on the direct route only when the still format needs the pipeline; a DNG still (its own RAW session) stays (TakeKind.stillRefusal with needsPipeline). To verify: Release100Test.aSlowFormatIsTriedAgainAndDngStillsStayOnTheDirectRoute (fails with the fix reverted, build/r20_revert.py). **Test phone:** HEVC 10-bit (direct there) with DNG stills: a DNG saved. |
 | 362 | Layout | 'Always landscape' or 'Always vertical' is ignored by direct takes; the box switches shape at the press (Low). Found 2026-12-23, review cycle 15. | Fixed 2026-12-23 (1.0.0): while takes go straight from the camera the box follows the take's tag before the press too (TakeKind.boxVertical), and a Clip shape other than 'Follow how the phone is held' is said once not to apply ('Straight from the camera the clip follows how the phone is held, not Clip shape'). To verify: Release100Test.theBoxFollowsADirectTakeAndTheTabsKeepOutOfTheInset (the box before the press equals the take's shape under each Clip shape) (fails with the fix reverted, build/r20_revert.py). **Fixed in part, see #369** (cycle 16). Completed 2026-12-23 by #369 (Fixed, not yet verified). |
 | 363 | Layout | Sideways, the tab bar still spans the side inset and centres its tabs across it (Low). Found 2026-12-23, review cycle 15. | Fixed 2026-12-23 (1.0.0): sideways the tabs lie within the usable area and the side inset strip gets only the bar's background (ControlRules.tabsRect, a plain view behind), left- or right-handed. To verify: Release100Test.theBoxFollowsADirectTakeAndTheTabsKeepOutOfTheInset (a 120 px inset on either side) (fails with the fix reverted, build/r20_revert.py). **Test phone or a 3-button-navigation emulator:** this emulator uses gesture navigation and has no side inset. |
-| 365 | Tools | A pulled cable doesn't give the phone's rotation and settings back, though the doc says it does (Low). Found 2026-12-23, review cycle 15. | Fixed 2026-12-23 (1.0.0): when the restore's adb calls fail (the cable pulled), phone-test prints and logs the exact commands that give the rotation and the settings back once the phone is connected again; PHONE-TESTING says Ctrl-C restores, a pulled cable gets the commands. To verify: build/r20_phonecheck.sh 2026-12-23: with a fake adb that fails every call, run.log names both settings commands and the settings restore command. |
+| 365 | Tools | A pulled cable doesn't give the phone's rotation and settings back, though the doc says it does (Low). Found 2026-12-23, review cycle 15. | Fixed 2026-12-23 (1.0.0): when the restore's adb calls fail (the cable pulled), phone-test prints and logs the exact commands that give the rotation and the settings back once the phone is connected again; PHONE-TESTING says Ctrl-C restores, a pulled cable gets the commands. To verify: build/r20_phonecheck.sh 2026-12-23: with a fake adb that fails every call, run.log names both settings commands and the settings restore command. **Fixed in part, see #372** (cycle 16). |
 | 366 | Tools | The CI workflow's pinned actions (checkout, upload-artifact, download-artifact) run on Node 20 and are to be moved to their current major versions, pinned by commit (Low). Found 2026-12-23, review cycle 15's tooling review (1.0 readiness). | Fixed 2026-12-23 (outside the builder): checkout, upload-artifact and download-artifact moved to v7.0.1, v7.0.2 and v8.0.2 (pinned by commit, as Dependabot proposed) in both workflows. To verify: the 1.0.1 Build and Review runs on GitHub pass with them. |
 | 367 | Photo | A RAW bracket at full size can run out of memory and crash the app (High). Found 2026-12-23, review cycle 16. | Fixed 2026-12-23 (1.0.1): the RAW frames a press may count on are capped by the free Java heap, where #354's copies live (RawRules.heapFrames: what is left of the heap after what is used and a 64 MB margin, in frames; RawRules.rawCap = the RAW reader's size, no more than the frames held plus that), used for the format (a longer burst or bracket saves JPEG with the note) and for the press rule; and the frames are copied one at a time in a try that, if a copy fails (OutOfMemoryError included), closes the failing frame and the rest, counts them as failed and says so (RawRules.copyEach), so the camera's frames are always given back and the app keeps running. To verify: Release101Test.rawFramesAreCappedByTheFreeHeap (a 16 MP lens with a 256 MB heap, 40 MB used: fewer than 7 frames, so a RAW + JPEG bracket of 7 saves JPEG) and Release101Test.aCopyThatRunsOutOfMemoryClosesTheRest (the 3rd of 5 throws: 2 copied, the 3rd to 5th closed, 3 counted failed) (fails with the fix reverted, build/r21_revert.py). **Test phone only** (the emulator's RAW frames are small): a RAW + JPEG bracket of 7 at full size saves without a crash, as RAW + JPEG or JPEG with the note. |
 | 368 | Recording | A press during a rebuild of the prepared direct take still fails with 'Recording could not start' (Low). Found 2026-12-23, review cycle 16. | Fixed 2026-12-23 (1.0.1): prepare() clears `ready` before it throws the old slot away, and a build under way is known (ClipRecorder.building), so a press meanwhile is told 'Preparing the take: press again' (TakeKind.directPress gives WAIT_AND_REBUILD) and nothing fails. To verify: Release101Test.thePressOnTheDirectRouteAndItsNote (fails with the fix reverted, build/r21_revert.py); emulator 2026-12-23 (build/r21_emu.py, `--ez direct true`, the build held 2 s by the hook `--el build_delay_ms 2000`, `--ez press_again true`): the press refused with 'Preparing the take: press again', the second press started the take, no 'direct start failed'. **Test phone:** a press on the 30 s re-prepare after moving. |
 | 369 | Layout | The 'Clip shape doesn't apply' note for direct takes is never seen (Low). Found 2026-12-23, review cycle 16. | Fixed 2026-12-23 (1.0.1): the route's note and the Clip shape sentence are one toast (TakeKind.directNote), so nothing hides the second. To verify: Release101Test.thePressOnTheDirectRouteAndItsNote (the Clip shape sentence when Clip shape isn't Auto) (fails with the fix reverted, build/r21_revert.py); emulator 2026-12-23 (`--ez direct true --es clip_shape landscape`): 'note: 10-bit straight from the camera: no look, proxy or stills during the take. The clip follows how the phone is held, not Clip shape'. |
 | 370 | Recording | A direct take that will never be ready keeps answering 'Preparing the take: press again' (Low). Found 2026-12-23, review cycle 16. | Fixed 2026-12-23 (1.0.1): the press on the direct route follows one rule (TakeKind.directPress): START when the prepared take's surface is in the session; WAIT_AND_REBUILD when a take is prepared but its surface isn't there (it is offered to the session again) or a build is under way; REPREPARE when nothing is prepared nor in flight; FAILED after a failed build, which says the real reason (ClipRecorder.lastDirectFailure) and prepares again. To verify: Release101Test.thePressOnTheDirectRouteAndItsNote (fails with the fix reverted, build/r21_revert.py); emulator 2026-12-23 (build/r21_emu.py, hook `--ez direct_fail_once true`, `--ez press_again true`): 'direct prepare failed', the press refused with 'The take couldn't be prepared (direct_fail_once test hook (#370)): press again', the second press started a take. **Test phone:** HEVC 10-bit when the encoder refuses Main 10. |
+| 371 | Build | A push during a version's build cancels its release; the version is published from the later commit (Medium). Found 2026-12-23, review cycle 16. | Fixed 2026-12-23 (outside the builder): build.yml's android job no longer cancels in progress on main. To verify: the next push's Build run and a read of the file. |
+| 372 | Tools | A cable pulled during the screen step still leaves the rotation forced, with no commands printed (Low). Found 2026-12-23, review cycle 16. | Open |
+| 373 | Docs | README's 1.0 text still had outdated claims (Low). Found 2026-12-23, review cycle 16. | Fixed 2026-12-23 (outside the builder): README says 18 looks and picture styles, 'else HEVC, then H.264', and about 0.06-0.2 s. To verify: the next push's Build run and a read of the file. |
+| 374 | Docs | The release notes pointed at an issue file that is gone, and their #numbers auto-link to GitHub issues (Low). Found 2026-12-23, review cycle 16. | Fixed 2026-12-23 (outside the builder): CHANGELOG names the issue list generically and writes finding numbers in backticks. To verify: the next push's Build run and a read of the file. |
 
 ## Reference folder
 
@@ -619,15 +623,6 @@ Run 3 tested 0.5.0 on the test phone (docs/phone-runs/2026-12-23-phone-run3, git
 
 **Fix:** Swap the left and right insets when mirroring (or mirror within the inset area). **Test:** Unit test of the mirrored rectangles with left inset 120 (tabs start at x >= 120); emulator screenshot.
 
-### - [x] 349. phone-test's checks.txt reports FAIL for clips the phone can't make by design (Low)
-
-- **Status:** Fixed 2026-12-23 (0.5.3): the record test's JSON now says what the take really recorded (codec_recorded, direct, capture_fps), and phone-test prints SKIP with that for a take the lens or encoder can't make as asked. To verify: build/r19_phonecheck.sh 2026-12-23: a slowmo240 JSON with capture_fps 60 gives 'SKIP slowmo240: the lens offers no 240 fps here: recorded at 60 fps'; capture_fps 120 with 230 frames still FAILs; hevc10 recorded as hevc gives SKIP.
-- **Found:** 2026-12-23, review cycle 14
-
-`tools/phone-test.sh:246, 260-268`: On a lens without high-speed rates or a 10-bit profile, slowmo and hevc10/hlg takes are correctly lowered, but the checks print FAIL.
-
-**Fix:** Read the take's JSON (fps, codec recorded, why) and print SKIP with the reason. **Test:** Fake-adb run whose slowmo JSON says fps 60 gives SKIP; fps 120 with 230 frames still FAILs.
-
 ### - [x] 353. PHONE-TESTING says the run takes about 15 minutes; it now takes over 20 (Low)
 
 - **Status:** Fixed 2026-12-23 (0.5.3): PHONE-TESTING says about 25-30 minutes. To verify: the next run's log span.
@@ -647,15 +642,6 @@ Run 3 tested 0.5.0 on the test phone (docs/phone-runs/2026-12-23-phone-run3, git
 `PhotoMode.kt:262-278; PhotoSaver.kt:97-129; CineActivity.kt:972; CameraController2.java:1716-1726, 4198`: Each RAW frame stays a live Image of the engine's RAW reader until its DNG job runs on rm-photo (~150 ms each); onPause, reopens and several Settings/chip changes close the reader without waiting, so a RAW+JPEG bracket of 5 followed by Home a second later loses the queued DNGs ('IllegalStateException') and the one being written reads freed memory and can crash natively. Open Camera waits for its image queue in onPause.
 
 **Fix:** Copy the RAW plane into app-owned memory in onRaw/onRawBurst and close the Image at once, or make onPause and every reopen wait for pending RAW jobs. **Test:** Emulator RAW+JPEG bracket of 5 then HOME 300 ms later: all 5 DNGs saved, no 'DNG not saved'; unit rule that a reopen waits while RAW jobs are pending.
-
-### - [x] 357. phone-test marks the failures it was written to catch as SKIP (Medium)
-
-- **Status:** Fixed 2026-12-23 (1.0.0): the record test's JSON gives what the lens lists (lens_high_speed, lens_hlg10, lens_ten_bit), and phone-test prints SKIP only when the lens doesn't list what was asked, else FAIL with what was recorded. To verify: build/r20_phonecheck.sh 2026-12-23: slowmo120 recorded at 60 with the lens listing [120, 240] gives FAIL, with an empty list SKIP; hlg and hevc10 recorded as hevc give FAIL with lens_hlg10 / lens_ten_bit true and SKIP with false. **Test phone:** run 4's checks.txt.
-- **Found:** 2026-12-23, review cycle 15
-
-`tools/phone-test.sh:290, 294, 299`: SKIP is chosen whenever the take recorded a lower rate or another codec, without checking what the lens offers: run 3's 60 fps 'slow motion' on a lens listing 120/240 and its HLG fallback on a lens listing HLG10 would now read SKIP, so run 4's checks for #318-#320 can't be trusted.
-
-**Fix:** Write the lens's high-speed rates, HLG10 and 10-bit support into the record test JSON; SKIP only when the lens doesn't list what was asked, otherwise FAIL with what was recorded. **Test:** Fake adb: slowmo120 with capture_fps 60 and the lens listing [120, 240] gives FAIL, an empty list SKIP; same for hlg with and without HLG10.
 
 ### - [x] 359. A press soon after a direct take is prepared fails with 'Recording could not start' (Low)
 
@@ -746,3 +732,41 @@ Run 3 tested 0.5.0 on the test phone (docs/phone-runs/2026-12-23-phone-run3, git
 `CineActivity.kt:1882-1891, 2041-2045; rec/ClipRecorder.kt:301, 768-772`: If the direct build fails (insertPending, mr.prepare refusing Main 10, no encoder) ready stays null, or if the session rebuild fails the surface is never offered again (sameAs skips re-prepare), so every press says 'press again' for a take that never comes; only a turn, a settings change or a pause gets out.
 
 **Fix:** At the refusal re-offer a prepared surface to the session, re-prepare when nothing is prepared or in flight, and after a failed build give the real reason. **Test:** A pure TakeKind.directPress rule (START / WAIT_AND_REBUILD / REPREPARE / FAILED) unit-tested; emulator hook failing the direct prepare once: the second press starts a take.
+
+## Review cycle 16 findings in full
+
+### - [x] 371. A push during a version's build cancels its release; the version is published from the later commit (Medium)
+
+- **Status:** Fixed 2026-12-23: build.yml's android job no longer cancels in progress on main.
+- **Found:** 2026-12-23, review cycle 16
+
+`.github/workflows/build.yml:17-19`: The android job cancels in progress on main, so 1.0.0's own build (edb7cc5) was cancelled by the next push and v1.0.0 was released from 08e089c; harmless that time (docs only), but a fix commit landing mid-build would ship under the earlier version's name and notes.
+
+**Fix:** Don't cancel builds on main (cancel-in-progress only off main), or release only from the commit that changed versionName. **Test:** Push a version bump then a docs commit two minutes later: both builds finish and the release tag points at the bump commit.
+
+### - [ ] 372. A cable pulled during the screen step still leaves the rotation forced, with no commands printed (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-23, review cycle 16
+
+`tools/phone-test.sh:99-110, 393-395`: The screen step gives the rotation back itself and clears rot_auto even when its adb calls fail, so restore_phone never prints the rotation commands; the phone stays with auto-rotate off, though PHONE-TESTING says the commands are printed.
+
+**Fix:** Keep rot_auto set when either call fails (or call restore_phone's rotation part) so the commands are printed; print the settings path as absolute. **Test:** Fake adb failing every call after the first settings put: run.log names both rotation commands and the settings command.
+
+### - [x] 373. README's 1.0 text still had outdated claims (Low)
+
+- **Status:** Fixed 2026-12-23: README says 18 looks and picture styles, 'else HEVC, then H.264', and about 0.06-0.2 s.
+- **Found:** 2026-12-23, review cycle 16
+
+`README.md:57-58, 66-67, 81-82`: It said four built-in looks (there are 18 looks and picture styles), that a refused codec falls back to H.264 (HEVC is tried first since 0.4.0), and record start 0.06-0.18 s (PERFORMANCE's 1.0.0 table has up to 196 ms).
+
+**Fix:** Say 18 looks and picture styles, 'else HEVC, then H.264', and about 0.06-0.2 s. **Test:** Read README against Looks.kt, the fallback order and PERFORMANCE's table.
+
+### - [x] 374. The release notes pointed at an issue file that is gone, and their #numbers auto-link to GitHub issues (Low)
+
+- **Status:** Fixed 2026-12-23: CHANGELOG names the issue list generically and writes finding numbers in backticks.
+- **Found:** 2026-12-23, review cycle 16
+
+`CHANGELOG.md:65 and the #N references`: 'See ISSUES(76).md' was renamed a commit later, and plain #N in release notes links to the repository's own GitHub issue/PR N (Dependabot PRs and review issues already exist), not Reelmark's list.
+
+**Fix:** Name 'the issue list (ISSUES(N).md, linked from the README)' and write finding numbers in backticks. **Test:** No '#N' outside backticks in CHANGELOG.md, and no ISSUES(76) reference.

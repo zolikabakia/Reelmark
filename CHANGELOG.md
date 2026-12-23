@@ -11,18 +11,18 @@ whose heading starts with the version). Two downloads come with every version:
 
 ## 1.0.1 (2026-12-23)
 
-Fixes from review cycle 16 (#367-#370):
+Fixes from review cycle 16 (`#367`-`#370`):
 
-- **RAW brackets at full size no longer risk running out of memory** (#367). The RAW frames copied
+- **RAW brackets at full size no longer risk running out of memory** (`#367`). The RAW frames copied
   out of the camera are held within what the free memory takes; a burst or bracket longer than
   that saves JPEG and says so. A copy that still can't be made is skipped and counted as failed,
   and the camera's frames are always given back.
 - Straight from the camera (10-bit, HLG and slow motion where the GPU can't record them):
-  - a press while the take is being prepared again says "press again" instead of failing (#368);
-  - a take that couldn't be prepared is prepared again at the press, which says why it failed (#370);
-  - the note that the clip follows how the phone is held, not Clip shape, now shows (#369).
+  - a press while the take is being prepared again says "press again" instead of failing (`#368`);
+  - a take that couldn't be prepared is prepared again at the press, which says why it failed (`#370`);
+  - the note that the clip follows how the phone is held, not Clip shape, now shows (`#369`).
 
-Known limits: as for 1.0.0 below. The build's GitHub actions still have to be moved off Node 20 (#366).
+Known limits: as for 1.0.0 below. The build's GitHub actions now run on current versions (`#366`).
 
 ## 1.0.0 (2026-12-23)
 
@@ -52,7 +52,7 @@ account, no network, no cloud.
 - **Presets** for both modes, shipped and your own; a slate with notes on every clip; a Media tab.
 - **TalkBack** reaches every control of the camera, Media, the slate and Settings.
 
-**Changes since 0.5.3** (review cycle 15, #354-#365):
+**Changes since 0.5.3** (review cycle 15, `#354`-`#365`):
 
 - A RAW frame is copied out of the camera as soon as it arrives, so leaving the app or a camera
   reopen no longer loses DNGs still to be written; a press waits while the RAW frames still to be
@@ -70,14 +70,14 @@ account, no network, no cloud.
 
 **Known limits**
 
-- Feature requests not built yet: track mode for VFX (#297), noise-robust focus peaking with a
-  sensitivity (#298), 23.976 / 29.97 fps and VP9 in WebM (#299), preview layouts and styles
-  (#300), more tone-curve colour profiles (#301). Photos are not listed in Media yet (#302; they are
-  in the phone's gallery). Also open: the proxy's sound isn't interleaved (#26), lens correction
-  off may shift focus and metering regions (#99), lens correction's effect still to be seen on a
-  phone (#25), the camera screen's accessibility events are too frequent for uiautomator (#275),
-  device details in the published 0.4.0 history (#303, the person's decision), and the build's
-  GitHub actions still to be moved off Node 20 (#366). See ISSUES(76).md.
+- Feature requests not built yet: track mode for VFX (`#297`), noise-robust focus peaking with a
+  sensitivity (`#298`), 23.976 / 29.97 fps and VP9 in WebM (`#299`), preview layouts and styles
+  (`#300`), more tone-curve colour profiles (`#301`). Photos are not listed in Media yet (`#302`; they are
+  in the phone's gallery). Also open: the proxy's sound isn't interleaved (`#26`), lens correction
+  off may shift focus and metering regions (`#99`), lens correction's effect still to be seen on a
+  phone (`#25`), the camera screen's accessibility events are too frequent for uiautomator (`#275`),
+  device details in the published 0.4.0 history (`#303`, the person's decision), and the build's
+  GitHub actions still to be moved off Node 20 (`#366`). See the issue list (ISSUES(N).md, linked from the README).
 - Checked on the emulator, not yet on a real phone: HEVC 10-bit and HLG straight from the camera
   with the camera's 10-bit output, slow motion at 120/240 fps, the timelapse, HDR and HEIC speed
   on a phone, the 4K clip's BT.709 tags, RAW brackets and bursts at full size and the DNG's lens
@@ -88,20 +88,20 @@ account, no network, no cloud.
 
 ## 0.5.3 (2026-12-23)
 
-Fix round after review cycle 14 (#329-#353): RAW bursts and brackets, RAW on lenses without RAW,
+Fix round after review cycle 14 (`#329`-`#353`): RAW bursts and brackets, RAW on lenses without RAW,
 Photo after direct takes, the direct route's surfaces, orientation and stills, DNG lens-shading
 maps, Settings' Photo formats, the pause button clear of panels, HEIC speed figures, phone-test
 fixes.
 
 ## 0.5.2 (2026-12-23)
 
-Fixes from real-phone run 3 (#318-#328): true 10-bit and HLG on the direct route, slow motion kept
+Fixes from real-phone run 3 (`#318`-`#328`): true 10-bit and HLG on the direct route, slow motion kept
 at high-speed rates, timelapse one frame per interval, faster HDR fusion, fast HEIC/AVIF or greyed
 out, start-up traced and trimmed, BT.709 tags on 8-bit clips, phone-test PASS/FAIL checks.
 
 ## 0.5.1 (2026-12-23)
 
-The person's feedback and real-phone run 2 (#304-#317): locks don't survive a restart, sideways
+The person's feedback and real-phone run 2 (`#304`-`#317`): locks don't survive a restart, sideways
 clips use the full width, pause and resume, a rotate button, hiding the controls (auto-hide while
 recording), Video / Photo / Camera settings panels, a level toggle, a double tap back to
 autofocus, the screen tour's screenshots in phone-test.
@@ -121,32 +121,32 @@ focus with AE/AF lock; the level; screen customisation; 18 looks, picture styles
 
 ## 0.3.1 (2026-12-23)
 
-Fix round after review cycle 13 (#250-#257): TalkBack in Media, the slate and Settings; the lens
+Fix round after review cycle 13 (`#250`-`#257`): TalkBack in Media, the slate and Settings; the lens
 kept after Reset; the storage readout and guard count pending proxies.
 
 ## 0.3.0 (2026-12-23)
 
-Fix round after review cycle 12 (#240-#246): the main lens by default, TalkBack reaches every
+Fix round after review cycle 12 (`#240`-`#246`): the main lens by default, TalkBack reaches every
 control, room kept for the proxy, the bars act on a real tap.
 
 ## 0.2.3 (2026-12-23)
 
-Fix round after review cycle 11 (#235-#239): onboarding fits after a turn, Reset keeps the slate,
+Fix round after review cycle 11 (`#235`-`#239`): onboarding fits after a turn, Reset keeps the slate,
 Media deletes a clip's proxy.
 
 ## 0.2.2 (2026-12-23)
 
-Fix round after review cycle 10 (#225-#231): face boxes on the faces, the codec decided before any
+Fix round after review cycle 10 (`#225`-`#231`): face boxes on the faces, the codec decided before any
 prepare, a safe still copy-out on release.
 
 ## 0.2.1 (2026-12-23)
 
-Fix round after review cycle 9 (#213-#217, #222), and two crashes found while testing (#223,
-#224).
+Fix round after review cycle 9 (`#213`-`#217`, `#222`), and two crashes found while testing (`#223`,
+`#224`).
 
 ## 0.2.0 (2026-12-23)
 
-The look in the proxy only (#212).
+The look in the proxy only (`#212`).
 
 ## 0.1.0 (2026-12-23)
 

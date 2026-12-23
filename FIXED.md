@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(73).md](ISSUES(73).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(75).md](ISSUES(75).md); the rules for
 both lists are there.
 
 
@@ -304,3 +304,5 @@ both lists are there.
 | 358 | Photo | DNG gain maps use stored-image coordinates where DNG expects the active area's (Low) | 2026-12-23 | 2026-12-23 | Cycle 16: GainMap area in the active area's frame; the test asserts 0/1 offsets and 3000/4000, which the old code fails. |
 | 360 | Stills | A HEIC/AVIF still that is slow once during a take greys the format out for every later take, and nothing measures it again (Low) | 2026-12-23 | 2026-12-23 | Cycle 16: StillSpeed retries every 5th request; the test's fifth result would be JPEG without it. |
 | 364 | Camera | Lens taps are refused for as long as earlier photos are still being saved or fused (Low) | 2026-12-23 | 2026-12-23 | Cycle 16: capturingIn leaves out SAVING; the test fails reverted; a save needs nothing from the open camera (RAW copied out, stack FBO, HDR from JPEG bytes). |
+| 349 | Tools | phone-test's checks.txt reports FAIL for clips the phone can't make by design (Low) | 2026-12-23 | 2026-12-23 | Cycle 16: completed by #357 (verified). |
+| 357 | Tools | phone-test marks the failures it was written to catch as SKIP (Medium) | 2026-12-23 | 2026-12-23 | Cycle 16: SelfTest writes lens_high_speed, lens_hlg10, lens_ten_bit; four full fake-adb runs give FAIL when the lens lists the feature and SKIP when it doesn't (run 4's checks.txt still owed). |

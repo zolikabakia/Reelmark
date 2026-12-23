@@ -9,6 +9,21 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.0.1 (2026-12-23)
+
+Fixes from review cycle 16 (#367-#370):
+
+- **RAW brackets at full size no longer risk running out of memory** (#367). The RAW frames copied
+  out of the camera are held within what the free memory takes; a burst or bracket longer than
+  that saves JPEG and says so. A copy that still can't be made is skipped and counted as failed,
+  and the camera's frames are always given back.
+- Straight from the camera (10-bit, HLG and slow motion where the GPU can't record them):
+  - a press while the take is being prepared again says "press again" instead of failing (#368);
+  - a take that couldn't be prepared is prepared again at the press, which says why it failed (#370);
+  - the note that the clip follows how the phone is held, not Clip shape, now shows (#369).
+
+Known limits: as for 1.0.0 below. The build's GitHub actions still have to be moved off Node 20 (#366).
+
 ## 1.0.0 (2026-12-23)
 
 Reelmark is a cinema-style video and photo camera for Android 11 and newer, built on Open

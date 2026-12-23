@@ -123,6 +123,29 @@ object TakeKind {
     fun boxVertical(direct: Boolean, directRotation: Int, shapeVertical: Boolean): Boolean =
             if (direct) playsVertical(0, 0, true, directRotation) else shapeVertical
 
+    /** What a press on the direct route does (#370). */
+    enum class DirectPress { START, WAIT_AND_REBUILD, REPREPARE, FAILED }
+
+    /** The press on the direct route (#370): start when the prepared take's surface is in the
+     *  camera's session; a prepared take whose surface isn't (a session rebuild that failed or
+     *  hasn't come) is offered to the session again, and a take still being built is waited for:
+     *  WAIT_AND_REBUILD; nothing prepared nor in flight: REPREPARE, or FAILED with the last reason
+     *  (which prepares again too). Pure; unit-tested. */
+    fun directPress(prepared: Boolean, inSession: Boolean, building: Boolean, failure: String?): DirectPress = when {
+        prepared && inSession -> DirectPress.START
+        prepared || building -> DirectPress.WAIT_AND_REBUILD
+        failure != null -> DirectPress.FAILED
+        else -> DirectPress.REPREPARE
+    }
+
+    /** The one note when takes start to go straight from the camera (#369: two notes in a row,
+     *  and the second hid the first): what the route lacks, and that Clip shape doesn't apply when
+     *  it isn't 'Follow how the phone is held' ([shapeAuto]). Pure; unit-tested. */
+    fun directNote(highSpeed: Boolean, shapeAuto: Boolean): String =
+            (if (highSpeed) "Slow motion: straight from the camera, no look or proxy"
+            else "10-bit straight from the camera: no look, proxy or stills during the take") +
+                    if (shapeAuto) "" else ". The clip follows how the phone is held, not Clip shape"
+
     /** Why the Still tool takes no still now (#335), or null: while takes go straight from the
      *  camera, or the session doesn't feed the pipeline, its last frame would be old or black. */
     fun stillRefusal(direct: Boolean, sessionFeedsPipeline: Boolean, needsPipeline: Boolean = true): String? = when {

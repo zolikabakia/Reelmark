@@ -65,7 +65,15 @@ internal class SelfTest(private val a: CineActivity, private val path: String) {
                 a.prepareRecorder()
                 Log.i(TAG, "Proxy turned on just before the press (test, #230)")
             }
+            a.lastPressRefusal = ""
             a.toggleRecording()
+            // test hook (press_again, #368, #370): a refused press is made once more 1.5 s later
+            if (a.testPressAgain) later(1500) {
+                if (!a.isRecording && a.lastPressRefusal.isNotEmpty()) {
+                    Log.i(TAG, "press again after '${a.lastPressRefusal}' (test)")
+                    a.toggleRecording()
+                }
+            }
             if (a.testDoublePress)
                 later(20) { a.toggleRecording() }   // start, then stop while starting (#78)
             // stills while recording (the still_format extra), spread over the take (#154, #178)

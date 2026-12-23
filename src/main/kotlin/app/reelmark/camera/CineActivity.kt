@@ -711,6 +711,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             directForTest = getBooleanExtra("direct", false)
             // the phone turned to this side just before the press (#334)
             testTurnBeforePress = getIntExtra("turn_before_press", -1)
+            // the next direct prepare fails (#370); each build waits after the discard (#368)
+            ClipRecorder.directFailOnceForTest = getBooleanExtra("direct_fail_once", false)
+            ClipRecorder.buildDelayForTestMs = getLongExtra("build_delay_ms", 0)
+            testPressAgain = getBooleanExtra("press_again", false)
             // a timelapse: seconds between frames (timelapse video)
             getStringExtra("lapse_s")?.let { Prefs.put(Prefs.LAPSE_S, it) }
             // record test only: optional settings for the test run (they stay saved)
@@ -1615,6 +1619,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** Debug test hook (turn_before_press): the side the phone is turned to before the press (#334). */
     internal var testTurnBeforePress = -1
 
+    /** Debug test hook (press_again): a refused press is made once more (#368, #370). */
+    internal var testPressAgain = false
+
     /** Takes the phone as held at [deg] now, as the orientation listener would (#334's test). */
     internal fun turnForTest(deg: Int) {
         testOrientation = deg
@@ -1805,10 +1812,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             else "takes go through the GPU pipeline again")
             if (direct && !directToldHere) {
                 directToldHere = true
-                if (ClipShape.Mode.of(Prefs.str(Prefs.CLIP_SHAPE)) != ClipShape.Mode.AUTO)
-                    showToast("Straight from the camera the clip follows how the phone is held, not Clip shape")
-                showToast(if (preview.isVideoHighSpeed) "Slow motion: straight from the camera, no look or proxy"
-                else "10-bit straight from the camera: no look, proxy or stills during the take")
+                // one note, so nothing hides it (#369)
+                val note = TakeKind.directNote(preview.isVideoHighSpeed, ClipShape.Mode.of(Prefs.str(Prefs.CLIP_SHAPE)) == ClipShape.Mode.AUTO)
+                Log.i(TAG, "note: $note")
+                showToast(note)
             }
             if (!direct) leaveDirect()
             refreshTools()   // the Still tool greys out while direct (#335)
@@ -2038,11 +2045,33 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }
         // a direct take whose new surface hasn't reached the camera's session yet (after a turn or
         // the last take's stop): the press waits, nothing is thrown away (#359)
-        if (directNow && !TakeKind.directStartable(recorder.preparedDirectSurface, CameraController2.last_session_extra)) {
-            Log.i(TAG, "press refused: the direct take's surface isn't in the camera's session yet (#359)")
-            lastPressRefusal = "Preparing the take: press again"
-            showToast("Preparing the take: press again")
-            return
+        if (directNow) {
+            val prepared = recorder.preparedDirectSurface
+            val why = recorder.lastDirectFailure
+            val refusal = when (TakeKind.directPress(prepared != null, TakeKind.directStartable(prepared, CameraController2.last_session_extra),
+                    recorder.building, why)) {
+                TakeKind.DirectPress.START -> null
+                TakeKind.DirectPress.WAIT_AND_REBUILD -> {
+                    // its surface offered to the session again, if the last rebuild didn't take it (#370)
+                    prepared?.let { onDirectSurface(it) }
+                    "Preparing the take: press again"
+                }
+                TakeKind.DirectPress.REPREPARE -> {
+                    prepareRecorder()   // nothing prepared nor in flight: prepared again (#370)
+                    "Preparing the take: press again"
+                }
+                TakeKind.DirectPress.FAILED -> {
+                    recorder.lastDirectFailure = null
+                    prepareRecorder()
+                    "The take couldn't be prepared ($why): press again"
+                }
+            }
+            if (refusal != null) {
+                Log.i(TAG, "press refused: $refusal (#359, #370)")
+                lastPressRefusal = refusal
+                showToast(refusal)
+                return
+            }
         }
         if (!directNow && !sessionUsesPipeline()) {
             // the camera session doesn't feed the recording pipeline (#33): a take would have
@@ -3608,6 +3637,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         /** Every debug failure hook off (#116). */
         fun resetTestHooks() {
             SurfaceTags.forTest = 0
+            ClipRecorder.directFailOnceForTest = false
+            ClipRecorder.buildDelayForTestMs = 0
             ClipRecorder.testMaxBytes = 0
             ClipRecorder.testFreeBytes = -1
             ClipRecorder.testFailStart = false

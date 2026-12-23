@@ -62,7 +62,7 @@ person's decision as with #303). Don't change the repository's git config.
 ## Tests and checks
 
 ```
-gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 228): clip notes (incl. the move out of the
+gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 231): clip notes (incl. the move out of the
                             settings file and one save per burst), presets and lens limits, frame
                             watch, audio meter (incl. who releases the microphone), orientation,
                             lens rules (frame rates, correction, listing, LEGACY stream cap),
@@ -172,7 +172,9 @@ several screenshots for comparison. Screenshots are full device resolution (2160
   <deg>` (a record test: the phone taken as turned to that side 1 s before the press, #334),
   `--ez no_raw true` (the lens counts as giving no RAW, #330), `--ez stack_fail true` (the long
   exposure's read-back fails, #344); 1.0.0: `--ez fail_encoder true` (every still format but JPEG
-  fails to encode, #356). The record test's JSON also gives `codec_recorded`, `direct` and
+  fails to encode, #356); 1.0.1, record tests: `--ez direct_fail_once true` (the next direct prepare
+  fails, #370), `--el build_delay_ms <ms>` (each direct build waits that long, #368), `--ez
+  press_again true` (a refused press is made once more 1.5 s later). The record test's JSON also gives `codec_recorded`, `direct` and
   `capture_fps` (#349), and since 1.0.0 `lens_high_speed`, `lens_hlg10`, `lens_ten_bit` (#357); the screen tour has 18 screens (a take with the ISO panel open, #339).
 - `--es bench hdr|heic|avif` (0.5.2, any launch of a debug build): times work that was too slow on
   the test phone, at its picture sizes, and saves nothing: `hdr` fuses four 4624x3472 frames as the

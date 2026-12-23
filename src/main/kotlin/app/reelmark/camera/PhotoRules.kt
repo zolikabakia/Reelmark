@@ -197,6 +197,34 @@ object RawRules {
      *  frames' memory), or quick presses overfilled it. Pure; unit-tested. */
     fun pressFits(held: Int, perPress: Int, maxRaw: Int): Boolean = perPress <= 0 || held + perPress <= maxRaw
 
+    /** RAW frames the free Java heap holds (#367: the copies of #354 live in the Java heap, which
+     *  is about 256 MB, so a full-size bracket of 7 ran it out): what is left of [maxMemory] after
+     *  [used] and a [margin] for everything else, in frames of [frameBytes]. Pure; unit-tested. */
+    fun heapFrames(maxMemory: Long, used: Long, frameBytes: Long, margin: Long = 64L shl 20): Int =
+            if (frameBytes <= 0) Int.MAX_VALUE else ((maxMemory - used - margin) / frameBytes).toInt().coerceAtLeast(0)
+
+    /** The RAW frames a press may count on (#367): the RAW reader's size ([maxRaw]), and no more
+     *  than the frames already held ([held], in [used] already) plus what the free heap takes. */
+    fun rawCap(maxRaw: Int, held: Int, heapFrames: Int): Int = minOf(maxRaw, held + heapFrames)
+
+    /** Copies [items] one at a time (#367); when a copy fails (OutOfMemoryError included) the
+     *  rest, the failing one too, are closed and [failed] hears why; the copies made are returned.
+     *  Pure; unit-tested. */
+    fun <T, R> copyEach(items: List<T>, copy: (T) -> R, close: (T) -> Unit, failed: (Throwable, Int) -> Unit = { _, _ -> }): List<R> {
+        val out = ArrayList<R>(items.size)
+        var i = 0
+        try {
+            while (i < items.size) {
+                out += copy(items[i])
+                i++
+            }
+        } catch (t: Throwable) {
+            for (j in i until items.size) try { close(items[j]) } catch (_: Throwable) { /* already closed */ }
+            failed(t, items.size - i)
+        }
+        return out
+    }
+
     /** A RAW frame's rows copied out of the camera's buffer (#354): [rows] rows of [rowBytes] from
      *  [src] laid out [rowStride] apart (padding dropped), into a buffer of their own, so the
      *  camera's Image can be closed at once. Pure; unit-tested. */

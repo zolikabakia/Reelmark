@@ -305,10 +305,27 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
                 proxyFlag.publish(r.spec.proxy, r.ptarget != null)
                 return@post
             }
+            // the old slot is no longer the prepared one before it is thrown away, so a press meanwhile
+            // is told 'press again' instead of failing (#368)
+            ready = null
             discard(r)
-            ready = build(spec)
+            building = true
+            try {
+                ready = build(spec)
+            } finally {
+                building = false
+            }
         }
     }
+
+    /** A take is being built now (#370: the press waits for it rather than asking for another). */
+    @Volatile var building = false
+        private set
+
+    /** Why the last direct take couldn't be prepared, or null (#370: the press says so). */
+    @Volatile var lastDirectFailure: String? = null
+
+
 
     /** Throw away the prepared clip (when leaving the app or the camera changes). */
     fun unprepare() {
@@ -651,6 +668,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         if (chosen == null && wantedSpec.direct) {
             val why = whyDirect(wantedSpec, Formats.VideoCodec.H264)
             Log.w(TAG, "no encoder takes a direct $size: $why")
+            lastDirectFailure = "no encoder takes $size: $why"
             if (warnedFallbacks.add("none/direct/$size"))
                 ui.post { listener.onWarning("No encoder on this phone records $size ($why): choose another resolution or frame rate") }
             return null
@@ -772,6 +790,11 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
     private fun buildDirect(s: Slot, t0: Long): Slot? {
         val spec = s.spec
         try {
+            if (buildDelayForTestMs > 0) SystemClock.sleep(buildDelayForTestMs)   // test hook (#368)
+            if (directFailOnceForTest) {
+                directFailOnceForTest = false
+                error("direct_fail_once test hook (#370)")
+            }
             val u = insertPending("RM_next_" + System.currentTimeMillis() + ".mp4", FOLDER)
             s.uri = u
             val pfd = context.contentResolver.openFileDescriptor(u, "rw") ?: error("no file for the clip")
@@ -783,8 +806,10 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             val surface = mr.surface
             s.surface = surface
             ui.post { listener.onDirectSurface(surface) }
+            lastDirectFailure = null
         } catch (e: Exception) {
             Log.e(TAG, "direct prepare failed: $spec", e)
+            lastDirectFailure = e.message ?: e.javaClass.simpleName
             discard(s)
             ui.post { listener.onWarning("The recorder could not be prepared") }
             return null
@@ -1248,6 +1273,13 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
 
         @Volatile private var encoders: List<MediaCodecInfo>? = null
         private val warnedFallbacks = java.util.Collections.synchronizedSet(HashSet<String>())
+
+        /** Debug test hook (direct_fail_once): the next direct prepare fails (#370). */
+        @Volatile var directFailOnceForTest = false
+
+        /** Debug test hook (build_delay_ms): each direct build waits this long after the old slot is
+         *  thrown away (#368). */
+        @Volatile var buildDelayForTestMs = 0L
 
         /** The GPU refused an HLG-tagged surface: HLG falls back at once from then on, and the
          *  person is told once, not at every prepare (#187). */

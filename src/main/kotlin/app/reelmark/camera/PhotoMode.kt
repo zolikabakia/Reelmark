@@ -56,14 +56,24 @@ internal class PhotoMode(private val a: CineActivity) {
             PhotoRules.Drive.BRACKET, PhotoRules.Drive.HDR -> bracketCount()
             else -> 1
         }
-        return RawRules.effectiveFormat(chosenFormat(), caps?.raw == true && !noRawForTest, drive(), count, maxRawImages())
+        return RawRules.effectiveFormat(chosenFormat(), caps?.raw == true && !noRawForTest, drive(), count, rawCap())
     }
 
     /** Debug builds' test hook (no_raw): the lens counts as giving no RAW (#330; every emulator lens has RAW). */
     @Volatile var noRawForTest = false
 
     /** The RAW reader's size for the lens in use (#329). */
-    fun maxRawImages(): Int = RawRules.maxRawImages(a.currentLens?.caps?.rawSizes?.maxOfOrNull { it[0].toLong() * it[1] } ?: 0L)
+    fun maxRawImages(): Int = RawRules.maxRawImages(rawPixels())
+
+    private fun rawPixels(): Long = a.currentLens?.caps?.rawSizes?.maxOfOrNull { it[0].toLong() * it[1] } ?: 0L
+
+    /** The RAW frames a press may count on now: the reader's size, capped by the free Java heap,
+     *  where the copies live (#367). */
+    fun rawCap(): Int {
+        val rt = Runtime.getRuntime()
+        val frames = RawRules.heapFrames(rt.maxMemory(), rt.totalMemory() - rt.freeMemory(), rawPixels() * 2)
+        return RawRules.rawCap(maxRawImages(), rawHeld.get(), frames)
+    }
 
     fun format() = effective().format
 
@@ -138,7 +148,7 @@ internal class PhotoMode(private val a: CineActivity) {
             return
         }
         // the RAW frames still to be written count too (#355)
-        if (!RawRules.pressFits(rawHeld.get(), rawPerPress(), maxRawImages())) {
+        if (!RawRules.pressFits(rawHeld.get(), rawPerPress(), rawCap())) {
             Log.i(TAG, "press refused: ${rawHeld.get()} RAW frames still to be written, ${rawPerPress()} more wouldn't fit (#355)")
             a.showToast("Still writing RAW pictures: press again in a moment")
             return
@@ -273,10 +283,18 @@ internal class PhotoMode(private val a: CineActivity) {
         gotPicture()
         val n = nameNow()
         val asp = aspect()
-        // copied out and the camera's Image closed at once (#354); counted until written (#355)
-        val f = PhotoSaver.RawFrame.of(raw)
+        // copied out and the camera's Image closed at once (#354); counted until written (#355);
+        // a copy the memory can't take is closed and counted as failed, never a crash (#367)
+        val f = RawRules.copyEach(listOf(raw), { PhotoSaver.RawFrame.of(it) }, { it.close() }, ::copyFailed).firstOrNull() ?: return
         rawHeld.incrementAndGet()
         save("DNG") { try { PhotoSaver.saveDng(a, f, n, asp) } finally { rawHeld.decrementAndGet() } }
+    }
+
+    /** RAW frames that couldn't be copied out (#367): counted as failed, said once. */
+    private fun copyFailed(t: Throwable, n: Int) {
+        Log.w(TAG, "$n RAW frame(s) not kept: $t (#367)")
+        failed += n
+        a.ui.post { a.showToast("Not enough memory for $n RAW picture(s): they weren't kept") }
     }
 
     /** RAW frames copied out and not yet written (#355). */
@@ -301,8 +319,9 @@ internal class PhotoMode(private val a: CineActivity) {
             raws.forEach { it.close() }   // the HDR is made from the JPEGs; no RAW is kept
             return
         }
-        // all copied out and the camera's Images closed before any is written (#354)
-        val frames = raws.map { PhotoSaver.RawFrame.of(it) }
+        // all copied out and the camera's Images closed before any is written (#354), one at a
+        // time: if the memory runs out the rest are closed and counted as failed (#367)
+        val frames = RawRules.copyEach(raws, { PhotoSaver.RawFrame.of(it) }, { it.close() }, ::copyFailed)
         rawHeld.addAndGet(frames.size)
         frames.forEachIndexed { i, f ->
             save("DNG ${i + 1}/${frames.size}") { try { PhotoSaver.saveDng(a, f, "${n}_${i + 1}", asp) } finally { rawHeld.decrementAndGet() } }

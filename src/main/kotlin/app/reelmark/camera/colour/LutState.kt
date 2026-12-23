@@ -1,0 +1,58 @@
+package app.reelmark.camera.colour
+
+/** Which LUT the colour pipeline has, kept apart from the loader threads (pure; unit-tested,
+ *  #160). Loads finish in any order; only a result for the LUT wanted now counts, so a late result
+ *  for an older choice never replaces or clears the current one. */
+class LutState {
+    var wanted: String? = null
+        private set
+    private var loadedId: String? = null
+    private var loaded: Lut? = null
+
+    fun want(id: String?) {
+        wanted = id
+    }
+
+    /** A loader's result; ignored (false) unless it is for the LUT wanted now. */
+    fun result(id: String, lut: Lut?): Boolean {
+        if (id != wanted) return false
+        loadedId = id
+        loaded = lut
+        return true
+    }
+
+    /** [id]'s file was deleted (or replaced): its table is dropped, so the next file of that name
+     *  is loaded afresh, never the old table (#186). */
+    fun forget(id: String) {
+        if (loadedId == id) {
+            loadedId = null
+            loaded = null
+        }
+    }
+
+    /** [id] was loaded and couldn't be read: a new choice of it tries again (#200). */
+    fun failedFor(id: String): Boolean = loadedId == id && loaded == null
+
+    /** The wanted LUT, once loaded. */
+    val current: Lut? get() = if (loadedId == wanted) loaded else null
+
+    /** The wanted LUT was loaded and couldn't be read. */
+    val failed: Boolean get() = wanted != null && loadedId == wanted && loaded == null
+
+    /** The wanted LUT hasn't been loaded yet. */
+    val needsLoad: Boolean get() = wanted != null && loadedId != wanted
+
+    companion object {
+        /** Why a press must not start a take now, or null: "Look in clip" records the LUT from
+         *  the first frame, so the take waits until the GPU has the table ([uploaded]). */
+        fun refusal(plan: ColourPlan, failed: Boolean, uploaded: Boolean, title: String?): String? = when {
+            !plan.recordLut -> null
+            failed -> "The LUT ${title ?: ""} can't be read: choose another for 'Look in clip'"
+            !uploaded -> "The look is still loading: press again in a moment"
+            else -> null
+        }
+
+        /** The clip's colour note: a LUT is named only when it is really on the GPU. */
+        fun note(plan: ColourPlan, uploaded: Boolean, title: String?): String = plan.describe(if (uploaded) title else null)
+    }
+}

@@ -1,0 +1,116 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A newer push cancels the build still running for an older one of the same branch. The job that
+# publishes (the release) is never cancelled partway.
+
+# read-only by default: only the release job may write, and it builds nothing.
+permissions:
+  contents: read
+
+jobs:
+  android:
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-android
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Install the Android platform and NDK the build names
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;26.3.11579264" >/dev/null
+      - name: Unpack the release key
+        # the key lives only in the repository's secrets; without them (a fork) the debug key signs
+        env:
+          KEYSTORE_B64: ${{ secrets.REELMARK_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/reelmark.jks"
+            echo "REELMARK_KEYSTORE=$RUNNER_TEMP/reelmark.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No release key in the secrets: the APKs are signed with a throw-away debug key"
+          fi
+      - name: Build, test and lint
+        env:
+          REELMARK_KEYSTORE_PASSWORD: ${{ secrets.REELMARK_KEYSTORE_PASSWORD }}
+          REELMARK_KEY_ALIAS: ${{ secrets.REELMARK_KEY_ALIAS }}
+        run: |
+          set -o pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease assembleDebug testDebugUnitTest lintDebug 2>&1 | tee build.log
+      - name: Show the build errors
+        if: failure()
+        run: |
+          echo "::error title=Errors::$(grep -E '^e: |error:|FAILED|What went wrong|Lint found' build.log | head -40 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          echo "::error title=End of the log::$(tail -30 build.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+      - name: Name the APKs
+        run: |
+          V=$(sed -n "s/^ *versionName '\([^']*\)'.*/\1/p" build.gradle | head -1)
+          mkdir -p out
+          cp build/outputs/apk/release/*.apk "out/reelmark-$V.apk"
+          cp build/outputs/apk/debug/*.apk "out/reelmark-$V-debug-with-test-hooks.apk"
+          ls -l out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: reelmark-apk
+          path: out/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: test-and-lint-reports
+          path: |
+            build/reports/tests/
+            build/reports/lint-results-debug.html
+          if-no-files-found: ignore
+
+  release:
+    # puts the APKs on the Releases page as v<versionName> (from build.gradle), once, and only when
+    # the build, the unit tests and lint succeeded. A version already released is never touched
+    # again: raise versionName (and versionCode) to publish a new one.
+    needs: [android]
+    if: ${{ success() && github.ref == 'refs/heads/main' }}
+    concurrency:
+      group: ${{ github.workflow }}-release
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: build.gradle
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: reelmark-apk
+          path: out
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls out/*.apk >/dev/null 2>&1 || { echo "nothing was built"; exit 1; }
+          V=$(sed -n "s/^ *versionName '\([^']*\)'.*/\1/p" build.gradle | head -1)
+          if gh release view "v$V" >/dev/null 2>&1; then
+            echo "v$V is already released; its downloads stay as published (raise versionName to publish again)"
+            exit 0
+          fi
+          gh release create "v$V" out/*.apk --target "$GITHUB_SHA" --title "Reelmark $V" --prerelease \
+            --notes "Android 11 or newer (arm64, 32-bit ARM and x86_64).
+
+          - \`reelmark-$V.apk\`: the app.
+          - \`reelmark-$V-debug-with-test-hooks.apk\`: the same app with the test hooks that \`tools/phone-test.sh\` drives (see docs/PHONE-TESTING.md). Both carry the same signature, so either installs over the other."

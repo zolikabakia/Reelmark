@@ -1,0 +1,1168 @@
+package app.reelmark.camera.rec
+
+import android.content.ContentValues
+import android.content.Context
+import android.location.Location
+import android.media.AudioDeviceInfo
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.ParcelFileDescriptor
+import android.os.StatFs
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.util.Log
+import java.io.File
+import java.nio.ByteBuffer
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** Records clips through [FramePipeline]. The next clip is always prepared in advance (its file,
+ *  its MediaRecorder and its encoder surface hooked to the pipeline), so pressing record only
+ *  starts a ready recorder. A proxy (a small video-only H.264 copy, recorded at the same time)
+ *  gets the clip's sound added when the clip ends, in the background.
+ *
+ *  A take never stops at the file-size limit: near the limit the recorder continues seamlessly
+ *  into a new file ("_p2", "_p3", ...), each part saved as it closes (#82).
+ *
+ *  All MediaRecorder work happens on this class's own thread ("rm-rec"); the proxy copy on another.
+ */
+class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val listener: Listener, private val ui: Handler) {
+
+    /** What to record. [codec]: chosen in the settings; whether the phone can encode it at this
+     *  size is decided on the recorder thread when the recorder is built (#115, #136), and the
+     *  prepared clip keeps a copy with [chosen] set to what it really records. [cameraId]: the
+     *  camera's id, for its HDR recording profile. */
+    data class Spec(
+            val width: Int = 1280,
+            val height: Int = 720,
+            val fps: Int = 24,
+            val bitrate: Int = 2_000_000,
+            val codec: Formats.VideoCodec = Formats.VideoCodec.H264,
+            val audio: Boolean = false,
+            val audioSource: Int = MediaRecorder.AudioSource.CAMCORDER,
+            val channels: Int = 2,
+            val sampleRate: Int = 48000,
+            val audioBitrate: Int = 192000,
+            val mic: AudioDeviceInfo? = null,
+            val proxy: Boolean = false,
+            val cameraId: String = "",
+            val chosen: Formats.VideoCodec? = null,
+    ) {
+        /** The same recording settings (the microphone by its id; [chosen] is the recorder's; the
+         *  audio bitrate follows the camera profile and is not compared, as before). */
+        internal fun sameAs(o: Spec?) = o != null && key() == o.key() && mic?.id == o.mic?.id
+
+        private fun key() = copy(mic = null, chosen = null, audioBitrate = 0)
+
+        override fun toString() = "${width}x$height@$fps " + (chosen ?: codec).title + " " + bitrate / 1000 + "kb/s" +
+                (if (audio) " audio ${channels}ch ${sampleRate}Hz" else " no audio") + if (proxy) " +proxy" else ""
+    }
+
+    /** What the screen hears. Every call arrives on the UI thread except onFirstFrame. The state
+     *  calls are exact (#78): a start ends in onStarted or onStartFailed, a stop in onStopped, or
+     *  onIdle when there was nothing to stop; onWarning never changes the state. */
+    interface Listener {
+        fun onStarted(pressToStartMs: Long)
+
+        /** The start didn't happen: nothing is recording. */
+        fun onStartFailed(message: String)
+
+        /** The first frame reached the clip (called on the GL thread). */
+        fun onFirstFrame(pressToFrameMs: Long)
+
+        /** [uri] of the finished take's last part, or null if it failed. Sent before any proxy
+         *  work, so the screen is free at once. */
+        fun onStopped(uri: Uri?, durationMs: Long)
+
+        /** A stop was asked for but nothing was recording (e.g. the start had failed). */
+        fun onIdle()
+
+        /** A finished part of a take that continues in a new file (#82). */
+        fun onPartSaved(uri: Uri, part: Int)
+
+        /** Something to tell the person; the recording state doesn't change. */
+        fun onWarning(message: String)
+
+        /** What a clip can really be recorded as has changed (the GPU refused HLG): the screen
+         *  sets the camera and the pipeline up for it again before the next clip (#205). */
+        fun onRecordedCodecChanged() {}
+    }
+
+    /** One prepared recording: file + recorder + pipeline target. */
+    private class Slot(val spec: Spec, val location: Location?, val limit: Long) {
+        var mr: MediaRecorder? = null
+        var uri: Uri? = null
+        var pfd: ParcelFileDescriptor? = null
+        var target: FramePipeline.Target? = null
+        // roll-over (#82)
+        var part = 1
+        var nextUri: Uri? = null
+        var nextPfd: ParcelFileDescriptor? = null
+        val parts = ArrayList<Uri>()          // every part of the take, in order
+        var nextPartTried = false             // a failed attempt was made (#130)
+        var nextPartProblem: String? = null   // why the next part couldn't be opened, for the message
+        // proxy
+        var pmr: MediaRecorder? = null
+        val proxyPieces = ArrayList<File>()   // every piece, in order (#108)
+        var nextProxy: File? = null           // the piece the proxy recorder will move into
+        var proxyCut = false                  // the proxy stopped before the take ended
+        var ptarget: FramePipeline.Target? = null
+    }
+
+    private val context: Context = c.applicationContext
+    private val thread = HandlerThread("rm-rec").apply { start() }
+    private val h = Handler(thread.looper)
+    private val proxyWork = Executors.newSingleThreadExecutor()
+    private var ready: Slot? = null              // prepared, waiting for the press
+    @Volatile private var recording: Slot? = null   // running
+    @Volatile var isRecording = false
+        private set
+    private var startUptime = 0L
+    private var wanted: Spec? = null
+    @Volatile private var location: Location? = null
+    private var pendingName: String? = null
+    /** Set on the recorder thread by release(); read there only. */
+    private var released = false
+
+    init {
+        // temp files a killed process left behind (#75); recent ones may belong to a screen that
+        // is still finishing a take, so only old ones go
+        h.post {
+            val n = sweepOnce(listOf(context.cacheDir, proxyDir()), System.currentTimeMillis())
+            if (n > 0)
+                Log.i(TAG, "deleted $n stale proxy temp file(s)")
+        }
+    }
+
+    fun elapsedMs(): Long = if (isRecording) SystemClock.uptimeMillis() - startUptime else 0
+
+    /** Peak microphone level since the last call (0..32767) while recording. */
+    fun maxAmplitude(): Int {
+        val s = recording ?: return 0
+        val mr = s.mr ?: return 0   // read once: the recorder thread may clear it (#97)
+        return try {
+            if (s.spec.audio) mr.maxAmplitude else 0
+        } catch (e: RuntimeException) {
+            0
+        }
+    }
+
+    fun framesRecorded(): Long = recording?.target?.frames ?: 0   // read once (#97)
+
+    fun setLocation(l: Location?) {
+        location = l
+    }
+
+    // ---- preparing ----
+
+    /** Make sure a clip with this spec is prepared (cheap if it already is). A prepared clip is
+     *  rebuilt when the phone has moved (#62, #138), or when the size limit the free space allows
+     *  now differs by more than 10 % from the one it was set up with (#96). */
+    fun prepare(spec: Spec) {
+        wanted = spec
+        h.post {
+            if (isRecording)
+                return@post   // prepared again when the recording ends
+            val r = ready
+            if (r != null && r.spec.sameAs(spec) && !moved(r.location, location) && !limitChanged(r.limit, maxFileBytes()))
+                return@post
+            discard(r)
+            ready = build(spec)
+        }
+    }
+
+    /** Throw away the prepared clip (when leaving the app or the camera changes). */
+    fun unprepare() {
+        h.post {
+            discard(ready)
+            ready = null
+        }
+    }
+
+    // ---- recording ----
+
+    /** Start recording now. [rotation] / [mirror] as in [FramePipeline.mapping]; [colour]: the clip
+     *  goes through the colour pipeline (RM Log), [lut]: with the LUT baked in. */
+    fun start(pressUptime: Long, naturalW: Int, naturalH: Int, rotation: Int, mirror: Boolean, clipName: String,
+              colour: Boolean = false, lut: Boolean = false) {
+        h.post {
+            if (isRecording)
+                return@post
+            if (ready == null)
+                wanted?.let { ready = build(it) }
+            val s = ready
+            ready = null
+            val mr = s?.mr
+            val target = s?.target
+            if (s == null || mr == null || target == null) {
+                ui.post { listener.onStartFailed("The recorder isn't ready") }
+                return@post
+            }
+            val tex = FramePipeline.mapping(naturalW, naturalH, rotation, mirror, s.spec.width, s.spec.height)
+            target.tex = tex
+            target.onFirstFrame = { listener.onFirstFrame(SystemClock.uptimeMillis() - pressUptime) }
+            for (t in listOfNotNull(target, s.ptarget)) {
+                t.colour = colour
+                t.applyLut = lut
+            }
+            s.ptarget?.tex = tex
+            try {
+                check(!testFailStart) { "start failure requested for a test" }
+                mr.start()
+            } catch (e: RuntimeException) {
+                Log.e(TAG, "start failed", e)
+                discard(s)
+                ui.post { listener.onStartFailed("Recording could not start") }
+                wanted?.let { ready = build(it) }
+                return@post
+            }
+            s.pmr?.let { pmr ->
+                try {
+                    check(!testFailProxyStart) { "proxy start failure requested for a test" }
+                    pmr.start()
+                } catch (e: RuntimeException) {
+                    // the proxy can't run: the clip itself still records (#36); a warning only (#78)
+                    Log.w(TAG, "proxy start failed", e)
+                    dropProxy(s)
+                    ui.post { listener.onWarning("The proxy copy could not start; the clip is recording") }
+                }
+            }
+            target.active = true
+            s.ptarget?.active = true
+            s.uri?.let { s.parts += it }
+            recording = s
+            isRecording = true
+            startUptime = SystemClock.uptimeMillis()
+            pendingName = clipName
+            val ms = startUptime - pressUptime
+            ui.post { listener.onStarted(ms) }
+        }
+    }
+
+    fun stop() {
+        h.post { finish(null) }
+    }
+
+    /** End the running take: stop, keep or delete the file, report to the screen, then make the
+     *  proxy in the background and prepare the next clip. [why] is told to the person when the
+     *  recorder stopped by itself. With nothing running, reports onIdle (#78). Shared by stop(),
+     *  the recorder's own limits and release() (#60). */
+    private fun finish(why: String?) {
+        val s = recording
+        if (s == null) {
+            ui.post { listener.onIdle() }
+            return
+        }
+        val dur = SystemClock.uptimeMillis() - startUptime
+        s.target?.active = false
+        s.ptarget?.active = false
+        var ok = (s.target?.frames ?: 0) > 0
+        // A take that got no frame (a stop right after the start) is not kept, and stopping its
+        // recorders fails only after about a second each: tell the screen now, not after that, so
+        // a double press is over at once also with the proxy on (#31)
+        val empty = !ok && s.part <= 1
+        if (empty) {
+            recording = null      // nothing is being recorded from here on
+            isRecording = false
+            ui.post {
+                why?.let { listener.onWarning(it) }
+                listener.onStopped(null, dur)
+            }
+        }
+        var stopOk = true
+        try {
+            s.mr?.stop()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "stop failed (no frames?)", e)
+            stopOk = false
+            ok = false
+        }
+        var proxyOk = false
+        s.pmr?.let {
+            try {
+                it.stop()
+                proxyOk = true
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "proxy stop failed", e)
+            }
+        }
+        // The recorder may have moved into the next file just before the stop, with its notice
+        // still on the way: that file then holds the take's newest frames and is kept (#129).
+        if ((s.nextPfd?.statSize ?: 0) > 0)
+            partStarted()
+        s.nextProxy?.takeIf { it.length() > 0 }?.let {
+            s.proxyPieces += it
+            s.nextProxy = null
+        }
+        recording = null
+        isRecording = false
+        release(s)
+        dropNextPart(s)
+        val name = pendingName
+        var uri: Uri? = null
+        val last = s.uri
+        if (last != null && if (s.part <= 1) ok else stopOk) {
+            uri = last
+            publish(last, partName(name, s.part))
+        } else {
+            // a later part whose stop failed is unreadable: not published, and the take ends with
+            // the part before it, which is already saved (#111)
+            deleteFile(last)
+            s.parts.remove(last)
+            if (s.part > 1)
+                uri = s.parts.lastOrNull()
+        }
+        // the screen hears first: it is free again before any proxy work (#31, #37)
+        if (!empty)
+            ui.post {
+                why?.let { listener.onWarning(it) }
+                listener.onStopped(uri, dur)
+            }
+        // the proxy copy runs on its own thread; the next clip is prepared now (#37)
+        if (s.proxyPieces.isNotEmpty()) {
+            val pieces = ArrayList(s.proxyPieces)
+            s.proxyPieces.clear()
+            if (s.parts.isNotEmpty() && (proxyOk || s.proxyCut || pieces.size > 1)) {
+                val spec = s.spec
+                val parts = ArrayList(s.parts)
+                val job = Runnable {
+                    makeProxies(spec, parts, pieces, name)
+                    pieces.forEach(::deleteTemp)
+                }
+                try {
+                    proxyWork.execute(job)
+                } catch (e: RejectedExecutionException) {
+                    job.run()   // closing down: make the proxy right here rather than lose it (#75)
+                }
+            } else {
+                pieces.forEach(::deleteTemp)
+            }
+        }
+        wanted?.let { ready = build(it) }
+    }
+
+    /** Leaving for good: finish a running take properly (its proxy included), throw away the
+     *  prepared one, and only then shut down and run [then] (e.g. releasing the GPU pipeline the
+     *  recorder still needs while finishing, #75, #95). */
+    fun release(then: (() -> Unit)?) {
+        val posted = h.post {
+            wanted = null    // nothing more to prepare
+            released = true  // ...not even by a message still queued behind this one
+            finish(null)
+            discard(ready)
+            ready = null
+            proxyWork.shutdown()   // after finish() queued its proxy: no RejectedExecution (#75)
+            then?.invoke()
+            thread.quitSafely()
+        }
+        if (!posted)
+            then?.invoke()
+    }
+
+    // ---- roll-over at the size limit (#82) ----
+
+    /** Near the limit: open the next part's file and hand it to the recorder. */
+    private fun prepareNextPart() {
+        val s = recording ?: return
+        if (s.nextUri != null)
+            return
+        if (freeBytes() < STORAGE_RESERVE + s.limit / 4) {
+            Log.w(TAG, "not enough space for another part; the take will end at the limit")
+            s.nextPartProblem = null   // the usual 'storage is nearly full' message is right
+            return
+        }
+        try {
+            check(!(testFailNextPart && !s.nextPartTried)) { "next part failure requested for a test" }
+            val u = insertPending("RM_next_" + System.currentTimeMillis() + ".mp4", FOLDER)
+            s.nextUri = u
+            val pfd = context.contentResolver.openFileDescriptor(u, "rw") ?: error("no file for the next part")
+            s.nextPfd = pfd
+            s.mr?.setNextOutputFile(pfd.fileDescriptor)
+            s.nextPartProblem = null
+            Log.i(TAG, "next part ready (${s.part + 1})" + if (s.nextPartTried) " on a retry" else "")
+        } catch (e: Exception) {
+            Log.w(TAG, "can't prepare the next part; trying again in " + if (s.nextPartTried) "2 s" else "250 ms", e)
+            dropNextPart(s)
+            // the 'approaching' notice comes only once: keep trying while the part still has room,
+            // and if it never works say what happened, not that storage is full (#130); the first
+            // retry after 250 ms (the window before the limit can be short), then every 2 s (#149)
+            val delay = if (s.nextPartTried) 2000L else 250L
+            s.nextPartTried = true
+            s.nextPartProblem = "The next file of the take could not be opened: the take was saved and stopped"
+            h.postDelayed({ if (recording === s && s.nextUri == null) prepareNextPart() }, delay)
+        }
+    }
+
+    /** The recorder moved into the next part: save the part just closed, carry on. */
+    private fun partStarted() {
+        val s = recording ?: return
+        val next = s.nextUri ?: return
+        val done = s.uri ?: return
+        val donePart = s.part
+        closeQuietly(s.pfd)
+        publish(done, partName(pendingName, donePart))
+        s.uri = next
+        s.pfd = s.nextPfd
+        s.nextUri = null
+        s.nextPfd = null
+        s.part++
+        s.parts += next
+        Log.i(TAG, "part $donePart saved, recording part ${s.part}")
+        ui.post { listener.onPartSaved(done, donePart) }
+    }
+
+    private fun dropNextPart(s: Slot) {
+        closeQuietly(s.nextPfd)
+        deleteFile(s.nextUri)
+        s.nextPfd = null
+        s.nextUri = null
+    }
+
+    // ------------------------------------------------------------------------------------------
+
+    private fun insertPending(displayName: String, folder: String): Uri {
+        val cv = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/" + folder)
+            put(MediaStore.Video.Media.IS_PENDING, 1)
+        }
+        return context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cv) ?: error("no MediaStore entry")
+    }
+
+    private fun build(wantedSpec: Spec, forced: Formats.VideoCodec? = null): Slot? {
+        if (released)
+            return null   // a prepare queued just before release(): nothing to leave behind (#75)
+        val t0 = SystemClock.uptimeMillis()
+        // the codec is decided here, on the recorder thread: it may read the encoder list itself
+        // if the start-up warm-up hasn't finished, so HEVC chosen is HEVC recorded (#136). The
+        // pipeline's real surfaces count: 10-bit codecs need 10-bit ones (#187)
+        // once the GPU has refused an HLG surface, HLG isn't tried again in this run (#187)
+        val forceHlg = (FramePipeline.hlgRefusedForTest || forceHlgForTest) && !hlgSurfaceRefused   // test hooks (#187, #206)
+        val chosen = forced
+                ?: (if (forceHlg) Formats.VideoCodec.HDR_HLG else null)
+                ?: codecFor(wantedSpec, pipeline.hlgSurfaces && !hlgSurfaceRefused, pipeline.surfaces10)
+        val size = "${wantedSpec.width}x${wantedSpec.height} at ${wantedSpec.fps} fps"
+        if (chosen == null) {
+            // nothing takes this size and rate on these surfaces: say why, naming the codec, never a
+            // recorder that can't start (#188). With the screen's bit depth following the codec
+            // really recorded (#204) this is only when not even H.264 takes the clip
+            val why = Formats.why(if (pipeline.surfaces10) wantedSpec.codec else Formats.VideoCodec.H264, encoderList(), Build.VERSION.SDK_INT,
+                    wantedSpec.width, wantedSpec.height, wantedSpec.fps, hlgLens(wantedSpec), pipeline.hlgSurfaces, pipeline.tenBitAvailable)
+            Log.w(TAG, "no encoder takes $size on ${if (pipeline.surfaces10) 10 else 8}-bit surfaces: $why")
+            if (warnedFallbacks.add("none/$size/${pipeline.surfaces10}"))
+                ui.post {
+                    listener.onWarning(if (pipeline.surfaces10) "${wantedSpec.codec.title} can't record $size here ($why): choose another frame rate, resolution or codec"
+                    else "No encoder on this phone records $size ($why): choose another resolution or frame rate")
+                }
+            return null
+        }
+        val spec = wantedSpec.copy(chosen = chosen)
+        // the person hears once per codec, size and rate that the chosen codec can't be used (#169)
+        if (forced == null && spec.chosen != spec.codec && warnedFallbacks.add("${spec.codec}/$size")) {
+            // the reason from what the GPU can do, not this screen's surfaces: an 8-bit screen chosen
+            // because the 10-bit encoder can't take the rate names that rate (#204)
+            val why = Formats.why(spec.codec, encoderList(), Build.VERSION.SDK_INT, spec.width, spec.height, spec.fps,
+                    hlgLens(spec), pipeline.hlgSurfaces, pipeline.tenBitAvailable)
+            val rates = encoderList().filter { it.mime.equals(spec.codec.mime, true) }
+                    .joinToString { "%.0f".format(java.util.Locale.US, it.maxFps(spec.width, spec.height)) }
+            Log.w(TAG, "${spec.codec.title} can't record $size here ($why; its encoders take up to $rates fps at that size): " +
+                    "${chosen.title} instead")
+            ui.post { listener.onWarning("${spec.codec.title} can't record $size here ($why): recording ${chosen.title}") }
+        }
+        val s = Slot(spec, location, maxFileBytes())
+        // only an HLG-tagged target the GPU refuses, with the recorder prepared and the pipeline
+        // working, turns HLG off for this run; any other failure tries HLG again next time (#206)
+        var hlgTargetRefused = false
+        try {
+            check(pipeline.isOk) { "no video pipeline" }
+            val u = insertPending("RM_next_" + System.currentTimeMillis() + ".mp4", FOLDER)
+            s.uri = u
+            val pfd = context.contentResolver.openFileDescriptor(u, "rw") ?: error("no file for the clip")
+            s.pfd = pfd
+            val mr = recorder(spec, false, pfd, null, s.limit)
+            s.mr = mr
+            if (spec.chosen == Formats.VideoCodec.HDR_HLG && hlgPrepareFailOnceForTest) {   // test hook (#206)
+                hlgPrepareFailOnceForTest = false
+                error("hlg_prepare_fail test hook: the HLG recorder's prepare fails")
+            }
+            mr.prepare()
+            // an HLG clip's surface is tagged HLG, so the encoder writes what the GPU draws (#164)
+            val hlg = spec.chosen == Formats.VideoCodec.HDR_HLG
+            s.target = pipeline.addTarget(mr.surface, spec.width, spec.height, hlg) ?: run {
+                hlgTargetRefused = hlg && pipeline.isOk
+                error("the video pipeline refused the recorder")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "prepare failed: $spec", e)
+            discard(s)
+            // an HLG-tagged surface this EGL refuses: once more, untagged, as H.264 on 8-bit
+            // surfaces or HEVC 10-bit on 10-bit ones (#187, #199); only for that refusal (#206)
+            if (hlgTargetRefused && forced == null) {
+                hlgSurfaceRefused = true
+                warnedFallbacks.add("${spec.codec}/$size")   // this message says it all (#187)
+                val retry = Formats.fallbacks(Formats.VideoCodec.HDR_HLG, pipeline.surfaces10).drop(1).firstOrNull {
+                    Formats.why(it, encoderList(), Build.VERSION.SDK_INT, spec.width, spec.height, spec.fps,
+                            false, false, pipeline.surfaces10).isEmpty()
+                }
+                Log.w(TAG, "the HLG recording surface was refused: " + (retry?.let { "trying ${it.title}" } ?: "nothing else records here"))
+                ui.post {
+                    listener.onWarning("HLG can't be recorded here (the GPU refused its surface): " +
+                            (retry?.let { "recording ${it.title}" } ?: "choose another codec"))
+                }
+                // the camera still sends HLG: a retry now would put HLG pixels in an untagged clip,
+                // so the screen first asks the camera for SDR again, then prepares the fallback (#205)
+                if (net.sourceforge.opencamera.cameracontroller.CameraController2.last_session_dynamic_range != 0L) {
+                    ui.post { listener.onRecordedCodecChanged() }
+                    return null
+                }
+                return retry?.let { build(wantedSpec, it) }
+            }
+            // a warning, not a state change: a start in progress reports its own outcome (#78)
+            ui.post { listener.onWarning("The recorder could not be prepared") }
+            return null
+        }
+        // the proxy's codec: H.264, or HEVC 10-bit on 10-bit surfaces, which an 8-bit encoder may
+        // refuse or mis-colour (#199); none if that encoder doesn't take the proxy's size
+        val proxyCodec = if (spec.proxy) Formats.proxyCodec(encoderList(), Build.VERSION.SDK_INT, proxyW(spec), proxyH(spec), spec.fps,
+                pipeline.surfaces10) else null
+        if (spec.proxy && proxyCodec == null && warnedFallbacks.add("proxy/$size")) {
+            Log.w(TAG, "no proxy: no encoder here takes a 10-bit ${proxyW(spec)}x${proxyH(spec)} proxy")
+            ui.post { listener.onWarning("No proxy with 10-bit clips on this phone: the clip records without one") }
+        }
+        if (spec.proxy && proxyCodec != null) {
+            // the proxy on its own: if it can't be set up, the clip still records (#36)
+            try {
+                // outside the cache folder, which Android may empty while a long take runs (#108)
+                val tmp = File(proxyDir(), "RM_next_" + System.currentTimeMillis() + "_proxy.mp4")
+                s.proxyPieces += tmp
+                val pmr = recorder(spec, true, null, tmp, 0, proxyCodec)
+                s.pmr = pmr
+                pmr.prepare()
+                s.ptarget = pipeline.addTarget(pmr.surface, proxyW(spec), proxyH(spec)) ?: error("the video pipeline refused the proxy")
+            } catch (e: Exception) {
+                Log.w(TAG, "proxy can't be prepared; recording without it", e)
+                dropProxy(s)
+            }
+        }
+        Log.i(TAG, "prepared $spec in ${SystemClock.uptimeMillis() - t0} ms, part limit ${s.limit / 1000} KB")
+        return s
+    }
+
+    private fun dropProxy(s: Slot) {
+        pipeline.removeTarget(s.ptarget)
+        s.ptarget = null
+        s.pmr?.release()
+        s.pmr = null
+        deletePieces(s)
+    }
+
+    /** Where the proxy's pieces are written while recording: the app's own no-backup folder,
+     *  which Android doesn't empty to free space (#108). */
+    private fun proxyDir(): File {
+        val d = File(context.noBackupFilesDir, "proxy")
+        return if (d.isDirectory || d.mkdirs()) d else context.cacheDir
+    }
+
+    // ---- the proxy's own roll-over (#108) ----
+
+    private fun prepareNextProxyPiece(m: MediaRecorder) {
+        val s = recording ?: return
+        if (s.pmr !== m || s.nextProxy != null)
+            return
+        val f = File(proxyDir(), "RM_next_" + System.currentTimeMillis() + "_" + (s.proxyPieces.size + 1) + "_proxy.mp4")
+        try {
+            s.nextProxy = f
+            m.setNextOutputFile(f)
+            Log.i(TAG, "next proxy piece ready (${s.proxyPieces.size + 1})")
+        } catch (e: Exception) {
+            Log.w(TAG, "can't prepare the next proxy piece", e)
+            deleteTemp(f)
+            s.nextProxy = null
+        }
+    }
+
+    private fun proxyPieceStarted() {
+        val s = recording ?: return
+        val next = s.nextProxy ?: return
+        s.proxyPieces += next
+        s.nextProxy = null
+        Log.i(TAG, "proxy piece ${s.proxyPieces.size} started")
+    }
+
+    /** The proxy recorder stopped at its limit without a next piece: the proxy covers the take up
+     *  to here, and the person is told (#108). */
+    private fun proxyCut() {
+        val s = recording ?: return
+        s.proxyCut = true
+        ui.post { listener.onWarning("The proxy copy stopped here; the take itself goes on") }
+    }
+
+    /** The largest part this clip may make: below the MP4 limit and the free space (#28). */
+    internal fun maxFileBytes(): Long {
+        // never a uselessly small file on a nearly full phone
+        var limit = maxOf(1_000_000L, minOf(MAX_FILE, freeBytes() - STORAGE_RESERVE))
+        if (testMaxBytes > 0)
+            limit = minOf(limit, testMaxBytes)   // debug test hook only
+        return limit
+    }
+
+    private fun recorder(spec: Spec, proxy: Boolean, pfd: ParcelFileDescriptor?, file: File?, limit: Long,
+                         proxyCodec: Formats.VideoCodec = Formats.VideoCodec.H264): MediaRecorder {
+        // MediaRecorder(Context) is Android 12+; Android 11 has only the old constructor (#27, lint NewApi)
+        val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
+        val audio = spec.audio && !proxy
+        if (audio)
+            mr.setAudioSource(spec.audioSource)
+        mr.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+        mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+        if (pfd != null) mr.setOutputFile(pfd.fileDescriptor) else mr.setOutputFile(file?.path)
+        if (proxy) {
+            if (proxyCodec == Formats.VideoCodec.HEVC10) {   // a 10-bit pipeline's proxy (#199)
+                mr.setVideoEncoder(MediaRecorder.VideoEncoder.HEVC)
+                mr.setVideoEncodingProfileLevel(Formats.HEVC_MAIN10, MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel41)
+            } else {
+                mr.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+            }
+            mr.setVideoSize(proxyW(spec), proxyH(spec))
+            mr.setVideoEncodingBitRate(Formats.proxyBitrate(spec.bitrate))
+            // the proxy's own file rolls over too, so a long take's proxy never stops at 4 GB
+            // (#108); the pieces are joined and cut per part of the take afterwards
+            mr.setMaxFileSize(if (testProxyMaxBytes > 0) testProxyMaxBytes else MAX_FILE)
+            // info arrives on this (the recorder's) thread: handled at once, never re-posted (#129)
+            mr.setOnInfoListener { m, what, _ ->
+                when (what) {
+                    MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_APPROACHING -> prepareNextProxyPiece(m)
+                    MediaRecorder.MEDIA_RECORDER_INFO_NEXT_OUTPUT_FILE_STARTED -> proxyPieceStarted()
+                    MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED -> proxyCut()
+                }
+            }
+        } else {
+            setVideoCodec(mr, spec)
+            mr.setVideoSize(spec.width, spec.height)
+            mr.setVideoEncodingBitRate(spec.bitrate)
+            // each part stays below 4 GB / the free space; near the limit the take rolls over into
+            // the next part (#82); only without room for one does it stop, and say so (#28)
+            mr.setMaxFileSize(limit)
+            // info arrives on this (the recorder's) thread: handled at once, so a stop queued
+            // behind it always sees the part switch (#129)
+            mr.setOnInfoListener { _, what, _ ->
+                when (what) {
+                    MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_APPROACHING -> prepareNextPart()
+                    MediaRecorder.MEDIA_RECORDER_INFO_NEXT_OUTPUT_FILE_STARTED -> partStarted()
+                    MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED ->
+                        finish(recording?.nextPartProblem ?: "The storage is nearly full: the take was saved and stopped")
+                }
+            }
+            mr.setOnErrorListener { _, what, _ -> h.post { finish("Recording stopped: the recorder reported an error ($what)") } }
+        }
+        mr.setVideoFrameRate(spec.fps)
+        mr.setCaptureRate(spec.fps.toDouble())
+        if (audio) {
+            mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            mr.setAudioChannels(spec.channels)
+            mr.setAudioSamplingRate(spec.sampleRate)
+            mr.setAudioEncodingBitRate(spec.audioBitrate)
+            spec.mic?.let { mr.setPreferredDevice(it) }
+        }
+        val l = location
+        if (l != null && !proxy)
+            mr.setLocation(l.latitude.toFloat(), l.longitude.toFloat())
+        mr.setOrientationHint(0)   // the pipeline already draws the picture upright
+        return mr
+    }
+
+    private fun release(s: Slot?) {
+        if (s == null) return
+        pipeline.removeTarget(s.target)
+        pipeline.removeTarget(s.ptarget)
+        s.target = null
+        s.ptarget = null
+        s.mr?.release()
+        s.pmr?.release()
+        s.mr = null
+        s.pmr = null
+        closeQuietly(s.pfd)
+        s.pfd = null
+    }
+
+    private fun discard(s: Slot?) {
+        if (s == null) return
+        release(s)
+        deleteFile(s.uri)
+        dropNextPart(s)
+        deletePieces(s)
+    }
+
+    private fun deleteFile(uri: Uri?) {
+        try {
+            if (uri != null) context.contentResolver.delete(uri, null, null)
+        } catch (e: Exception) {
+            Log.w(TAG, "delete failed", e)
+        }
+    }
+
+    private fun publish(uri: Uri, name: String?) {
+        try {
+            val cv = ContentValues().apply {
+                put(MediaStore.Video.Media.IS_PENDING, 0)
+                if (name != null) put(MediaStore.Video.Media.DISPLAY_NAME, "$name.mp4")
+            }
+            context.contentResolver.update(uri, cv, null, null)
+        } catch (e: Exception) {
+            Log.w(TAG, "publish failed", e)
+        }
+    }
+
+    /** The proxies of a take: one per part of the take (name_proxy, name_p2_proxy, ...), so none
+     *  can pass the 4 GB MP4 limit (#108). Each holds the proxy picture for its part's stretch of
+     *  the take (from the key frame at or before it, so it starts cleanly) and that part's sound,
+     *  placed by the parts' full durations, so sound and picture stay together across roll-overs
+     *  (#107). The proxy recorder's own pieces are joined on the same timeline. A part that can't
+     *  be read is skipped, not the whole proxy (#111). */
+    private fun makeProxies(spec: Spec, parts: List<Uri>, pieces: List<File>, name: String?) {
+        val t0 = SystemClock.uptimeMillis()
+        val base = name ?: "RM_${System.currentTimeMillis()}"
+        val dur = LongArray(parts.size) { partDurationUs(parts[it]) }
+        val start = partStarts(dur)
+        // the take's picture starts this far into the first part (its sound usually starts first)
+        val mainVideoStart = firstVideoTimeUs(parts[0])
+        // the proxy pieces on the take's timeline
+        val pieceStart = LongArray(pieces.size)
+        var proxyStart = 0L
+        val syncTimes = ArrayList<Long>()   // take times of the proxy's key frames
+        var proxyFormat: MediaFormat? = null
+        var t = 0L
+        for ((j, piece) in pieces.withIndex()) {
+            val ex = MediaExtractor()
+            try {
+                ex.setDataSource(piece.path)
+                val v = track(ex, "video/")
+                if (v < 0) continue
+                if (proxyFormat == null) proxyFormat = ex.getTrackFormat(v)
+                ex.selectTrack(v)
+                if (j == 0) proxyStart = maxOf(0L, ex.sampleTime)
+                pieceStart[j] = t
+                var last = 0L
+                while (ex.sampleTime >= 0) {
+                    val st = ex.sampleTime
+                    last = st
+                    if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0)
+                        syncTimes += takeTime(mainVideoStart, pieceStart[j], st, if (j == 0) proxyStart else 0)
+                    ex.advance()
+                }
+                val f = ex.getTrackFormat(v)
+                val d = if (f.containsKey(MediaFormat.KEY_DURATION)) f.getLong(MediaFormat.KEY_DURATION) else last
+                t += maxOf(d, last - if (j == 0) proxyStart else 0)
+            } catch (e: Exception) {
+                Log.w(TAG, "proxy piece ${j + 1} can't be read", e)
+            } finally {
+                ex.release()
+            }
+        }
+        val format = proxyFormat
+        if (format == null) {
+            Log.w(TAG, "no proxy picture: no proxy made")
+            return
+        }
+        var made = 0
+        for (i in parts.indices) {
+            if (dur[i] < 0) {
+                Log.w(TAG, "part ${i + 1} can't be read: no proxy for it")
+                continue
+            }
+            val from = start[i] + if (i == 0) mainVideoStart else 0
+            val to = start[i] + dur[i]
+            // segment 0 keeps the first part's own timeline; later ones begin at a key frame
+            val key = if (i == 0) Long.MIN_VALUE else lastAtOrBefore(syncTimes, from)
+            if (i > 0 && key == Long.MIN_VALUE)
+                continue   // the proxy picture ended before this part (proxy cut)
+            val timeBase = if (i == 0) 0 else key
+            if (makeProxyPart(spec, parts[i], partName(base, i + 1) + "_proxy.mp4", format, pieces, pieceStart,
+                            proxyStart, mainVideoStart, key, to, timeBase, start[i] - timeBase))
+                made++
+        }
+        Log.i(TAG, "proxy: $made file(s) for ${parts.size} part(s) from ${pieces.size} piece(s) in ${SystemClock.uptimeMillis() - t0} ms")
+    }
+
+    /** One proxy file: proxy picture with take times in [from, to) written at (time - timeBase),
+     *  and the part's sound moved by [audioShiftUs]. */
+    private fun makeProxyPart(spec: Spec, part: Uri, proxyName: String, proxyFormat: MediaFormat, pieces: List<File>,
+                              pieceStart: LongArray, proxyStart: Long, mainVideoStart: Long, from: Long, to: Long,
+                              timeBase: Long, audioShiftUs: Long): Boolean {
+        val cr = context.contentResolver
+        var dst: Uri? = null
+        var out: ParcelFileDescriptor? = null
+        var mux: MediaMuxer? = null
+        var ok = false
+        try {
+            val audioFormat = if (spec.audio) withExtractor(part) { a -> track(a, "audio/").takeIf { it >= 0 }?.let { a.getTrackFormat(it) } } else null
+            val d = insertPending(proxyName, "$FOLDER/Proxy")
+            dst = d
+            val o = cr.openFileDescriptor(d, "rw") ?: error("no file for the proxy")
+            out = o
+            val m = MediaMuxer(o.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            mux = m
+            val vOut = m.addTrack(proxyFormat)
+            val aOut = audioFormat?.let { m.addTrack(it) } ?: -1
+            m.start()
+            val buf = ByteBuffer.allocate(4 shl 20)
+            val info = MediaCodec.BufferInfo()
+            var frames = 0
+            var lastWritten = -1L
+            for ((j, piece) in pieces.withIndex()) {
+                val ex = MediaExtractor()
+                try {
+                    ex.setDataSource(piece.path)
+                    val v = track(ex, "video/")
+                    if (v < 0) continue
+                    ex.selectTrack(v)
+                    val first = if (j == 0) proxyStart else 0
+                    if (from != Long.MIN_VALUE) {
+                        val local = from - mainVideoStart - pieceStart[j] + first
+                        if (local > 0)
+                            ex.seekTo(local, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    }
+                    var past = false
+                    while (true) {
+                        val sz = ex.readSampleData(buf, 0)
+                        if (sz < 0) break
+                        val tt = takeTime(mainVideoStart, pieceStart[j], ex.sampleTime, first)
+                        if (tt >= to) {
+                            past = true
+                            break
+                        }
+                        if (from == Long.MIN_VALUE || tt >= from) {
+                            val w = maxOf(0L, tt - timeBase)
+                            if (w > lastWritten) {
+                                val sync = ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
+                                info.set(0, sz, w, if (sync) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                                m.writeSampleData(vOut, buf, info)
+                                lastWritten = w
+                                frames++
+                            }
+                        }
+                        ex.advance()
+                    }
+                    if (past) break
+                } finally {
+                    ex.release()
+                }
+            }
+            check(frames > 0) { "no proxy picture for $proxyName" }
+            if (aOut >= 0)
+                withExtractor(part) { a -> track(a, "audio/").takeIf { it >= 0 }?.let { copy(a, it, m, aOut, audioShiftUs) } }
+            m.stop()
+            cr.update(d, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+            ok = true
+            Log.i(TAG, "proxy $proxyName: $frames frames, sound moved ${audioShiftUs / 1000} ms")
+        } catch (e: Exception) {
+            Log.e(TAG, "proxy $proxyName failed", e)
+        } finally {
+            try {
+                mux?.release()
+            } catch (_: RuntimeException) {
+                // already released
+            }
+            closeQuietly(out)
+            if (!ok && dst != null) {
+                try {
+                    cr.delete(dst, null, null)
+                } catch (_: Exception) {
+                    // nothing to remove
+                }
+            }
+        }
+        return ok
+    }
+
+    /** Runs [use] on an extractor opened on [part], always released afterwards. */
+    private fun <R> withExtractor(part: Uri, use: (MediaExtractor) -> R): R {
+        val ex = MediaExtractor()
+        try {
+            (context.contentResolver.openFileDescriptor(part, "r") ?: error("can't open $part")).use { ex.setDataSource(it.fileDescriptor) }
+            return use(ex)
+        } finally {
+            ex.release()
+        }
+    }
+
+    /** A part's length (its picture's duration; its sound's if it has no picture), -1 if the
+     *  file can't be read. */
+    private fun partDurationUs(part: Uri): Long = try {
+        withExtractor(part) { ex ->
+            var best = -1L
+            for (i in 0 until ex.trackCount) {
+                val f = ex.getTrackFormat(i)
+                val mime = f.getString(MediaFormat.KEY_MIME)
+                if (!f.containsKey(MediaFormat.KEY_DURATION) || mime == null)
+                    continue
+                val d = f.getLong(MediaFormat.KEY_DURATION)
+                if (mime.startsWith("video/"))
+                    return@withExtractor d
+                best = maxOf(best, d)
+            }
+            best
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "part can't be read: $part", e)
+        -1
+    }
+
+    private fun firstVideoTimeUs(part: Uri): Long = try {
+        withExtractor(part) { ex ->
+            val v = track(ex, "video/")
+            if (v < 0) 0L else {
+                ex.selectTrack(v)
+                maxOf(0L, ex.sampleTime)
+            }
+        }
+    } catch (e: Exception) {
+        0
+    }
+
+    companion object {
+        private const val TAG = "ClipRecorder"
+        const val FOLDER = "Reelmark"
+
+        /** MP4 files can't pass 4 GB: each part stays just below it (#28, #82). */
+        internal const val MAX_FILE = 4_000_000_000L - 64_000_000L
+        /** Free space always left on the phone: recording stops before going under it (#28). */
+        const val STORAGE_RESERVE = 200_000_000L
+        /** Proxy temp files left by an earlier run that ended without cleaning up (process
+         *  killed). A file still being written is younger than this, so it is never touched. */
+        internal const val STALE_TEMP_MS = 10 * 60_000L
+
+        /** Debug test hooks: a small file limit (0 = off), a pretend amount of free space (-1 =
+         *  off), a start that fails, a proxy that fails to start, a small size limit for the
+         *  proxy's pieces (0 = off, #108), and a first attempt at the next part that fails (#130). */
+        @Volatile var testMaxBytes = 0L
+        @Volatile var testFreeBytes = -1L
+        @Volatile var testFailStart = false
+        @Volatile var testFailProxyStart = false
+        @Volatile var testProxyMaxBytes = 0L
+        @Volatile var testFailNextPart = false
+
+        /** Free bytes where clips are saved (or the debug test value). */
+        fun freeBytes(): Long {
+            if (testFreeBytes >= 0)
+                return testFreeBytes
+            return try {
+                StatFs(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES).path).availableBytes
+            } catch (e: RuntimeException) {
+                Long.MAX_VALUE
+            }
+        }
+
+        @Volatile private var encoders: List<MediaCodecInfo>? = null
+        private val warnedFallbacks = java.util.Collections.synchronizedSet(HashSet<String>())
+
+        /** The GPU refused an HLG-tagged surface: HLG falls back at once from then on, and the
+         *  person is told once, not at every prepare (#187). */
+        @Volatile var hlgSurfaceRefused = false
+
+        /** Debug test hooks (hlg_prepare_fail, #206): the recorder takes HLG, and its first
+         *  prepare fails for a reason other than the HLG surface. */
+        @Volatile var forceHlgForTest = false
+        @Volatile var hlgPrepareFailOnceForTest = false
+        private val codecLock = Any()
+
+        /** Read the phone's encoder list once, on a background thread at start-up (#87). Only one
+         *  thread ever builds it; the build's thread is logged (#115). */
+        fun warmCodecs(): List<MediaCodecInfo> = synchronized(codecLock) {
+            encoders ?: run {
+                val t0 = SystemClock.uptimeMillis()
+                MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { it.isEncoder }.also {
+                    encoders = it
+                    Log.i(TAG, "codec list built on thread '${Thread.currentThread().name}' in ${SystemClock.uptimeMillis() - t0} ms")
+                }
+            }
+        }
+
+        @Volatile private var encoderCache: List<Formats.Encoder>? = null
+
+        /** The phone's encoders as plain values, for [Formats] (Settings, Camera info, and the
+         *  recorder's codec choice): sizes, profiles and the frame rate each takes per size (#169). */
+        fun encoderList(): List<Formats.Encoder> = encoderCache ?: warmCodecs().flatMap { info ->
+            info.supportedTypes.mapNotNull { t ->
+                try {
+                    val caps = info.getCapabilitiesForType(t)
+                    val v = caps.videoCapabilities
+                    // the rate it takes at w x h in the clip's own orientation; 0 = not that
+                    // size. Android already widens the ranges of an encoder that can swap
+                    // width and height, so a swapped lookup would accept a size it refuses (#188)
+                    Formats.Encoder(t, caps.profileLevels.map { it.profile }.toIntArray(),
+                            v?.supportedWidths?.upper ?: 0, v?.supportedHeights?.upper ?: 0) { w, h ->
+                        try {
+                            v?.getSupportedFrameRatesFor(w, h)?.upper ?: 0.0
+                        } catch (_: IllegalArgumentException) {
+                            0.0
+                        }
+                    }
+                } catch (_: RuntimeException) {
+                    null
+                }
+            }
+        }.also { encoderCache = it }
+
+        /** What a spec really records: its codec if this phone can (size, frame rate, profile, and
+         *  for HLG the session, the camera's HLG profile and the GPU's HLG tagging), else H.264.
+         *  The same rules as the Settings list (Formats.choose, #169). */
+        internal fun codecFor(s: Spec, hlgSurface: Boolean, tenBitSurfaces: Boolean): Formats.VideoCodec? =
+                Formats.choose(s.codec, encoderList(), Build.VERSION.SDK_INT, s.width, s.height, s.fps, hlgLens(s), hlgSurface,
+                        tenBitSurfaces, pipelineTenBit = tenBitSurfaces)   // 10-bit surfaces: 10-bit codecs only (#199)
+
+        private fun hlgLens(s: Spec) = s.codec == Formats.VideoCodec.HDR_HLG &&
+                net.sourceforge.opencamera.cameracontroller.CameraController2.last_session_dynamic_range == 2L && hlgProfile(s.cameraId) != null
+
+        /** Encoder, profile and (HDR) the camera's HDR recording profile for [s]. */
+        @android.annotation.SuppressLint("NewApi")   // each newer call is behind its SDK check in codecFor
+        private fun setVideoCodec(mr: MediaRecorder, s: Spec) {
+            when (s.chosen ?: Formats.VideoCodec.H264) {
+                Formats.VideoCodec.H264 -> mr.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+                Formats.VideoCodec.HEVC -> mr.setVideoEncoder(MediaRecorder.VideoEncoder.HEVC)
+                Formats.VideoCodec.HEVC10 -> {
+                    mr.setVideoEncoder(MediaRecorder.VideoEncoder.HEVC)
+                    mr.setVideoEncodingProfileLevel(Formats.HEVC_MAIN10, MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel51)
+                }
+                Formats.VideoCodec.AV1 -> mr.setVideoEncoder(MediaRecorder.VideoEncoder.AV1)
+                Formats.VideoCodec.HDR_HLG -> {
+                    // the camera's own HLG recording profile sets 10 bits and the HLG metadata
+                    // (MediaRecorder.setVideoProfile, Android 13+); size, rate and bitrate follow.
+                    // The hlg_refused test hook (#187) has no such profile on the emulator: an
+                    // H.264 recorder stands in, so the refusal comes from the HLG target itself
+                    if (FramePipeline.hlgRefusedForTest || forceHlgForTest) {
+                        mr.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+                        return
+                    }
+                    val p = hlgProfile(s.cameraId) ?: error("this camera has no HLG recording profile")
+                    mr.setVideoProfile(p)
+                }
+            }
+        }
+
+        /** The camera's HLG 10-bit video recording profile, if it lists one (Android 13+). */
+        @android.annotation.SuppressLint("NewApi")
+        fun hlgProfile(cameraId: String): android.media.EncoderProfiles.VideoProfile? {
+            if (Build.VERSION.SDK_INT < Formats.SDK_HDR_PROFILE || cameraId.isEmpty()) return null
+            return try {
+                android.media.CamcorderProfile.getAll(cameraId, android.media.CamcorderProfile.QUALITY_HIGH)?.videoProfiles
+                        ?.firstOrNull { it.hdrFormat == android.media.EncoderProfiles.VideoProfile.HDR_HLG }
+            } catch (_: RuntimeException) {
+                null
+            }
+        }
+
+        internal fun moved(a: Location?, b: Location?): Boolean {
+            if (a == null || b == null)
+                return a !== b
+            val acc = maxOf(if (a.hasAccuracy()) a.accuracy else 0f, if (b.hasAccuracy()) b.accuracy else 0f)
+            return movedFar(a.distanceTo(b), acc)
+        }
+
+        /** The one rule for 'the phone has moved' (#62, #128, #138): more than 100 m, and more
+         *  than the fixes' own uncertainty, so fixes wobbling around one place never rebuild the
+         *  prepared clip. Plain Kotlin, unit-tested. */
+        fun movedFar(distanceM: Float, accuracyM: Float) = distanceM > maxOf(100f, accuracyM)
+
+        /** More than 10 % apart (#96). */
+        internal fun limitChanged(was: Long, now: Long) = abs(now - was) > was / 10
+
+        /** "name", then "name_p2", "name_p3" for the following parts of a long take. */
+        internal fun partName(name: String?, part: Int): String? = name?.let { if (part <= 1) it else "${it}_p$part" }
+
+        private val swept = AtomicBoolean()
+
+        /** The stale-temp sweep runs once per process, at the first recorder: leftovers can only
+         *  come from a process that ended earlier. A recorder made later (a rebuilt screen) never
+         *  sweeps, so it can't delete the older pieces of a long take another recorder of this
+         *  process is still finishing (#148). Returns how many files went. */
+        internal fun sweepOnce(dirs: List<File?>, nowMs: Long): Int =
+                if (swept.getAndSet(true)) 0 else dirs.sumOf { deleteStaleTemps(it, nowMs) }
+
+        /** For tests: as if no sweep had run in this process. */
+        internal fun resetSweepForTests() = swept.set(false)
+
+        /** Deletes stale RM_next_*_proxy.mp4 files from [dir]. */
+        internal fun deleteStaleTemps(dir: File?, nowMs: Long): Int =
+                dir?.listFiles { _, n -> n.startsWith("RM_next_") && n.endsWith("_proxy.mp4") }
+                        ?.count { nowMs - it.lastModified() > STALE_TEMP_MS && it.delete() } ?: 0
+
+        private fun deleteTemp(tmp: File?) {
+            if (tmp != null && tmp.exists() && !tmp.delete())
+                Log.w(TAG, "temp proxy not deleted")
+        }
+
+        private fun deletePieces(s: Slot) {
+            s.proxyPieces.forEach(::deleteTemp)
+            s.proxyPieces.clear()
+            deleteTemp(s.nextProxy)
+            s.nextProxy = null
+        }
+
+        private fun closeQuietly(pfd: ParcelFileDescriptor?) {
+            try {
+                pfd?.close()
+            } catch (_: Exception) {
+                // already closed
+            }
+        }
+
+        private fun even16(v: Int) = maxOf(16, v / 16 * 16)
+
+        /** Proxy size: half the clip's width, both sides multiples of 16 (encoders need it, #36). */
+        internal fun proxyW(s: Spec) = even16(s.width / 2)
+
+        internal fun proxyH(s: Spec) = maxOf(16, (proxyW(s) * s.height.toDouble() / s.width / 16).roundToInt() * 16)
+
+        /** Where each part of a take starts on the take's timeline: the full durations of the
+         *  parts before it added up (#107). Plain Kotlin, unit-tested. Unknown durations (< 0)
+         *  count as 0. */
+        internal fun partStarts(durationsUs: LongArray): LongArray {
+            var t = 0L
+            return LongArray(durationsUs.size) { i -> t.also { t += maxOf(0L, durationsUs[i]) } }
+        }
+
+        internal fun takeTime(mainVideoStart: Long, pieceStart: Long, sampleUs: Long, firstSampleUs: Long) =
+                mainVideoStart + pieceStart + sampleUs - firstSampleUs
+
+        /** The largest value at or before [t] in an ascending list, or Long.MIN_VALUE. */
+        internal fun lastAtOrBefore(ascending: List<Long>, t: Long): Long = ascending.lastOrNull { it <= t } ?: Long.MIN_VALUE
+
+        private fun track(ex: MediaExtractor, prefix: String): Int =
+                (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith(prefix) == true } ?: -1
+
+        /** Copy one track, every sample moved by [shiftUs]; returns the last written time. */
+        private fun copy(ex: MediaExtractor, input: Int, mux: MediaMuxer, out: Int, shiftUs: Long): Long {
+            ex.selectTrack(input)
+            val buf = ByteBuffer.allocate(4 shl 20)
+            val info = MediaCodec.BufferInfo()
+            var last = shiftUs
+            while (true) {
+                val n = ex.readSampleData(buf, 0)
+                if (n < 0) break
+                last = maxOf(0L, ex.sampleTime + shiftUs)
+                // the extractor's sync flag, as the muxer's key-frame flag
+                val sync = ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
+                info.set(0, n, last, if (sync) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                mux.writeSampleData(out, buf, info)
+                ex.advance()
+            }
+            ex.unselectTrack(input)
+            return last
+        }
+    }
+}

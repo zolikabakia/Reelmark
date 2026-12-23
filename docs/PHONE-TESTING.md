@@ -1,0 +1,94 @@
+# Testing Reelmark on a real phone (from Fedora)
+
+The emulator can't show 4K, 10-bit, HLG, RAW (DNG), the torch, AE lock, lens correction or a
+real phone's speed. This page runs Reelmark on your own phone from a Fedora machine and packs
+every result into one file to hand back for the issue list.
+
+What it does on the phone: it installs Reelmark, grants Reelmark's own permissions, and records
+about 25 short test clips and stills with Reelmark's test hooks. It changes no phone setting and
+uses no network on the phone. The clips stay in the phone's Movies/Reelmark and Pictures folders;
+delete them afterwards if you like.
+
+## 1. Once: set up the phone
+
+1. **Developer options:** Settings > About phone, tap **Build number** seven times.
+2. **USB debugging:** Settings > System > Developer options, turn **USB debugging** on.
+   (Samsung: Settings > Developer options. Xiaomi: also turn on **USB debugging (Security
+   settings)** and **Install via USB**.)
+3. Connect the phone with a USB cable that carries data (not a charge-only cable). When the phone
+   asks **Allow USB debugging?**, tick **Always allow from this computer** and tap **Allow**.
+
+## 2. Once: set up Fedora
+
+```bash
+sudo dnf install android-tools git curl ffmpeg-free
+adb devices
+```
+
+`adb devices` should list one phone as `device`. If it says `unauthorized`, unlock the phone and
+accept the prompt. If it says `no permissions`: unplug and plug in the phone again, set the
+phone's USB mode (in its notification) to **File transfer**, and if it still says so, run
+`sudo systemctl restart systemd-udevd` and `adb kill-server`, then plug in again.
+
+`ffmpeg-free` gives `ffprobe`, which reads each test clip's codec, bit depth and colour tags (HLG
+checks). It is optional; without it the clips are still recorded and reported.
+
+## 3. Get the test script
+
+```bash
+git clone https://github.com/zolikabakia/Reelmark.git
+cd Reelmark
+```
+
+(Later runs: `git pull` in that folder.)
+
+## 4. Run the tests
+
+```bash
+bash tools/phone-test.sh
+```
+
+- It downloads the newest **debug-with-test-hooks** APK from the Releases page and installs it.
+  To use an APK you already have: `bash tools/phone-test.sh ~/Downloads/reelmark-0.1.0-debug-with-test-hooks.apk`.
+- When Reelmark opens, tap the button at the bottom of the permission list if it shows, then press
+  Enter on Fedora once the camera picture is on screen.
+- Then leave the phone **unlocked, screen on, still** (on a table or tripod), pointed at something
+  with detail and normal light. The run takes about 15 minutes: the self-test, one take per lens,
+  every codec, the LUT modes, stills in every format during takes, a 60 s take, and five cold
+  starts.
+- If Android asks for anything on the phone during the run, allow it.
+
+At the end it prints something like:
+
+```
+== Done: phone-results/20261224-101500.tar.gz (2.1M)
+```
+
+## 5. Send the results back
+
+Send that `.tar.gz` file (or paste where it is if this chat can read it). It holds:
+
+| File | What it is |
+|---|---|
+| `phone.txt` | Phone model, Android version, chip, Reelmark version |
+| `camera-dump.txt`, `codecs.txt` | What the phone's cameras and encoders report |
+| `selftest.json` | The self-test's ten steps |
+| `rec-*.json`, `rec-*.png` | Each take's summary (start time, frames, codec, LUT, stills) and a still from it |
+| `clips/*.ffprobe.txt` | Codec, profile, bit depth, frame rate and colour tags of each clip |
+| `coldstart.txt`, `gfxinfo.txt` | Start-up times and frame timing |
+| `logcat-reelmark.txt`, `logcat-full.txt` | The phone's log of the run |
+| `run.log` | What the script did |
+
+The log can contain the phone's model and app names, but no photos or files of yours; the test
+clips themselves are left out of the archive (set `REELMARK_KEEP_CLIPS=1` to include them).
+
+## Things that help
+
+- **A different phone, or after an update:** just run the script again; each run gets its own
+  folder.
+- **"Signatures don't match" on install:** a Reelmark built elsewhere (for example on the
+  development PC) is installed. `adb uninstall app.reelmark.camera`, then run again.
+- **The script stops at "no result for ...":** Reelmark may have crashed or been killed. The run
+  goes on with the next test; the log in the archive shows what happened.
+- **Only the app, no testing:** take `reelmark-<version>.apk` from the Releases page and install
+  it with `adb install -r reelmark-<version>.apk`, or open it on the phone.

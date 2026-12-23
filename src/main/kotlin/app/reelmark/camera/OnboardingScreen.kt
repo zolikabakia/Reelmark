@@ -1,0 +1,252 @@
+package app.reelmark.camera
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Canvas
+import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import app.reelmark.camera.ui.Icons
+
+/** First start: a short checklist of what Reelmark may use. Tapping a row asks Android for that
+ *  permission; the row's box ticks when it is granted. Continue needs the camera.
+ */
+internal class OnboardingScreen(private val a: CineActivity, done: () -> Unit) {
+    private val scroll = ScrollView(a)
+    private val rows: List<Row>
+    private val go: TextView
+    /** When the last request was made, and whether Android wanted a rationale just before it. */
+    private var askedAt = 0L
+    private var rationaleBefore = false
+
+    init {
+        scroll.setBackgroundColor(Theme.BG)
+        scroll.isFillViewport = true
+        scroll.isClickable = true
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        col.gravity = Gravity.CENTER_HORIZONTAL
+        val pad = Theme.dpi(28f)
+        col.setPadding(pad, Theme.dpi(72f), pad, Theme.dpi(40f))
+        scroll.addView(col)
+
+        col.addView(Logo(a), LinearLayout.LayoutParams(Theme.dpi(72f), Theme.dpi(72f)))
+        col.addView(text(26f, Theme.TEXT, "Reelmark"), lp(Theme.dpi(12f)))
+        col.addView(text(15f, Theme.TEXT_DIM, "Before the first take, allow what you want to use:"), lp(Theme.dpi(6f)))
+
+        val screenW = a.resources.displayMetrics.widthPixels
+        rows = ITEMS.mapIndexed { i, (name, line) ->
+            Row(a, name, line).also { row ->
+                row.setOnClickListener { ask(i) }
+                col.addView(row, LinearLayout.LayoutParams(minOf(Theme.dpi(480f), screenW - 2 * pad), Theme.dpi(76f)).apply {
+                    topMargin = Theme.dpi(if (i == 0) 30f else 6f)
+                })
+            }
+        }
+        col.addView(View(a), LinearLayout.LayoutParams(1, 0, 1f))
+        go = text(17f, Theme.ACCENT_INK, "Continue")
+        go.setOnClickListener {
+            if (a.hasCameraPermission())
+                done()
+        }
+        col.addView(go, LinearLayout.LayoutParams(minOf(Theme.dpi(420f), screenW - 2 * pad), Theme.dpi(54f)).apply {
+            topMargin = Theme.dpi(28f)
+        })
+        refresh()
+    }
+
+    private fun text(sp: Float, color: Int, s: String) = TextView(a).apply {
+        textSize = sp
+        setTextColor(color)
+        typeface = Theme.BOLD
+        text = s
+        gravity = Gravity.CENTER
+    }
+
+    private fun lp(top: Int) = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            .apply { topMargin = top }
+
+    fun view(): View = scroll
+
+    private fun perms(i: Int) = perms(i, Build.VERSION.SDK_INT)
+
+    private fun granted(i: Int) = a.checkSelfPermission(needed(i, Build.VERSION.SDK_INT)) == PackageManager.PERMISSION_GRANTED
+
+    private fun ask(i: Int) {
+        if (granted(i))
+            return
+        val p = perms(i)[0]
+        // After a second "Don't allow", Android answers at once without asking: then the only way
+        // is the app's page in the system settings, so offer that instead of doing nothing (#52).
+        // "Blocked" is set only from a real refusal (see onResult), not from having asked once:
+        // a dismissed dialog or an auto-reset permission still gets the system dialog (#93).
+        if (Prefs.sp.getBoolean(blockedKey(p), false) && !a.shouldShowRequestPermissionRationale(p)) {
+            offerSettings(i)
+            return
+        }
+        rationaleBefore = a.shouldShowRequestPermissionRationale(p)
+        askedAt = SystemClock.uptimeMillis()
+        a.requestPermissions(perms(i), REQUEST_BASE + i)
+    }
+
+    /** The system's answer to a request made by ask(). */
+    fun onResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
+        val i = requestCode - REQUEST_BASE
+        if (i !in ITEMS.indices || permissions.isEmpty() || results.isEmpty())
+            return
+        val p = perms(i)[0]
+        val denied = results[0] != PackageManager.PERMISSION_GRANTED
+        val took = SystemClock.uptimeMillis() - askedAt
+        // Android won't ask again when it refused without a rationale after having wanted one
+        // (the second "Don't allow"), or answered so fast that no dialog can have been shown.
+        val blocked = denied && !a.shouldShowRequestPermissionRationale(p) && (rationaleBefore || took < 250)
+        Prefs.sp.edit().putBoolean(blockedKey(p), blocked).apply()
+        if (blocked && took < 250)
+            offerSettings(i)   // nothing was shown: say why at once
+    }
+
+    private fun offerSettings(i: Int) {
+        AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle(ITEMS[i].first + " is turned off")
+                .setMessage("Android won't ask again. Turn it on in Reelmark's app settings (Permissions), then come back.")
+                .setPositiveButton("Open settings") { _, _ ->
+                    try {
+                        a.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", a.packageName, null)))
+                    } catch (_: Exception) {
+                        // no settings app: nothing else to offer
+                    }
+                }
+                .setNegativeButton("Not now", null).show()
+    }
+
+    fun refresh() {
+        for ((i, row) in rows.withIndex()) {
+            val g = granted(i)
+            row.setChecked(g)
+            // granted (e.g. in the system settings): not blocked any more, so a later revoke gets
+            // the system dialog again instead of the settings offer (#122)
+            val key = blockedKey(perms(i)[0])
+            if (g && Prefs.sp.getBoolean(key, false))
+                Prefs.sp.edit().remove(key).apply()
+        }
+        val ok = a.hasCameraPermission()
+        go.background = GradientDrawable().apply {
+            setColor(if (ok) Theme.ACCENT else Theme.PANEL_HI)
+            cornerRadius = Theme.dp(12f)
+        }
+        go.setTextColor(if (ok) Theme.ACCENT_INK else Theme.TEXT_OFF)
+    }
+
+    /** One permission: a tick box, a name and a sentence. */
+    private class Row(c: Context, private val name: String, private val line: String) : View(c) {
+        private var checked = false
+        private val box = Theme.stroke(Theme.ACCENT, 2.2f)
+        private val boxFill = Theme.fill(Theme.ACCENT)
+        private val tick = Theme.stroke(Theme.ACCENT_INK, 2.6f)
+        private val big = Theme.text(17f, Theme.TEXT, Theme.BOLD)
+        private val small = Theme.text(13.5f, Theme.TEXT_DIM, Theme.REG)
+        private val bg = Theme.fill(Theme.PANEL)
+        private val r = RectF()
+
+        init {
+            contentDescription = name
+        }
+
+        fun setChecked(v: Boolean) {
+            checked = v
+            invalidate()
+        }
+
+        override fun onDraw(c: Canvas) {
+            r.set(0f, 0f, width.toFloat(), height.toFloat())
+            c.drawRoundRect(r, Theme.dp(12f), Theme.dp(12f), bg)
+            val s = Theme.dp(26f)
+            val x = Theme.dp(16f)
+            val cy = height / 2f
+            r.set(x, cy - s / 2, x + s, cy + s / 2)
+            if (checked) {
+                c.drawRoundRect(r, Theme.dp(5f), Theme.dp(5f), boxFill)
+                Icons.draw(c, Icons.CHECK, r.centerX(), r.centerY(), s * 0.85f, tick)
+            } else {
+                c.drawRoundRect(r, Theme.dp(5f), Theme.dp(5f), box)
+            }
+            val tx = x + s + Theme.dp(16f)
+            c.drawText(name, tx, cy - Theme.dp(4f), big)
+            var l = line
+            val max = width - tx - Theme.dp(10f)
+            while (small.measureText(l) > max && l.length > 4)
+                l = l.dropLast(2)
+            if (l != line) l = l.dropLast(1) + "…"
+            c.drawText(l, tx, cy + Theme.dp(18f), small)
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_UP)
+                performClick()
+            return true
+        }
+
+        override fun performClick() = super.performClick()
+    }
+
+    /** The app mark, drawn (same shapes as the launcher icon). */
+    private class Logo(c: Context) : View(c) {
+        private val amber = Theme.fill(Theme.ACCENT)
+        private val ring = Theme.stroke(Theme.ACCENT, 5f)
+        private val red = Theme.fill(Theme.REC)
+
+        override fun onDraw(c: Canvas) {
+            val s = minOf(width, height).toFloat()
+            val cx = width / 2f
+            val cy = height / 2f
+            ring.strokeWidth = s * 0.11f
+            c.drawCircle(cx, cy, s * 0.42f, ring)
+            val hole = s * 0.09f
+            c.drawCircle(cx, cy - s * 0.2f, hole, amber)
+            c.drawCircle(cx - s * 0.19f, cy + s * 0.12f, hole, amber)
+            c.drawCircle(cx + s * 0.19f, cy + s * 0.12f, hole, amber)
+            c.drawCircle(cx, cy, s * 0.07f, red)
+        }
+    }
+
+    companion object {
+        private const val REQUEST_BASE = 10
+
+        private val ITEMS = listOf(
+                "Camera" to "Needed to show the picture and record clips.",
+                "Microphone" to "Records sound with your clips.",
+                "Videos" to "Lets the Media tab list and play your clips.",
+                "Location" to "Optional: notes where each clip was shot.",
+        )
+
+        private fun blockedKey(p: String) = "blocked_$p"
+
+        /** The permissions each row asks for. Location asks for precise and approximate
+         *  together: Android then offers the choice, or the upgrade from approximate to precise. */
+        @SuppressLint("InlinedApi")   // READ_MEDIA_VIDEO is only a name, used only when sdk >= 33
+        fun perms(i: Int, sdk: Int): Array<String> = when (i) {
+            0 -> arrayOf(Manifest.permission.CAMERA)
+            1 -> arrayOf(Manifest.permission.RECORD_AUDIO)
+            2 -> arrayOf(if (sdk >= 33) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_EXTERNAL_STORAGE)
+            else -> arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+
+        /** The permission that must be granted for a row to count as allowed: the first one.
+         *  For Location that is the precise one, the only one GPS tagging can use (#112): with
+         *  only 'Approximate' the row stays open and a tap asks again (#132). Unit-tested. */
+        fun needed(i: Int, sdk: Int) = perms(i, sdk)[0]
+    }
+}

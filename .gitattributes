@@ -1,0 +1,6 @@
+# scripts run on Linux (Fedora phone testing, GitHub Actions): Unix line endings in every checkout
+*.sh text eol=lf
+gradlew text eol=lf
+gradlew.bat text eol=crlf
+# the vendored library keeps its bytes exactly
+third_party/** -text

@@ -1,0 +1,199 @@
+# Building Reelmark
+
+Reelmark is a single-module Android app (Gradle; Reelmark's own code in Kotlin, Open Camera's
+engine in Java). This `app` folder is both the Gradle root and the module: `settings.gradle`,
+`build.gradle` and the Gradle wrapper are here, the sources are in `src/main/`.
+
+| What | Where |
+|---|---|
+| Reelmark's own code, Kotlin (screen, panels, settings, media, slate, self-test; `rec/` recorder and GL pipeline; `ui/` drawn controls) | `src/main/kotlin/app/reelmark/camera/` |
+| Unit tests, Kotlin | `src/test/kotlin/app/reelmark/camera/` |
+| Open Camera's camera engine (Java, GPLv3, changed where marked "Reelmark"; untouched by the Kotlin move so it compares with `reference/opencamera`) | `src/main/java/net/sourceforge/opencamera/` |
+| Desktop launcher (plain Java, no Android) | `launcher/` |
+| Resources (theme, icon, the engine's strings) | `src/main/res/` |
+| Emulator and screenshot helpers (Python 3 + Pillow, not part of the app) | `tools/` |
+
+## Requirements
+
+- JDK 17.
+- Android SDK with platform `android-35` and build-tools 35 (here `F:\Android\Sdk`; `local.properties`
+  points at it — set `sdk.dir` for your machine).
+- The Android NDK 26.3.11579264 (SDK Manager > SDK Tools > NDK). It builds the JPEG XL library
+  with ndk-build (no CMake needed). On this machine NDK 27.2 lacks its system headers, so the build
+  names 26.3 (`ndkVersion` in build.gradle).
+- Internet on the first build (Gradle 8.13, the Android Gradle Plugin 8.13.2, and the Kotlin
+  Gradle plugin and compiler 2.0.21 are downloaded). After that, `gradlew --offline ...` works:
+  the build needs nothing else from the network, and the app itself never goes online. libjxl's
+  source is in the project (`third_party/libjxl/`, written by
+  `tools/vendor_libjxl.py <libjxl v0.11.1 checkout>`), so the native build is offline too.
+
+The native part (`src/main/cpp/`: `rmjxl.cc`, `Android.mk`, `sources.mk`) takes about five
+minutes per ABI the first time (arm64-v8a for phones, armeabi-v7a for 32-bit phones, x86_64 for the
+emulator). After that it is only rebuilt when it changes.
+
+**Phones:** Android 11 (API 30) or newer with a 64-bit ARM (arm64-v8a) or 32-bit ARM (armeabi-v7a,
+e.g. many Android Go phones) processor, and x86_64 emulators. The APK carries `librmjxl.so` for all
+three (#171); a phone where it still can't load only loses JPEG XL stills (greyed out). The 32-bit
+build has been compiled and packaged but not run on a 32-bit device here (no such image on this
+machine): a real 32-bit phone is needed to see it run.
+
+Trial vendoring: `python tools/vendor_libjxl.py <checkout> <scratch folder>` writes its source list
+beside that folder (`<folder>-sources.mk`), never over `src/main/cpp/sources.mk`; the version in
+`version.h` comes from the checkout itself (#183).
+
+## Build
+
+```
+gradlew assembleDebug        (Windows: gradlew.bat assembleDebug)
+gradlew assembleRelease      (shrunk with R8, signed with the debug key for testing)
+```
+
+Outputs: `build/outputs/apk/debug/reelmark-debug.apk`, `build/outputs/apk/release/reelmark-release.apk`.
+The app needs Android 11 (API 30) or newer.
+
+## Tests and checks
+
+```
+gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 139): clip notes (incl. the move out of the
+                            settings file and one save per burst), presets and lens limits, frame
+                            watch, audio meter (incl. who releases the microphone), orientation,
+                            lens rules (frame rates, correction, listing, LEGACY stream cap),
+                            proxy sizes, part names, stale temp files; RM Log, LUT interpolation
+                            (tetrahedral, trilinear, tiled layout), the .cube reader (good and bad
+                            files), the built-in looks, the colour plan, format availability and
+                            the lens capability rules (ColourTest, FormatsCapsTest); the LUT loader
+                            state and press refusal, the streaming .cube reader and import (BOM,
+                            endless lines, failed writes), tetrahedral interpolation against a
+                            barycentric reference, 10-bit tables (LoaderAndTableTest); codec rate
+                            limits, the 8/10-bit rule, time left, frame-rate clamp and fallback,
+                            multi-lens capabilities and the shipped licence texts (FormatsCapsTest)
+gradlew lintDebug           lint; fails the build on any new error, and a call newer than
+                            Android 11 (NewApi) is always one. Release builds run it too.
+```
+
+Unit tests run with `returnDefaultValues = false`: a test that reaches an Android call fails
+instead of quietly getting 0 or null, and the fake preferences throw on a type mismatch like the
+real ones. Each test written for a fix was checked to fail with that fix reverted.
+
+`lint-baseline.xml` lists the 32 lint warnings that came with the Open Camera engine and the build
+setup; they are known and don't fail the build. It holds nothing of Reelmark's own code, manifest
+or resources (`grep -cE 'app/reelmark|AndroidManifest|ic_flash|mipmap' lint-baseline.xml` is 0):
+Reelmark's few deliberate exceptions are in `lint.xml`, each with its reason. Fix any other finding rather than adding it to either file.
+
+## Install and run on the emulator
+
+```
+adb -s emulator-5554 install -r build/outputs/apk/debug/reelmark-debug.apk
+adb -s emulator-5554 shell am start -W -n app.reelmark.camera/.CineActivity
+```
+
+`am start -W` prints the launch time (`TotalTime`). The app logs `camera ready N ms after
+onCreate` and `recording started N ms after press` under the tag `Reelmark`.
+
+## Screenshot and self-test modes
+
+Android equivalents of the `--screenshot` / `--self-test` options of the Craft desktop apps,
+passed as intent extras:
+
+```
+adb shell am start -n app.reelmark.camera/.CineActivity --es screenshot now.png
+adb shell am start -n app.reelmark.camera/.CineActivity --es self_test selftest.json
+adb pull /sdcard/Android/data/app.reelmark.camera/files/now.png
+```
+
+- `screenshot`: starts normally, waits about 120 frames after the camera is ready, saves the
+  window as a PNG in the app's files folder and closes.
+- `self_test`: drives the app like a person would and writes
+  `{"version":1,"steps":[{"step","passed","detail"}]}`: `camera` (opened, and how fast), `move`
+  (switches through every lens and checks each lens's ISO and shutter limits), `clamp` (an
+  out-of-range ISO is limited to the lens; `move` also stores ISO 1600 before each switch and
+  checks the stored value is within the new lens), `act` (records a short clip), `hud` (timecode,
+  readouts and histogram are drawn), `media` (one thumbnail load per tile, none on redraws),
+  `settings` (row labels worked out once, not per redraw). It closes the app when done.
+  Since the LUT round it also runs `colour` and `stills`:
+  - `colour`: the GPU's LUT, 17/33/65 points, tetrahedral and trilinear. An inverting table must
+    invert the picture, and an identity table must leave it within a level. `--ez lut_tiled true`
+    checks the tiled 2D texture path instead of the 3D one.
+  - `stills`: every still format the phone offers is encoded at the full stream size (as the
+    Still tool takes them, #154), decoded back (Android's decoders; libjxl for JPEG XL) and
+    compared with the grab, so it must reach 28 dB PSNR.
+
+Both need the permissions granted once (first start). These test hooks work only in debug builds,
+only on a fresh start, and only with plain file names (no folders); a release build ignores them.
+The self-test also has a `double-press` step (two presses 20 ms apart leave nothing recording).
+
+From the desktop, `gradlew assemble` also builds `build/libs/reelmark-launcher.jar` (source in
+`launcher/`), which runs the real app on the connected phone or emulator through adb, with no
+window of its own. If nothing is connected it starts the `Blackmagic` emulator itself (with
+`-writable-system`, ANDROID_HOME set to the SDK for that process only, and `-qt-hide-window`, so
+no window appears or takes focus while the GPU keeps drawing), waits until it has booted and its
+cameras are up, and leaves it running for the next check (log: `%TEMP%/reelmark-emulator.log`):
+
+```
+java -jar build/libs/reelmark-launcher.jar                     install the debug APK and start Reelmark
+java -jar build/libs/reelmark-launcher.jar --screenshot x.png  start it, wait ~120 frames, save the phone's screen
+java -jar build/libs/reelmark-launcher.jar --self-test x.json  run the in-app self-test and save its result
+```
+
+## Driving the emulator
+
+`tools/emu.py` (see its header): `shot`, `dump`, `find`, `tap`, `tapt`, `swipe`, `key`, `rot`
+(force screen rotation), `turn` (physically turn the virtual phone, so its camera scene turns
+too), `start`, `stop`, `top`, `sh`. `tools/step.py` does one tap + screenshot + UI dump;
+`tools/options.py` opens each row of a settings list; `tools/crop.py` stacks the same region of
+several screenshots for comparison. Screenshots are full device resolution (2160x3840).
+
+- `tools/rectest.py <name> [lens] [out] [am extras]`: starts Reelmark with `--es record_test
+  <name>` (optionally `--ei lens N`, `--ez vertical true`, `--ez proxy true`, `--ez flip true`,
+  `--ez mirror false`, `--ei fps N`, `--es audio_src none|camcorder|mic|unprocessed`,
+  `--el hold_ms N` (take length, default 2500)), records,
+  then fetches a still from the clip and a summary (size, press-to-start, press-to-first-frame,
+  the state half way, at the end and after the stop, roll-over parts, frames). Each run has its
+  own name on the phone, so nothing there needs deleting. Turn the phone first with
+  `emu.py turn` to check other orientations.
+
+  Failure hooks for checks (debug builds, reset at every fresh launch): `--el max_bytes N` (tiny
+  parts: roll-over), `--el proxy_max_bytes N` (tiny proxy pieces: the proxy's own roll-over),
+  `--ez fail_next_part true` (the first attempt at the next part fails and is retried),
+  `--el free_bytes N` (fake free space), `--ez fail_start true`,
+  `--ez fail_proxy_start true`, `--ez double_press true` (stop 20 ms after the start, then try a
+  third press), `--ez fail_gl true`, `--ez bad_shader true`, `--el gl_delay_ms N` (the GPU
+  pipeline comes up late), `--ez no_surface true` (camera sessions without the recording surface),
+  `--el lut_delay_ms N` (every LUT load takes N ms longer: an early press with 'Look in clip' must
+  be refused, #160; works with any launch, not only record tests), `--ez still_oom true` (every
+  still's encode runs out of memory: the take must go on and be saved, #176), `--ez pbo_oom true`
+  (the next still's read-back runs out of memory once with its pixel buffer mapped: the still
+  after it must be saved, #190), `--ez force_hlg_profile true` (any launch: HLG10 asked for on any
+  lens, to see which session path carries a dynamic range, #185), `--ez hlg_refused true` (the
+  recorder takes HLG and the HLG-tagged target is refused: it must fall back and say so, #187; an
+  H.264 recorder stands in for the emulator's missing HLG profile), `--ez error_drop true` (any
+  launch: a camera error with an app key dropped in the same message; the app must survive and
+  reopen the camera, #201), `--ez hlg_prepare_fail true` (the recorder takes HLG and its first
+  prepare fails for another reason: HLG must be tried again, #206), `--ez error_loop true` (any
+  launch: a camera error 1 s after every set-up: at most two reopens, #208), `--ez fail_reopen
+  true` (any launch, with `error_drop`: every reopen fails to open the camera: a second try, then
+  a message, #209). Every hook is reset at each fresh start (#193). A test running when Reelmark
+  rebuilds its own screen for the other bit depth goes on in the rebuilt one (#204). Before cycle
+  8's fixes, HLG tests on a front lens crashed this emulator: see docs/EMULATOR.md.
+
+  Colour and formats for a run (they stay saved, like the other settings extras):
+  - `--es colour_mode none|look|log`, `--es lut b:rm709|b:rmsoft|b:rmrich|b:rmmono|f:<file>.cube`,
+    `--es lut_interp tetra|trilinear`, `--ez lut_tiled true`;
+  - `--es codec h264|hevc|hevc10|hlg|av1`;
+  - `--ez still true --es still_format jpeg|heic|avif|png|webp|jxl|dng` (a still half way through
+    the take; DNG can't be taken while recording, so take it with the Still tool instead), or
+    `--ei stills N` (N stills spread over the take, #178).
+
+  The summary also says `colour`, `lut`, `colour_source` (CURVE, STANDARD or HLG),
+  `lut_texture` (3d or tiled), `lut_uploaded`, `press_refused` (why the press was refused, if it
+  was), `stills_asked` / `stills_saved` / `stills_failed`, `still_format` and `fps`.
+- `tools/startlag.py <name> <x> <y> [runs]`: measures, from outside and the same way for any
+  app, the time from finger-down / finger-up on a record button to the first frame reaching the
+  clip file (Android's MP4 writer log). Used to compare Reelmark with the original. **Turn sound
+  off in the app first** (Reelmark: `rectest.py x 0 shots --es audio_src none` once): with sound
+  on the writer times the first sound sample, not the first frame (#109). It warns when the clip
+  had sound and prints Reelmark's in-app first-frame figure beside each run. A missing finger-up
+  marker is reported as missing, not guessed; `startlag.py --check` tests the parser.
+
+`tools/engine_res.py` regenerates `src/main/res/values/engine_strings.xml` (the Open Camera
+strings the engine needs) from an Open Camera checkout.

@@ -1,0 +1,112 @@
+name: Review
+
+# Runs Android lint on Reelmark's code on every push to any branch and turns its findings into a
+# fix list, shown on the run's summary page and kept up to date in the issue
+# "Automated review: fix list (<branch>)", so one branch never overwrites another's. When a
+# branch is deleted its issue is closed (and kept). Findings that came with the Open Camera engine
+# (lint-baseline.xml) and third_party/ are not listed.
+
+on:
+  push:
+    branches: ['**']
+  delete:
+  workflow_dispatch:
+
+concurrency:
+  group: review-${{ github.event_name == 'delete' && format('deleted-{0}', github.event.ref) || github.ref }}
+  cancel-in-progress: true
+
+# read-only by default: only the jobs that post to an issue may write issues, and they build nothing
+permissions:
+  contents: read
+
+jobs:
+  review:
+    if: github.event_name != 'delete'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Install the Android platform and NDK the build names
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;26.3.11579264" >/dev/null
+      - name: Lint
+        # lint errors fail lintDebug but still write the report; only a missing report means lint did not run
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon lintDebug > lint.log 2>&1 || echo "gradle exited with $?" > lint.failed
+      - name: Write the report
+        run: |
+          python3 .github/review-report.py build/reports/lint-results-debug.xml review-report-full.md > review-report.md
+          cat review-report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: review-report
+          path: |
+            review-report.md
+            review-report-full.md
+            lint.log
+      - name: Fail when lint found errors or did not run
+        run: |
+          if grep -qE "lint did not run|^\*\*Errors: [1-9]" review-report.md; then
+            tail -40 lint.log
+            exit 1
+          fi
+
+  publish-report:
+    needs: [review]
+    if: ${{ !cancelled() && github.event_name != 'delete' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: review-report
+      - name: Update the branch's fix-list issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          base="Automated review: fix list"
+          title="$base ($BRANCH)"
+          n=$(gh issue list --state all --limit 1000 --search "in:title \"$base\"" --json number,title |
+                jq -r --arg t "$title" 'map(select(.title == $t))[0].number // empty')
+          if [ -n "$n" ]; then
+            gh issue edit "$n" --body-file review-report.md
+            gh issue reopen "$n" 2>/dev/null || true
+          else
+            gh issue create --title "$title" --body-file review-report.md
+          fi
+
+  close-deleted-branch:
+    if: github.event_name == 'delete' && github.event.ref_type == 'branch'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - name: Close the branch's fix-list issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.ref }}
+        run: |
+          set -euo pipefail
+          base="Automated review: fix list"
+          n=$(gh issue list --state open --limit 1000 --search "in:title \"$base\"" --json number,title |
+                jq -r --arg t "$base ($BRANCH)" 'map(select(.title == $t))[0].number // empty')
+          if [ -n "$n" ]; then
+            gh issue close "$n" --comment "The branch $BRANCH was deleted; this fix list is kept for reference."
+          else
+            echo "no open fix-list issue for $BRANCH"
+          fi

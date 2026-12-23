@@ -1,0 +1,2 @@
+# Reelmark has no reflection-based code; keep the default Android rules only.
+-dontobfuscate

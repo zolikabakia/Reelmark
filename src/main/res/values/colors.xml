@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Reelmark palette: warm graphite with an amber accent (its own look). Code uses Theme.kt. -->
+    <color name="rm_bg">#FF141312</color>
+    <color name="rm_accent">#FFFFB43A</color>
+    <color name="rm_icon_bg">#FF1E1C1A</color>
+</resources>

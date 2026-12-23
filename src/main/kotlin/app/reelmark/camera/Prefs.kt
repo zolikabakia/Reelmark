@@ -1,0 +1,212 @@
+package app.reelmark.camera
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/** Every saved choice, with its default. One SharedPreferences file; reads are cached by Android,
+ *  so calling these on the UI thread is cheap.
+ */
+object Prefs {
+    // camera and lens
+    const val CAMERA_ID = "camera_id"          // int, -1 = first back camera
+    const val PHYSICAL_ID = "physical_id"      // String, "" = the logical camera
+    const val FPS = "fps"                      // int frames per second
+    const val SHUTTER_AUTO = "shutter_auto"
+    const val EXPOSURE_NS = "exposure_ns"      // long, manual shutter in ns
+    const val SHUTTER_LOCK = "shutter_lock"
+    const val ISO_AUTO = "iso_auto"
+    const val ISO = "iso"
+    const val ISO_LOCK = "iso_lock"
+    const val WB_AUTO = "wb_auto"
+    const val WB_K = "wb_k"
+    const val WB_LOCK = "wb_lock"
+    const val TINT = "tint"                    // -50 .. +50
+    const val EV = "ev"                        // exposure compensation steps
+    const val FOCUS_AUTO = "focus_auto"
+    const val FOCUS_DIST = "focus_dist"        // dioptres
+    const val ZOOM = "zoom"                    // index into the zoom ratios
+    const val STAB = "stab"
+    const val APERTURE = "aperture"            // float, -1 = lens default
+
+    // colour pipeline (docs/COLOUR.md)
+    const val COLOUR_MODE = "colour_mode"      // none | look | log (ColourPlan.Mode)
+    const val LUT = "lut"                      // b:<look id> | f:<file name>
+    const val LUT_INTERP = "lut_interp"        // tetra | trilinear
+    const val LUT_MEASURE = "lut_measure"      // look | log: what the monitoring tools measure
+
+    // formats
+    const val BITRATE = "bitrate"              // auto | Mbit/s
+    const val CONTAINER = "container"          // mp4 (MOV is shown, greyed out, with the reason)
+    const val AUDIO_FORMAT = "audio_format"    // aac (PCM likewise)
+    const val STILL_FORMAT = "still_format"    // Formats.Still key
+
+    // camera processing (only modes the lens lists; "" = the camera's default)
+    const val NOISE_MODE = "noise_mode"
+    const val EDGE_MODE = "edge_mode"
+    const val OIS_MODE = "ois_mode"
+    const val ABERRATION_MODE = "aberration_mode"
+    const val TONEMAP_MODE = "tonemap_mode"
+    const val STAB_PREVIEW = "stab_preview"    // preview stabilisation (Android's mode 2) instead of plain video stabilisation
+    const val FACES = "faces"                  // face detection boxes
+    const val TORCH = "torch"
+    const val AE_LOCK = "ae_lock"
+
+    // recording
+    const val CODEC = "codec"                  // h264 | hevc | hevc10 | hlg | av1 (Formats.VideoCodec)
+    const val QUALITY = "quality"              // engine video quality id, "" = best
+    const val COLOR = "color"                  // rec709 | flat
+    const val DROP_ACTION = "drop_action"      // warn | stop
+    const val PROXY = "proxy"                  // also record a small proxy copy
+    const val LENS_CORR = "lens_corr"          // lens-distortion correction
+    const val MIC = "mic"                      // "" = automatic, else a device id
+    const val MIC_ADDR = "mic_addr"            // its address (ids change on reboot)
+
+    // camera behaviour
+    const val VERTICAL = "vertical"
+    const val INDICATOR = "indicator"          // none | beep | beep_flash
+    const val VOLUME_RECORD = "volume_record"
+    const val LOCK_WB_REC = "lock_wb_rec"
+    const val SHUTTER_ANGLE = "shutter_angle"  // show shutter as an angle
+    const val ANTIFLICKER = "antiflicker"      // auto | off | 50 | 60
+    const val FLIP = "flip"                    // rotate 180 for adapters that invert
+    const val LOCK_ORIENT = "lock_orient"
+    const val MIRROR_FRONT = "mirror_front"
+
+    // audio
+    const val AUDIO_SRC = "audio_src"          // camcorder | mic | unprocessed | none
+    const val CHANNELS = "channels"            // mono | stereo
+    const val SAMPLE_RATE = "sample_rate"      // auto | 44100 | 48000
+    const val METER = "meter"                  // vu18 | vu20 | ppm18 | ppm20
+
+    // monitor
+    const val PEAK_STYLE = "peak_style"        // edges | lines
+    const val PEAK_COLOR = "peak_color"        // white | black | red | green | blue
+    const val GUIDE_OPACITY = "guide_opacity"  // 25 | 50 | 75 | 100
+    const val GUIDE_COLOR = "guide_color"
+    const val SHOW_METERS = "show_meters"
+    const val SHOW_HISTOGRAM = "show_histogram"
+    const val SHOW_STORAGE = "show_storage"
+    const val SHOW_BATTERY = "show_battery"
+
+    // files
+    const val SAVE_LOCATION = "save_location"
+    const val FILENAME = "filename"            // date | reel
+
+    // monitoring tools (toggles on the camera screen)
+    const val T_FALSE = "t_false"
+    const val T_SAFE = "t_safe"
+    const val T_SAFE_PCT = "t_safe_pct"        // 80 | 85 | 90 | 95
+    const val T_GUIDES = "t_guides"
+    const val T_GUIDE_RATIO = "t_guide_ratio"  // 2.39 | 1.85 | 1.33 | 1.0 | 0.5625
+    const val T_GRID = "t_grid"
+    const val T_GRID_KIND = "t_grid_kind"      // thirds | cross | dot
+    const val T_PEAK = "t_peak"
+    const val T_ZEBRA = "t_zebra"
+    const val T_ZEBRA_PCT = "t_zebra_pct"      // 75 .. 100
+
+    // slate
+    const val S_REEL = "s_reel"
+    const val S_SCENE = "s_scene"
+    const val S_TAKE = "s_take"
+    const val S_INTERIOR = "s_interior"
+    const val S_DAY = "s_day"
+    const val S_GOOD = "s_good"
+    const val S_PROJECT = "s_project"
+    const val S_CAMERA = "s_camera"
+    const val S_DIRECTOR = "s_director"
+    const val S_OPERATOR = "s_operator"
+
+    const val ONBOARDED = "onboarded"
+    const val PRESETS = "presets"              // JSON object name -> settings
+
+    lateinit var sp: SharedPreferences
+        private set
+
+    fun init(c: Context) {
+        if (!::sp.isInitialized)
+            sp = c.applicationContext.getSharedPreferences("reelmark", Context.MODE_PRIVATE)
+    }
+
+    /** For JVM unit tests: use an in-memory preferences store. */
+    internal fun useForTests(prefs: SharedPreferences) {
+        sp = prefs
+    }
+
+    fun bool(k: String): Boolean = sp.getBoolean(k, boolDefault(k))
+
+    fun boolDefault(k: String): Boolean = when (k) {
+        SHUTTER_AUTO, ISO_AUTO, WB_AUTO, FOCUS_AUTO, LOCK_WB_REC, MIRROR_FRONT, LENS_CORR,
+        SHOW_METERS, SHOW_HISTOGRAM, SHOW_STORAGE, SAVE_LOCATION, S_INTERIOR, S_DAY -> true
+        else -> false
+    }
+
+    fun str(k: String): String = sp.getString(k, strDefault(k)) ?: strDefault(k)
+
+    fun strDefault(k: String): String = when (k) {
+        CODEC -> "hevc"
+        COLOR -> "rec709"
+        COLOUR_MODE -> "none"
+        LUT -> "b:rm709"
+        LUT_INTERP -> "tetra"
+        LUT_MEASURE -> "look"
+        BITRATE -> "auto"
+        CONTAINER -> "mp4"
+        AUDIO_FORMAT -> "aac"
+        STILL_FORMAT -> "jpeg"
+        DROP_ACTION -> "warn"
+        INDICATOR -> "none"
+        ANTIFLICKER -> "auto"
+        AUDIO_SRC -> "camcorder"
+        CHANNELS -> "stereo"
+        SAMPLE_RATE -> "auto"
+        METER -> "vu18"
+        PEAK_STYLE -> "edges"
+        PEAK_COLOR -> "red"
+        GUIDE_COLOR -> "white"
+        FILENAME -> "date"
+        T_GUIDE_RATIO -> "2.39"
+        T_GRID_KIND -> "thirds"
+        S_CAMERA -> "A"
+        PRESETS -> "{}"
+        else -> ""
+    }
+
+    fun integer(k: String): Int = sp.getInt(k, intDefault(k))
+
+    fun intDefault(k: String): Int = when (k) {
+        CAMERA_ID, ZOOM -> -1
+        FPS -> 24
+        ISO -> 400
+        WB_K -> 5600
+        GUIDE_OPACITY -> 50
+        T_SAFE_PCT -> 90
+        T_ZEBRA_PCT -> 95
+        S_REEL, S_SCENE, S_TAKE -> 1
+        else -> 0
+    }
+
+    fun lng(k: String): Long = sp.getLong(k, if (k == EXPOSURE_NS) 1_000_000_000L / 48 else 0L)
+
+    fun flt(k: String): Float = sp.getFloat(k, if (k == APERTURE) -1f else 0f)
+
+    fun edit(): SharedPreferences.Editor = sp.edit()
+
+    fun put(k: String, v: Boolean) = sp.edit().putBoolean(k, v).apply()
+    fun put(k: String, v: String) = sp.edit().putString(k, v).apply()
+    fun put(k: String, v: Int) = sp.edit().putInt(k, v).apply()
+    fun put(k: String, v: Long) = sp.edit().putLong(k, v).apply()
+    fun put(k: String, v: Float) = sp.edit().putFloat(k, v).apply()
+
+    /** Forget every setting except the onboarding flag, saved presets and what Android said
+     *  about permissions (the 'blocked' flags are facts, not settings, #122). Clip notes (slate,
+     *  good takes) are in their own file (ClipNotes) and are never touched (#29). */
+    fun reset() {
+        val onboarded = bool(ONBOARDED)
+        val presets = str(PRESETS)
+        val blocked = sp.all.filter { (k, v) -> k.startsWith("blocked_") && v is Boolean }
+        val ed = sp.edit().clear().putBoolean(ONBOARDED, onboarded).putString(PRESETS, presets)
+        for ((k, v) in blocked)
+            ed.putBoolean(k, v as Boolean)
+        ed.apply()
+    }
+}

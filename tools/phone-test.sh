@@ -44,9 +44,11 @@ if [ -z "$APK" ]; then
   [ -n "$url" ] || { echo "No debug APK found on the Releases page; pass one as an argument."; exit 1; }
   APK="$OUT/$(basename "$url")"
   curl -fL -o "$APK" "$url" || exit 1
+  # the release build is published as reelmark-<version>.apk (#341: the old pattern never matched)
   rurl=$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=1" |
-         grep -o '"browser_download_url": *"[^"]*release\.apk"' | head -1 | sed 's/.*"\(http[^"]*\)"/\1/')
+         grep -o '"browser_download_url": *"[^"]*/reelmark-[0-9.]*\.apk"' | head -1 | sed 's/.*"\(http[^"]*\)"/\1/')
   if [ -n "$rurl" ]; then RELEASE_APK="$OUT/$(basename "$rurl")"; curl -fsL -o "$RELEASE_APK" "$rurl" || RELEASE_APK=""; fi
+  [ -n "$RELEASE_APK" ] || echo "   (no release APK found on the Releases page: the release cold start is left out)" | tee -a "$LOG"
 fi
 say "Installing $APK"
 # the install's own answer decides (#219): a failed install must never test an older Reelmark
@@ -90,7 +92,27 @@ adb logcat -v time -s Reelmark:V CameraController2:I ClipRecorder:V FramePipelin
   JxlNative:V rmjxl:V MediaScreen:V AudioMeter:V \
   AndroidRuntime:E CameraService:W Camera2ClientBase:W > "$OUT/logcat-reelmark.txt" 2>&1 &
 LOGCAT_PID=$!
-trap 'kill $LOGCAT_PID 2>/dev/null' EXIT
+# on any exit, Ctrl-C and a dropped USB link included: the phone's rotation and your Reelmark
+# settings come back (#351)
+rot_auto=""; rot_user=""; settings_back=0
+restore_phone() {
+  if [ -n "$rot_auto" ]; then
+    timeout 10 adb shell settings put system user_rotation "${rot_user:-0}" >/dev/null 2>&1
+    timeout 10 adb shell settings put system accelerometer_rotation "${rot_auto:-1}" >/dev/null 2>&1
+    rot_auto=""
+  fi
+  if [ "$settings_back" = 0 ] && [ -s "$OUT/settings-before.xml" ]; then
+    settings_back=1
+    timeout 20 adb shell am force-stop $PKG >/dev/null 2>&1
+    if timeout 20 adb exec-in run-as $PKG sh -c 'cat > shared_prefs/reelmark.xml' < "$OUT/settings-before.xml" 2>>"$LOG"; then
+      echo "   your Reelmark settings are back as they were before the run" | tee -a "$LOG"
+    else
+      echo "   (couldn't put your Reelmark settings back; they stay at the test's: automatic exposure)" | tee -a "$LOG"
+    fi
+  fi
+}
+trap 'kill $LOGCAT_PID 2>/dev/null; restore_phone' EXIT
+trap 'exit 130' INT TERM
 adb shell am start -n $PKG/.CineActivity >/dev/null
 echo
 echo ">>> Reelmark is open on the phone. If it shows the permission list, tap the button at the"
@@ -251,24 +273,37 @@ rec timelapse   "$MAIN" 10000 --es codec hevc --es colour_mode none --es lapse_s
 # ---- what the clips must be (0.5.2, real-phone run 3) --------------------------------------------
 # one line each, PASS or FAIL, into checks.txt (needs ffprobe)
 probe() { grep -m1 "^$2=" "$OUT/clips/rec-$1.ffprobe.txt" 2>/dev/null | cut -d= -f2 | tr -d '\r'; }
-check() {  # name, ok (0/1), what
-  if [ "$2" = 1 ]; then echo "PASS $1: $3"; else echo "FAIL $1: $3"; fi | tee -a "$OUT/checks.txt" "$LOG"
+check() {  # name, ok (0/1/skip), what
+  case "$2" in
+    1) echo "PASS $1: $3";;
+    skip) echo "SKIP $1: $3";;
+    *) echo "FAIL $1: $3";;
+  esac | tee -a "$OUT/checks.txt" "$LOG"
 }
+# what a take really recorded, from its JSON (0.5.3, #349): codec_recorded, capture_fps
+took() { grep -o "\"$2\": *[^,}]*" "$OUT/rec-$1.json" 2>/dev/null | head -1 | sed 's/.*: *//; s/"//g' | tr -d '\r'; }
 if command -v ffprobe >/dev/null; then
   say "Checks of the clips"
   # 10-bit straight from the camera: really 10 bits (run 3: Main 10 holding 8-bit pictures)
-  pf=$(probe hevc10 pix_fmt); check hevc10 "$([[ "$pf" == *10le ]] && echo 1 || echo 0)" "pix_fmt $pf (want yuv420p10le)"
+  # (a take the lens or encoder can't make as asked is lowered by design: SKIP with what it recorded)
+  pf=$(probe hevc10 pix_fmt); cr=$(took hevc10 codec_recorded)
+  if [ -n "$cr" ] && [ "$cr" != hevc10 ]; then check hevc10 skip "recorded as $cr: no 10-bit route on this lens or encoder"
+  else check hevc10 "$([[ "$pf" == *10le ]] && echo 1 || echo 0)" "pix_fmt $pf (want yuv420p10le)"; fi
   # HLG straight from the camera: 10 bits, HLG and BT.2020 tags
-  pf=$(probe hlg pix_fmt); tr=$(probe hlg color_transfer); pr=$(probe hlg color_primaries)
-  check hlg "$([[ "$pf" == *10le && "$tr" == arib-std-b67 && "$pr" == bt2020 ]] && echo 1 || echo 0)" "pix_fmt $pf, transfer $tr, primaries $pr (want 10le, arib-std-b67, bt2020)"
+  pf=$(probe hlg pix_fmt); tr=$(probe hlg color_transfer); pr=$(probe hlg color_primaries); cr=$(took hlg codec_recorded)
+  if [ -n "$cr" ] && [ "$cr" != hlg ]; then check hlg skip "recorded as $cr: this lens gives no HLG here"
+  else check hlg "$([[ "$pf" == *10le && "$tr" == arib-std-b67 && "$pr" == bt2020 ]] && echo 1 || echo 0)" "pix_fmt $pf, transfer $tr, primaries $pr (want 10le, arib-std-b67, bt2020)"; fi
   # slow motion: as many frames as the rate captured in 4 s (written to play at 30 fps, slowed)
   for r in 120 240; do
-    nf=$(probe slowmo$r nb_frames); fr=$(probe slowmo$r avg_frame_rate)
-    check slowmo$r "$([ "${nf:-0}" -ge $(( r * 4 * 7 / 10 )) ] && echo 1 || echo 0)" "$nf frames for 4 s at $r fps (want about $(( r * 4 ))), plays at $fr"
+    nf=$(probe slowmo$r nb_frames); fr=$(probe slowmo$r avg_frame_rate); cf=$(took slowmo$r capture_fps); cf=${cf%%.*}
+    if [ -n "$cf" ] && [ "${cf:-0}" -lt "$r" ]; then check slowmo$r skip "the lens offers no $r fps here: recorded at ${cf} fps"
+    else check slowmo$r "$([ "${nf:-0}" -ge $(( r * 4 * 7 / 10 )) ] && echo 1 || echo 0)" "$nf frames for 4 s at $r fps (want about $(( r * 4 ))), plays at $fr"; fi
   done
-  # timelapse: one frame every 0.5 s for 10 s, at 24 fps (run 3: 235 frames in 0.82 s)
+  # timelapse: one frame every 0.5 s for 10 s, at 24 fps (run 3: 235 frames in 0.82 s); and short:
+  # 20 frames spread over 10 s would be a clip in real time (#348)
   nf=$(probe timelapse nb_frames); du=$(probe timelapse duration)
-  check timelapse "$([ "${nf:-0}" -ge 15 ] && [ "${nf:-0}" -le 26 ] && echo 1 || echo 0)" "$nf frames, ${du:-?} s (want about 20 frames, 0.8 s)"
+  short=$(awk -v d="${du:-99}" 'BEGIN { print (d <= 1.2) ? 1 : 0 }')
+  check timelapse "$([ "${nf:-0}" -ge 15 ] && [ "${nf:-0}" -le 26 ] && [ "$short" = 1 ] && echo 1 || echo 0)" "$nf frames, ${du:-?} s (want about 20 frames, 0.8 s)"
   # 8-bit clips tagged BT.709 throughout (run 3: the 4K clip said bt2020 primaries with bt709 transfer)
   for f in "$OUT"/clips/*.ffprobe.txt; do
     n=$(basename "$f" .ffprobe.txt); n=${n#rec-}
@@ -322,6 +357,7 @@ say "Screens, upright and both landscape ways (about 2 minutes; the tour records
 mkdir -p "$OUT/screens"
 rot_auto=$(adb shell settings get system accelerometer_rotation | tr -d '\r')
 rot_user=$(adb shell settings get system user_rotation | tr -d '\r')
+[ -n "$rot_auto" ] || rot_auto=1   # given back on any exit from here on (#351)
 adb shell settings put system accelerometer_rotation 0
 for r in 0 1 3; do
   adb shell settings put system user_rotation "$r"
@@ -336,6 +372,7 @@ for r in 0 1 3; do
 done
 adb shell settings put system user_rotation "${rot_user:-0}"
 adb shell settings put system accelerometer_rotation "${rot_auto:-1}"
+rot_auto=""   # given back
 
 say "Stills during a take (10 s, 3 stills each)"
 for f in jpeg heic avif png webp jxl dng; do
@@ -369,6 +406,8 @@ adb shell am start -n $PKG/.CineActivity --es record_test "reset_$(date +%s)" --
 sleep 15
 
 # ---- 7. speed -----------------------------------------------------------------------------------
+# the phone's whole log so far, before the cold starts clear it for their own lines (#350)
+timeout 60 adb logcat -d > "$OUT/logcat-full.txt" 2>&1
 coldstart() {  # label: 5 cold starts, each with Reelmark's own start phases (0.5.2)
   echo "-- $1" | tee -a "$OUT/coldstart.txt"
   for i in 1 2 3 4 5; do
@@ -397,18 +436,13 @@ fi
 # ---- 8. logs and the archive ----------------------------------------------------------------------
 kill $LOGCAT_PID 2>/dev/null; wait $LOGCAT_PID 2>/dev/null
 # time limits here: a phone that stopped answering must not keep the archive from being made
-timeout 60 adb logcat -d > "$OUT/logcat-full.txt" 2>&1
+timeout 60 adb logcat -d > "$OUT/logcat-coldstart.txt" 2>&1
 # the lines the real-phone checks look for (#165 keys given back, #3 lens correction)
 grep -E "given back|request keys|distortion|aeLock|flash" "$OUT/logcat-reelmark.txt" > "$OUT/controls-log.txt" 2>/dev/null || true
 timeout 20 adb shell am force-stop $PKG
-# your own Reelmark settings back (the AE/AF lock and the torch never survive a restart anyway)
-if [ -s "$OUT/settings-before.xml" ]; then
-  if timeout 20 adb exec-in run-as $PKG sh -c 'cat > shared_prefs/reelmark.xml' < "$OUT/settings-before.xml" 2>>"$LOG"; then
-    echo "   your Reelmark settings are back as they were before the run" | tee -a "$LOG"
-  else
-    echo "   (couldn't put your Reelmark settings back; they stay at the test's: automatic exposure)" | tee -a "$LOG"
-  fi
-fi
+# your own Reelmark settings back (the AE/AF lock and the torch never survive a restart anyway);
+# the same step runs on any early exit (#351)
+restore_phone
 # the clips can be big: keep their ffprobe text and drop the video unless REELMARK_KEEP_CLIPS=1
 if [ "${REELMARK_KEEP_CLIPS:-0}" != "1" ]; then rm -f "$OUT"/clips/*.mp4; fi
 tar -czf "phone-results/$STAMP.tar.gz" -C phone-results "$STAMP"

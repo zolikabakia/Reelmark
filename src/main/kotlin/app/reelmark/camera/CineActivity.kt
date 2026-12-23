@@ -134,9 +134,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
      *  old screen closing after a quick relaunch must not leave its surface to the new one (#77). */
     private fun publishPipelineSurface() {
         // the Photo mode's still sessions take the camera's still and RAW streams instead (#273):
-        // the engine builds a session with its JPEG reader only when no pipeline surface is given
+        // the engine builds a session with its JPEG reader only when no pipeline surface is given;
+        // and no direct take's surface either (#331)
         if (!photo.wantsVideoSession()) {
             withdrawPipelineSurface()
+            val s = CameraController2.extra_video_surface
+            if (s != null && !TakeKind.keepsExtraSurface(s === pipeline.inputSurface, s === ownDirectSurface, directNow, false))
+                dropDirect("the Photo session")
             return
         }
         // a direct take's own surface stays the session's extra output (#261)
@@ -313,6 +317,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }, "rm-caps").apply { priority = Thread.MIN_PRIORITY }.start()
         // a new screen opens its camera afresh: no keys from an older screen's camera (#184)
         CameraController2.extra_request_keys.clear()
+        // ...and no direct take's surface or flags from an older screen (#332): its recorder is gone
+        if (CameraController2.extra_is_direct || !CameraController2.extra_surface_live) {
+            if (CameraController2.extra_is_direct) CameraController2.extra_video_surface = null
+            CameraController2.extra_is_direct = false
+            CameraController2.extra_surface_live = true
+            Log.i(TAG, "a direct take's flags left by an older screen were reset (#332)")
+        }
         mark("lens list (waited)")
         settingsReplaced()   // saved settings may predate this lens's limits (#80)
         mark("settings checked")
@@ -324,8 +335,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                     return
                 // hysteresis, and no skipped jumps (a flip between landscape sides counts, #76)
                 val upright = heldUpright()
+                val was = deviceOrientation
                 deviceOrientation = OrientationMath.next(deviceOrientation, deg)
                 if (heldUpright() != upright) ui.post { clipShapeChanged() }
+                // a direct take's tag follows every quarter turn, both landscape sides too (#334)
+                if (deviceOrientation != was && directNow) ui.post { directTurnCheck() }
             }
         }
         buildViews()
@@ -607,6 +621,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         tourTag = plainName(intent.getStringExtra("screen_tour"))
         // timing benches at the test phone's picture sizes (0.5.2): hdr | heic | avif, logged
         intent.getStringExtra("bench")?.let { Bench.start(it) }
+        // any test: the long exposure's read-back fails (#344)
+        photo.stackFailForTest = intent.getBooleanExtra("stack_fail", false)
+        // any test: the lens counts as giving no RAW (#330)
+        photo.noRawForTest = intent.getBooleanExtra("no_raw", false)
         // any test: encoder surfaces tagged with this data space instead of BT.709 (0.5.2: shows the
         // encoder follows the tag; e.g. 281149440 = BT.601 625)
         SurfaceTags.forTest = intent.getIntExtra("surface_dataspace", 0)
@@ -663,6 +681,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         a11yRulerStepForTest = intent.getBooleanExtra("a11y_ruler_step", false)
         // any launch: the slate opened and its 'Take, increase' node clicked (#250)
         a11ySlateTakeForTest = intent.getBooleanExtra("a11y_slate_take", false)
+        // any record test: afterwards, in the same process, the Photo mode and one JPEG (#331)
+        thenPhotoForTest = intent.getBooleanExtra("then_photo", false)
         // any test: the first prepare reopens the camera, as an HLG10 decision does (#243)
         reopenOnceForTest = intent.getBooleanExtra("reopen_once", false)
         // any test: two test faces drawn as detected ones, with Show detected faces on (#225)
@@ -683,6 +703,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             testOrientation = getIntExtra("test_orientation", -1)
             // every take straight from the camera, whatever the codec (#261's path on the emulator)
             directForTest = getBooleanExtra("direct", false)
+            // the phone turned to this side just before the press (#334)
+            testTurnBeforePress = getIntExtra("turn_before_press", -1)
             // a timelapse: seconds between frames (timelapse video)
             getStringExtra("lapse_s")?.let { Prefs.put(Prefs.LAPSE_S, it) }
             // record test only: optional settings for the test run (they stay saved)
@@ -771,12 +793,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         pauseBtn = Hud.RoundButton(this, Icons.PAUSE, "Pause the take")
         pauseBtn.setOnClickListener { if (recorder.isPaused) recorder.resume() else recorder.pause() }
         pauseBtn.visibility = View.GONE
-        root.addView(rotateBtn)
-        root.addView(hideBtn)
-        root.addView(pauseBtn)
 
         panel = ControlPanel(this)
         root.addView(panel.view())
+        // the round buttons above the panel, in drawing and for touch (0.5.3, #339: sideways an
+        // open panel was drawn over the pause button, and a tap there moved a chip mid-take)
+        root.addView(rotateBtn)
+        root.addView(hideBtn)
+        root.addView(pauseBtn)
 
         tabs = Hud.TabBar(this)
         // Photo | Video | Media | Settings: the first two are the camera in each mode (#273)
@@ -942,6 +966,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // so nothing keeps recording in the background (#32)
         recorder.stop()
         recorder.unprepare()   // the prepared clip holds the microphone and a file
+        dropDirect("paused")   // its recorder is released: the reopen must not use its surface (#332)
         if (recState != RecState.IDLE)
             setRecState(RecState.STOPPING)
         preview.onPause()
@@ -954,6 +979,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     override fun onDestroy() {
         preview.onDestroy()
+        dropDirect("closed")
         withdrawPipelineSurface()
         // The recorder finishes a running take (proxy included) first and only then lets the
         // GPU pipeline go, which it still needs while finishing (#75, #95).
@@ -1273,6 +1299,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 else -> false
             }
             tools.setState(i, sel, auto)
+            // no stills while takes go straight from the camera (#335)
+            if (t == T_STILL) tools.setItemEnabled(i, TakeKind.stillRefusal(directNow, true) == null)
         }
     }
 
@@ -1305,8 +1333,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // one decision (LensTaps.select): nothing during a take; a tap back to the lens already
         // chosen cancels a tap waiting (#207); while a camera opens or closes (#211) the engine would ignore a
         // change, so the app changes nothing either and the tap waits (#197)
-        when (lensTaps.select(l, currentLens, preview.isCameraBusy, isRecording)) {
-            LensTaps.Action.NOTHING -> return
+        when (lensTaps.select(l, currentLens, preview.isCameraBusy, isRecording, capturingNow())) {
+            LensTaps.Action.NOTHING -> {
+                if (capturingNow() && l !== currentLens) showToast("Wait for the picture to finish, then change the lens")
+                return
+            }
             LensTaps.Action.WAIT -> {
                 Log.i(TAG, "lens ${l.describe()} tapped while a camera opens: it opens next")
                 return
@@ -1412,6 +1443,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     internal fun applyLensOutputs() {
         val l = currentLens ?: return
         recorder.unprepare()
+        // the camera reopens: a direct take's released surface must not go into its session (#332);
+        // the pipeline's goes in, and the next prepare decides again
+        if (directNow || ownDirectSurface != null) {
+            dropDirect("camera reopened")
+            if (resumed) publishPipelineSurface()
+        }
         // the clip's long side at this lens and resolution, as found last time (#113); none if a
         // larger stream failed to configure here before (#133)
         val need = if (Prefs.sp.getBoolean(needKey(l) + "_failed", false)) 0 else Prefs.sp.getInt(needKey(l), 0)
@@ -1545,7 +1582,63 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         return FloatArray(w.size) { if (first + it in shown) w[it] else 0f }
     }
 
-    /** Lays the screen out again (a Settings change to the layout, B13). */
+    /** This screen's direct take's encoder surface while it is the camera's extra output (#332). */
+    private var ownDirectSurface: android.view.Surface? = null
+
+    /** Leaves the direct route (#331, #332): the camera forgets this screen's direct take's encoder
+     *  surface (its recorder is released or about to be), and the flags go back to the pipeline's.
+     *  Called when the Photo mode starts, the screen pauses or closes, and before a camera reopen. */
+    private fun dropDirect(why: String) {
+        val own = ownDirectSurface
+        val wasDirect = directNow
+        directNow = false
+        ownDirectSurface = null
+        if (own != null && CameraController2.extra_video_surface === own) CameraController2.extra_video_surface = null
+        if (wasDirect || own != null) {
+            CameraController2.extra_is_direct = false
+            CameraController2.extra_surface_live = true
+            CameraController2.dynamic_range_profile = 0L
+            Log.i(TAG, "direct route left ($why): the camera no longer has the take's encoder surface")
+            refreshTools()
+        }
+    }
+
+    /** Debug test hook (turn_before_press): the side the phone is turned to before the press (#334). */
+    internal var testTurnBeforePress = -1
+
+    /** Takes the phone as held at [deg] now, as the orientation listener would (#334's test). */
+    internal fun turnForTest(deg: Int) {
+        testOrientation = deg
+        Log.i(TAG, "test: the phone now held at $deg (#334)")
+        directTurnCheck()
+    }
+
+    /** Debug test hook (then_photo): after the record test, the Photo mode and one JPEG in the same
+     *  process, as a person would go on after a direct take (#331). */
+    private var thenPhotoForTest = false
+
+    /** The record test [path] is written: go on to the Photo mode if the hook asks (#331). */
+    internal fun afterRecordTest(path: String) {
+        if (!thenPhotoForTest) return
+        thenPhotoForTest = false
+        ui.postDelayed({
+            Log.i(TAG, "test: on to the Photo mode in the same process (#331); extra surface " +
+                    (if (CameraController2.extra_video_surface == null) "none" else "set") + ", direct $directNow")
+            photoTestPath = "${path}_photo.json"
+            testHoldMs = 500
+            Prefs.edit().putString(Prefs.PHOTO_FORMAT, "jpeg").putString(Prefs.PHOTO_DRIVE, "single").apply()
+            ModeSettings.switchTo(ModeSettings.Mode.PHOTO)
+            modeChanged(true)
+        }, 1500)
+    }
+
+    /** A Photo capture, long exposure, interval run or DNG still is under way: the lens can't
+     *  change now (#336). */
+    internal fun capturingNow(): Boolean = photo.busy || stills.wantRaw ||
+            (::preview.isInitialized && preview.isTakingPhoto)
+
+    /** Lays the screen out again (a Settings change to the layout, B13; a panel opened or closed
+     *  moves the pause button, #339). */
     internal fun relayout() = root.requestLayout()
 
     // ------------------------------------------------------------------------------------------
@@ -1697,9 +1790,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             directNow = direct
             Log.i(TAG, if (direct) "takes now go straight from the camera to the encoder (${TakeKind.DIRECT_NOTE})"
             else "takes go through the GPU pipeline again")
-            if (direct) showToast(if (preview.isVideoHighSpeed) "Slow motion: straight from the camera, no look or proxy"
-            else "10-bit straight from the camera: no look, proxy or stills during the take")
-            else leaveDirect()
+            if (direct && !directToldHere) {
+                directToldHere = true
+                showToast(if (preview.isVideoHighSpeed) "Slow motion: straight from the camera, no look or proxy"
+                else "10-bit straight from the camera: no look, proxy or stills during the take")
+            }
+            if (!direct) leaveDirect()
+            refreshTools()   // the Still tool greys out while direct (#335)
         }
         if (direct) {
             prepareDirect()
@@ -1719,16 +1816,19 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     @Volatile internal var directNow = false
         private set
 
+    /** The direct route's note was shown on this screen (a pause no longer repeats it). */
+    private var directToldHere = false
+
     /** Debug test hook (direct): every take straight from the camera, whatever the codec. */
     private var directForTest = false
 
     /** A direct take: HLG10 asked of the camera for an HLG clip where the lens gives it, then the
      *  take prepared; its surface comes back in onDirectSurface and goes into the session. */
     private fun prepareDirect() {
-        val codec = Formats.VideoCodec.of(Prefs.str(Prefs.CODEC))
-        // a 10-bit codec is decided from the encoder list (#226): until it is built, nothing is
-        // prepared, and the rm-codecs post prepares
-        if (!Formats.prepareNow(codec, ClipRecorder.encoderListOrNull() != null)) {
+        // every direct take is decided from the encoder list (#226; #347: an 8-bit or slow-motion
+        // one too, which built it on the UI thread at a cold start): until rm-codecs has built it,
+        // nothing is prepared, and its post prepares
+        if (ClipRecorder.encoderListOrNull() == null) {
             if (!codecDecisionWaiting) Log.i(TAG, "direct take waits for the encoder list: nothing prepared yet (#226)")
             codecDecisionWaiting = true
             return
@@ -1751,6 +1851,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private fun leaveDirect() {
         CameraController2.extra_is_direct = false
         CameraController2.extra_surface_live = true
+        ownDirectSurface = null
         publishPipelineSurface()
         val cc = cameraControllerOrNull() as? CameraController2 ?: return
         if (!sessionUsesPipeline() && photo.wantsVideoSession()) {
@@ -1766,6 +1867,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         CameraController2.extra_is_direct = true
         CameraController2.extra_surface_live = false
         CameraController2.extra_video_surface = surface
+        ownDirectSurface = surface
         val cc = cameraControllerOrNull() as? CameraController2 ?: return
         val t0 = SystemClock.uptimeMillis()
         val ok = cc.rebuildSessionForReelmark()
@@ -1828,13 +1930,15 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** The mode or a Photo setting that changes the session changed: the engine's session, the
      *  pipeline surface, the colour plan and the screen follow. [reopen]: the session must be
      *  rebuilt even if photo/video stays (RAW on or off, another picture size). */
-    internal fun modeChanged(reopen: Boolean) {
+    /** Whether the session last built has the Photo mode's RAW stream (CineAppInterface.getRawPref). */
+    @Volatile internal var rawInSession = false
+
+    internal fun modeChanged(reopenAsked: Boolean) {
+        // a drive or count that turns RAW off or on (#329) needs another session, as a format does
+        val reopen = reopenAsked || (photo.on && photo.format().raw != rawInSession)
         recorder.unprepare()
-        if (directNow && photo.on) {
-            directNow = false
-            CameraController2.extra_is_direct = false
-            CameraController2.extra_surface_live = true
-        }
+        // the Photo session never carries a direct take's (released) surface (#331)
+        if (photo.on) dropDirect("the Photo mode")
         LensLimits.clampToLens(currentLens)
         applyTint()
         publishPipelineSurface()
@@ -1908,6 +2012,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             showToast("The storage is full")   // no tiny clip that stops at once (#88)
             return
         }
+        // a direct take prepared for another way up is prepared again first (#334)
+        lastSpec?.takeIf { directNow && it.direct && TakeKind.directNeedsPrepare(it.rotation, directRotation(), false) }?.let {
+            Log.i(TAG, "press refused: the direct take is prepared again for how the phone is held now (#334)")
+            lastPressRefusal = "Turning the take: press again"
+            showToast("Turning the take: press again")
+            directTurnCheck()
+            return
+        }
         if (!directNow && !sessionUsesPipeline()) {
             // the camera session doesn't feed the recording pipeline (#33): a take would have
             // no picture and take seconds to give up
@@ -1960,7 +2072,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // the proxy carries the look on its own with "Look in proxy" (#212); only once it is on the GPU
         val proxyLut = hasProxy && plan.proxyLut && colour.lutUploaded()
         // the take keeps the shape it was prepared in, whichever way the phone turns meanwhile
-        recordingVertical = lastSpec?.let { it.height > it.width } ?: clipVertical()
+        // a direct take by its orientation tag: its frame is always the camera's landscape one (#333)
+        recordingVertical = lastSpec?.let { TakeKind.playsVertical(it.width, it.height, it.direct, it.rotation) } ?: clipVertical()
         recorder.start(pressUptime, nw, nh, recordRotation(), mirror, CineAppInterface.clipName(), plan.active, plan.recordLut, proxyLut)
     }
 
@@ -2722,7 +2835,18 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             else -> "Following how the phone is held"
         })
         clipShapeChanged()
+        directTurnCheck()
         refreshButtons()
+    }
+
+    /** A prepared direct take whose orientation tag no longer fits how the phone is held is
+     *  prepared again (#334: a turn to the other landscape side kept the old tag). */
+    private fun directTurnCheck() {
+        val s = lastSpec ?: return
+        if (!directNow || !s.direct || !TakeKind.directNeedsPrepare(s.rotation, directRotation(), isRecording)) return
+        Log.i(TAG, "direct take prepared again: its turn ${s.rotation} is now ${directRotation()} (#334)")
+        recorder.unprepare()
+        prepareRecorder()
     }
 
     /** The round buttons' looks: the rotate button's choice, hide or show, pause or go on. */
@@ -2887,7 +3011,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private fun slotUnchanged(m: ControlRules.CamMode): Boolean {
         val saved = runCatching { JSONObject(Prefs.str(slotKey(m))) }.getOrNull() ?: return false
         val now = slotSnapshot()
-        return ControlRules.SLOT_KEYS.all { saved.opt(it)?.toString() == now.opt(it)?.toString() }
+        return ControlRules.slotMatches(saved, now, ControlRules.SLOT_KEYS)   // as numbers (#342)
     }
 
     private fun slotSnapshot() = JSONObject().apply {
@@ -3035,7 +3159,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         steps += "video-tools" to { panel.close(); panel.toggleTool(T_TOOLS) }
         steps += "video-lut" to { panel.close(); panel.toggleTool(T_LUT) }
         steps += "video-recording" to { panel.close(); toggleRecording() }
-        steps += "video-stopped" to { if (isRecording) toggleRecording() }
+        // 0.5.3 (#339): during the take, the controls shown and the ISO panel open: the pause
+        // button stays clear of it sideways
+        steps += "video-recording-panel" to { if (cleanUi) toggleCleanUi(); panel.toggleCell(C_ISO) }
+        steps += "video-stopped" to { panel.close(); if (isRecording) toggleRecording() }
         steps += "slate" to { onToolTapped(T_SLATE) }
         steps += "media" to { slate?.hide(); showTab(TAB_MEDIA) }
         steps += "settings-video" to { showTab(TAB_SETTINGS); settings?.panelShown = SettingsScreen.Panel.VIDEO }
@@ -3196,9 +3323,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             val d = Theme.dp(1f)
             val w = fw.toFloat()
             val h = fh.toFloat()
-            val left = barInsets.left.toFloat()
+            // left-handed, the layout is worked out unmirrored and then flipped: the insets swap
+            // sides, so the tabs and the rail never sit under a cutout or the navigation bar (#345)
+            val (insetL, insetR) = ControlRules.layoutInsets(barInsets.left, barInsets.right, mirrorW > 0)
+            val left = insetL.toFloat()
             val top = barInsets.top.toFloat()
-            val right = w - barInsets.right
+            val right = w - insetR
             val bottom = h - barInsets.bottom
             if (!landscape) {
                 val tabH = 64 * d
@@ -3312,10 +3442,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 val bs = 40 * d
                 place(hideBtn, vl + 8 * d, vt + vh - botH - 12 * d - bs, vl + 8 * d + bs, vt + vh - botH - 12 * d, m)
                 place(rotateBtn, vl + 8 * d, vt + vh - botH - 20 * d - 2 * bs, vl + 8 * d + bs, vt + vh - botH - 20 * d - bs, m)
-                place(pauseBtn, colL - 10 * d - bs, midY - bs / 2, colL - 10 * d, midY + bs / 2, m)
                 // pickers: a column along the picture's right edge, between the readouts and meters
                 val panelW = minOf(176 * d, vw * 0.3f)
-                place(panel.view(), vl + vw - panelW - 4 * d, vt + topH + 6 * d, vl + vw - 4 * d, vt + vh - botH - 10 * d, m)
+                val panelL = vl + vw - panelW - 4 * d
+                place(panel.view(), panelL, vt + topH + 6 * d, vl + vw - 4 * d, vt + vh - botH - 10 * d, m)
+                // the pause button beside an open panel, never under it (#339)
+                val pauseR = ControlRules.pauseRight(colL - 10 * d, bs, panelL, vl + vw - 4 * d, panel.isOpen, 10 * d)
+                place(pauseBtn, pauseR - bs, midY - bs / 2, pauseR, midY + bs / 2, m)
                 placeWrap(toast, cx, vt + topH + 8 * d, m)
             }
             onboarding?.let { place(it.view(), 0f, 0f, w, h, m) }

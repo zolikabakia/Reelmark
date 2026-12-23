@@ -61,7 +61,8 @@ bash tools/phone-test.sh
 - When Reelmark opens, tap the button at the bottom of the permission list if it shows, then press
   Enter on Fedora once the camera picture is on screen.
 - Then leave the phone **unlocked, screen on, still** (on a table or tripod), pointed at something
-  with detail and normal light. The run takes about 15 minutes: the self-test, one take per lens,
+  with detail and normal light. The run takes about 25-30 minutes (run 3 took over 20 before the screen step, the longer HDR wait
+  and the release cold starts were added, #353): the self-test, one take per lens,
   every codec, the LUT modes, a take with the look in the proxy only (the clip stays RM Log, the
   proxy carries RM Rich; both files are pulled), stills in every format during takes, a 4K take,
   a take kept landscape while the phone is upright (`clip_shape landscape`), a 60 s take, and
@@ -78,9 +79,14 @@ bash tools/phone-test.sh
   with the main panels open into `screens/` in the archive. Since 0.5.2: with ffprobe installed,
   `checks.txt` says PASS or FAIL for what run 3 found: the `hevc10` clip really 10-bit
   (yuv420p10le), the `hlg` clip 10-bit with arib-std-b67 / bt2020, the slow-motion clips with about
-  as many frames as their rate captured in 4 s, the timelapse about 20 frames, and every 8-bit clip
-  not tagged BT.2020; an HDR photo may take up to 200 s; the cold starts are of the debug build and
-  then the release build, each with Reelmark's own start trace. Since 0.4.0 the takes follow how the phone is held: on a table (flat) they
+  as many frames as their rate captured in 4 s, the timelapse about 20 frames in about 0.8 s, and
+  every 8-bit clip not tagged BT.2020; an HDR photo may take up to 200 s; the cold starts are of the
+  debug build and then the release build (`reelmark-<version>.apk` from the same release), each
+  with Reelmark's own start trace. Since 0.5.3: a take the lens or encoder can't make as asked (no
+  240 fps, no 10-bit route) shows as SKIP with what it recorded, from the take's JSON
+  (`codec_recorded`, `capture_fps`), not FAIL; the phone's whole log is kept before the cold starts
+  (`logcat-full.txt`; `logcat-coldstart.txt` after them); and if the run stops early (Ctrl-C, the
+  cable pulled) the phone's auto-rotate and your Reelmark settings are still put back. Since 0.4.0 the takes follow how the phone is held: on a table (flat) they
   use the screen's orientation, and every take's JSON carries `clip_shape`, `level_roll` and
   `level_tilt`.
 - Near the end it asks you to work three controls by hand, because no script can judge them:
@@ -108,7 +114,7 @@ Send that `.tar.gz` file (or paste where it is if this chat can read it). It hol
 | `photo-*.json`, `photos/` | Each Photo-mode press's summary (drive, format, pictures saved, shutter lag, picture size) and the newest DNG, HDR and long exposure (0.5.0) |
 | `clips/*.ffprobe.txt` | Codec, profile, bit depth, frame rate and colour tags of each clip |
 | `clips/rec-proxy-look.proxy.ffprobe.txt`, `clips/rec-proxy-look*.frame.png` | The look-in-proxy take: the proxy's tags, and one frame of the clip (flat log) and of its proxy (with the look), with ffmpeg installed |
-| `checks.txt` | PASS / FAIL for the 10-bit, HLG, slow-motion, timelapse and 8-bit colour-tag checks (0.5.2, with ffprobe) |
+| `checks.txt` | PASS / FAIL / SKIP for the 10-bit, HLG, slow-motion, timelapse and 8-bit colour-tag checks (0.5.2, with ffprobe; SKIP since 0.5.3) |
 | `coldstart.txt`, `gfxinfo.txt` | Start-up times (debug, then release; each start with Reelmark's own trace) and frame timing |
 | `logcat-reelmark.txt`, `logcat-full.txt` | The phone's log of the run |
 | `by-hand.txt`, `controls-log.txt` | What you saw with the torch, AE lock and lens correction, and the matching log lines |

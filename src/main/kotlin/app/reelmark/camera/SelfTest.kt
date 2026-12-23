@@ -52,6 +52,9 @@ internal class SelfTest(private val a: CineActivity, private val path: String) {
                 Log.i(TAG, "Proxy turned on while it was being prepared (test, #236)")
             }
         }
+        // test hook (#334): the phone turned to another side 1 s before the press, as the
+        // orientation listener sees it; a direct take is prepared again for it
+        if (a.testTurnBeforePress >= 0) later(500) { a.turnForTest(a.testTurnBeforePress) }
         later(1500) {
             if (a.testProxyRace)
                 Log.i(TAG, "press with preparedProxy=${a.recorder.preparedProxy} (test, #236)")
@@ -134,11 +137,16 @@ internal class SelfTest(private val a: CineActivity, private val path: String) {
                                         .put("stills_failed", a.stills.failed - failedBefore)
                                         .put("still_format", Prefs.str(Prefs.STILL_FORMAT))
                                         .put("fps", Prefs.integer(Prefs.FPS))
+                                        // 0.5.3 (#349): what the take really recorded
+                                        .put("codec_recorded", a.recorder.lastStartedSpec?.let { (it.chosen ?: it.codec).key } ?: "")
+                                        .put("direct", a.recorder.lastStartedSpec?.direct == true)
+                                        .put("capture_fps", a.recorder.lastStartedSpec?.let { if (it.captureRate > 0) it.captureRate else it.fps.toDouble() } ?: 0.0)
                                         // 0.4.0: the clip's shape, and the level as the app read it
                                         .put("clip_shape", Prefs.str(Prefs.CLIP_SHAPE))
                                         .put("level_roll", a.levelNow()?.first ?: JSONObject.NULL)
                                         .put("level_tilt", a.levelNow()?.second ?: JSONObject.NULL)
                                 writeJson("$path.json", o)
+                                a.afterRecordTest(path)
                             } catch (e: Exception) {
                                 Log.e(TAG, "record test failed", e)
                             }

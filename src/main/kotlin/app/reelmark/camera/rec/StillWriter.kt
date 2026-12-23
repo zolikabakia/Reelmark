@@ -5,7 +5,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
-import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
@@ -25,7 +24,7 @@ object StillWriter {
 
     /** Hears how long each HEIC / AVIF encode took ([ms] for [pixels]), and whether it failed
      *  for slowness, so a format too slow on this phone can be greyed out (0.5.2). */
-    @Volatile var timing: ((format: Formats.Still, ms: Long, pixels: Long, tooSlow: Boolean) -> Unit)? = null
+    @Volatile var timing: ((format: Formats.Still, ms: Long, pixels: Long, tooSlow: Boolean, recording: Boolean) -> Unit)? = null
 
     /** Encodes [bmp] as [format]; null (and logged) if this phone can't. */
     fun encode(bmp: Bitmap, format: Formats.Still, quality: Int = 95, recording: Boolean = false): ByteArray? {
@@ -41,11 +40,11 @@ object StillWriter {
                 Formats.Still.DNG -> null   // from the engine's RAW capture, not a frame grab
             }.also {
                 if (it != null && (format == Formats.Still.HEIC || format == Formats.Still.AVIF))
-                    timing?.invoke(format, android.os.SystemClock.uptimeMillis() - t0, bmp.width.toLong() * bmp.height, false)
+                    timing?.invoke(format, android.os.SystemClock.uptimeMillis() - t0, bmp.width.toLong() * bmp.height, false, recording)
             }
         } catch (e: Throwable) {   // OutOfMemoryError too: a still never stops the app or a take (#176)
             Log.e(TAG, "${format.title} encoding failed", e)
-            if (e is TooSlow) timing?.invoke(format, android.os.SystemClock.uptimeMillis() - t0, bmp.width.toLong() * bmp.height, true)
+            if (e is TooSlow) timing?.invoke(format, android.os.SystemClock.uptimeMillis() - t0, bmp.width.toLong() * bmp.height, true, recording)
             null
         }
     }
@@ -60,7 +59,7 @@ object StillWriter {
     private class HeifEncoder(val info: MediaCodecInfo, val mime: String, val imageCodec: Boolean, val whole: Boolean)
 
     private fun heifEncoder(codecMime: String, imageMime: String, w: Int, h: Int): HeifEncoder? {
-        val all = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { it.isEncoder }
+        val all = ClipRecorder.warmCodecs()   // built once for the app, not at every still (#340)
         fun takes(i: MediaCodecInfo, m: String) = i.supportedTypes.any { it.equals(m, true) }
         if (imageMime == Formats.MIME_HEIC)
             all.firstOrNull { takes(it, Formats.MIME_HEIC) }?.let { return HeifEncoder(it, Formats.MIME_HEIC, true, true) }

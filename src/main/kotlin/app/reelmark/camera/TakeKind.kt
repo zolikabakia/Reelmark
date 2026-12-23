@@ -90,6 +90,36 @@ object TakeKind {
     fun recorderCaptureRate(captureRate: Double, fps: Int): Double =
             if (captureRate <= 0 || captureRate < fps - 0.01) fps.toDouble() else captureRate
 
+    /** Whether the camera may keep its extra output (#331, #332): the pipeline's own surface while
+     *  a video session wants it, or this screen's direct take's encoder surface while that take is
+     *  prepared; anything else (a released recorder's surface, or any surface in the Photo mode)
+     *  is let go. Pure; unit-tested. */
+    fun keepsExtraSurface(isPipeline: Boolean, isOwnDirect: Boolean, directPrepared: Boolean, videoSession: Boolean): Boolean =
+            videoSession && (isPipeline || (isOwnDirect && directPrepared))
+
+    /** The rate an encoder must take for a take (#346): slow motion is fed its capture rate (240),
+     *  not the 30 it plays at. Pure; unit-tested. */
+    fun encoderFps(fps: Int, captureRate: Double): Int = maxOf(fps, kotlin.math.ceil(captureRate).toInt())
+
+    /** Whether a take's clip plays vertical (#333): a pipeline clip by its size, a direct take
+     *  (always the camera's landscape frame) by its orientation tag. Pure; unit-tested. */
+    fun playsVertical(width: Int, height: Int, direct: Boolean, rotation: Int): Boolean =
+            if (direct) ((rotation % 360) + 360) % 180 == 90 else height > width
+
+    /** A prepared direct take whose orientation tag no longer matches how the phone is held must
+     *  be prepared again before it records (#334: turned to the other landscape side it played
+     *  upside down). Pure; unit-tested. */
+    fun directNeedsPrepare(preparedRotation: Int, nowRotation: Int, recording: Boolean): Boolean =
+            !recording && ((preparedRotation - nowRotation) % 360 + 360) % 360 != 0
+
+    /** Why the Still tool takes no still now (#335), or null: while takes go straight from the
+     *  camera, or the session doesn't feed the pipeline, its last frame would be old or black. */
+    fun stillRefusal(direct: Boolean, sessionFeedsPipeline: Boolean): String? = when {
+        direct -> "No stills with takes straight from the camera"
+        !sessionFeedsPipeline -> "No still: the picture isn't reaching the pipeline yet"
+        else -> null
+    }
+
     /** A timelapse's frame interval in ns for [captureRate] below [fps] (0 = not a timelapse). */
     fun lapseIntervalNs(captureRate: Double, fps: Int): Long =
             if (captureRate > 0 && captureRate < fps - 0.01) (1e9 / captureRate).toLong() else 0L

@@ -55,10 +55,14 @@ gradlew assembleRelease      (shrunk with R8, signed with the debug key for test
 Outputs: `build/outputs/apk/debug/reelmark-debug.apk`, `build/outputs/apk/release/reelmark-release.apk`.
 The app needs Android 11 (API 30) or newer.
 
+Commits to this repository use the person's GitHub noreply address, not a personal email
+(#352, set for future commits on 2026-12-23; the history already published is left as it is, the
+person's decision as with #303). Don't change the repository's git config.
+
 ## Tests and checks
 
 ```
-gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 214): clip notes (incl. the move out of the
+gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 223): clip notes (incl. the move out of the
                             settings file and one save per burst), presets and lens limits, frame
                             watch, audio meter (incl. who releases the microphone), orientation,
                             lens rules (frame rates, correction, listing, LEGACY stream cap),
@@ -163,6 +167,12 @@ too), `start`, `stop`, `top`, `sh`. `tools/step.py` does one tap + screenshot + 
 `tools/options.py` opens each row of a settings list; `tools/crop.py` stacks the same region of
 several screenshots for comparison. Screenshots are full device resolution (2160x3840).
 
+- 0.5.3 test extras (debug builds): `--ez then_photo true` (a record test, then the Photo mode and
+  one JPEG in the same process, #331; its summary is `<name>_photo.json`), `--ei turn_before_press
+  <deg>` (a record test: the phone taken as turned to that side 1 s before the press, #334),
+  `--ez no_raw true` (the lens counts as giving no RAW, #330), `--ez stack_fail true` (the long
+  exposure's read-back fails, #344). The record test's JSON also gives `codec_recorded`, `direct`
+  and `capture_fps` (#349); the screen tour has 18 screens (a take with the ISO panel open, #339).
 - `--es bench hdr|heic|avif` (0.5.2, any launch of a debug build): times work that was too slow on
   the test phone, at its picture sizes, and saves nothing: `hdr` fuses four 4624x3472 frames as the
   Photo mode's HDR does, `heic` and `avif` encode a 4032x2268 and a 1920x1080 picture; the times are

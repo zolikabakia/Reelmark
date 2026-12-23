@@ -317,7 +317,9 @@ object Prefs {
         val presets = str(PRESETS)
         val all = sp.all
         val blocked = all.filter { (k, v) -> k.startsWith("blocked_") && v is Boolean }
-        val slate = all.filterKeys { it in SLATE_KEPT }
+        // the slate, and what the app knows rather than chose (#343): which shipped presets were
+        // added (so deleted ones stay deleted), the settings' version and the HEIC/AVIF figures
+        val slate = all.filterKeys { it in SLATE_KEPT || resetKeeps(it) }
         val ed = sp.edit().clear().putBoolean(ONBOARDED, onboarded).putString(PRESETS, presets)
         for ((k, v) in blocked)
             ed.putBoolean(k, v as Boolean)
@@ -331,4 +333,8 @@ object Prefs {
             }
         ed.apply()
     }
+
+    /** Keys Settings > Reset leaves alone besides the slate's (#343). Pure; unit-tested. */
+    fun resetKeeps(key: String): Boolean = key == SHIPPED_PRESETS || key == MIGRATED || key.startsWith("still_ms_mp_") ||
+            key == "still_speed_version"
 }

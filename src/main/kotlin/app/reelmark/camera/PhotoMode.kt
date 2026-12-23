@@ -45,7 +45,30 @@ internal class PhotoMode(private val a: CineActivity) {
 
     val on get() = ModeSettings.current() == ModeSettings.Mode.PHOTO
     fun drive() = PhotoRules.Drive.of(Prefs.str(Prefs.PHOTO_DRIVE))
-    fun format() = PhotoRules.Format.of(Prefs.str(Prefs.PHOTO_FORMAT))
+    /** The format chosen in the panel or Settings. */
+    fun chosenFormat() = PhotoRules.Format.of(Prefs.str(Prefs.PHOTO_FORMAT))
+
+    /** What a press really saves on this lens and drive (#329, #330). */
+    fun effective(): RawRules.Effective {
+        val caps = a.currentLens?.caps
+        val count = when (drive()) {
+            PhotoRules.Drive.BURST -> Prefs.integer(Prefs.BURST_N)
+            PhotoRules.Drive.BRACKET, PhotoRules.Drive.HDR -> bracketCount()
+            else -> 1
+        }
+        return RawRules.effectiveFormat(chosenFormat(), caps?.raw == true && !noRawForTest, drive(), count, maxRawImages())
+    }
+
+    /** Debug builds' test hook (no_raw): the lens counts as giving no RAW (#330; every emulator lens has RAW). */
+    @Volatile var noRawForTest = false
+
+    /** The RAW reader's size for the lens in use (#329). */
+    fun maxRawImages(): Int = RawRules.maxRawImages(a.currentLens?.caps?.rawSizes?.maxOfOrNull { it[0].toLong() * it[1] } ?: 0L)
+
+    fun format() = effective().format
+
+    /** The last note said about the saved format, so it is said once until it changes. */
+    private var formatNote: String? = null
     fun aspect() = PhotoRules.Aspect.of(Prefs.str(Prefs.PHOTO_ASPECT))
     fun longKind() = PhotoRules.LongKind.of(Prefs.str(Prefs.LONG_KIND))
 
@@ -176,7 +199,13 @@ internal class PhotoMode(private val a: CineActivity) {
         lastPressToCapture = -1
         lastPressToPicture = -1
         intervalCapturing = true
-        Log.i(TAG, "photo: ${drive().title}, ${format().title}, ${aspect().title}")
+        val eff = effective()
+        if (eff.note != formatNote) {
+            formatNote = eff.note
+            eff.note?.let { a.showToast(it); Log.i(TAG, "photo: $it") }
+        }
+        Log.i(TAG, "photo: ${drive().title}, ${eff.format.title}" + (if (eff.format != chosenFormat()) " (${chosenFormat().title} chosen)" else "") +
+                ", ${aspect().title}")
         a.preview.takePicturePressed(false, false)
     }
 
@@ -364,6 +393,9 @@ internal class PhotoMode(private val a: CineActivity) {
     }
 
     /** Ends the stack and saves it (as JPEG for the RAW formats: a stack has no RAW). */
+    /** Debug builds' test hook (stack_fail): the long exposure's read-back gives nothing (#344). */
+    @Volatile var stackFailForTest = false
+
     fun finishStack() {
         val pl = a.pipelineOrNull() ?: return cancel()
         a.ui.removeCallbacks(stackTimeUp)
@@ -380,8 +412,17 @@ internal class PhotoMode(private val a: CineActivity) {
         Log.i(TAG, "long exposure: $frames frames in ${"%.1f".format(java.util.Locale.US, secs)} s (${longKind().short}), " +
                 "half-float ${pl.stackHalfFloat}")
         save("long exposure ($frames frames)") {
-            val b = pl.grabStack() ?: return@save null
-            a.ui.post { a.colour.showStack(false) }
+            // the live picture comes back whatever the read-back gives (#344: a failed one left the
+            // frozen stack over the picture)
+            val b = try {
+                if (stackFailForTest) null else pl.grabStack()
+            } finally {
+                a.ui.post { a.colour.showStack(false) }
+            }
+            if (b == null) {
+                Log.w(TAG, "long exposure: the stack couldn't be read back; the live picture is back (#344)")
+                return@save null
+            }
             val up = if (turn == 0) b else Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(turn.toFloat()) }, true)
                     .also { if (it !== b) b.recycle() }
             PhotoSaver.saveBitmap(a, PhotoSaver.uprightCrop(up, 0, asp), n, still, quality())
@@ -411,6 +452,7 @@ internal class PhotoMode(private val a: CineActivity) {
             o.put("mode", "photo")
             o.put("drive", drive().key)
             o.put("format", format().key)
+            o.put("format_chosen", chosenFormat().key)
             o.put("aspect", aspect().key)
             o.put("timer_s", Prefs.integer(Prefs.PHOTO_TIMER))
             o.put("saved", saved - before)

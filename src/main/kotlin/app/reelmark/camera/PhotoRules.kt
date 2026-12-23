@@ -167,6 +167,50 @@ object PhotoRules {
     fun intervalGoesOn(taken: Int, count: Int) = count <= 0 || taken < count
 }
 
+/** RAW in the Photo mode (0.5.3, review cycle 14). Pure; unit-tested. */
+object RawRules {
+    /** RAW frames the camera may hold open at once (#329): the engine's RAW reader held 2, and a
+     *  bracket keeps every RAW frame open until the last arrives, so the third crashed the app. The
+     *  reader is sized from the lens's largest RAW picture ([rawPixels], 16-bit) within [budget]
+     *  bytes of buffers: 2 to 8. */
+    fun maxRawImages(rawPixels: Long, budget: Long = 256L shl 20): Int =
+            if (rawPixels <= 0) 2 else (budget / (rawPixels * 2)).toInt().coerceIn(2, 8)
+
+    /** What a press really saves, and why when it isn't what was chosen. */
+    data class Effective(val format: PhotoRules.Format, val note: String?)
+
+    /** The format a press saves (#329, #330): [chosen] where the lens gives RAW ([lensRaw]) and the
+     *  drive's pictures in a row ([count]) fit the RAW reader ([maxRaw]); a lens without RAW, or a
+     *  burst or bracket longer than that, saves JPEG with a note; an HDR is fused from the JPEGs,
+     *  so it asks for no RAW stream. */
+    fun effectiveFormat(chosen: PhotoRules.Format, lensRaw: Boolean, drive: PhotoRules.Drive, count: Int, maxRaw: Int): Effective = when {
+        !chosen.raw -> Effective(chosen, null)
+        !lensRaw -> Effective(PhotoRules.Format.JPEG, "This lens gives no RAW: saving JPEG")
+        drive == PhotoRules.Drive.HDR -> Effective(PhotoRules.Format.JPEG, null)
+        (drive == PhotoRules.Drive.BURST || drive == PhotoRules.Drive.BRACKET) && count > maxRaw ->
+            Effective(PhotoRules.Format.JPEG, "RAW takes at most $maxRaw pictures in a row here: saving JPEG")
+        else -> Effective(chosen, null)
+    }
+
+    /** Why [f] can't be chosen as the Photo format here ("" if it can, #338): RAW without a RAW lens,
+     *  or a still format this phone can't write ([stillWhy], from Formats.stills). */
+    fun formatWhy(f: PhotoRules.Format, lensRaw: Boolean, stillWhy: (String) -> String): String = when {
+        f.raw && !lensRaw -> "this lens gives no RAW"
+        else -> f.still?.takeIf { it != Formats.Still.JPEG }?.let { stillWhy(it.key) } ?: ""
+    }
+
+    /** The Photo format choices, each greyed with its reason where this phone or lens can't
+     *  write it (#338): the same rule for Settings and the Format chips. [stills]: Formats.stills
+     *  for this phone (with StillSpeed's figures). */
+    fun photoFormatOptions(lensRaw: Boolean, stills: List<Formats.Option>): List<Formats.Option> {
+        val by = stills.associateBy { it.key }
+        return PhotoRules.Format.entries.map { f ->
+            val why = formatWhy(f, lensRaw) { k -> by[k]?.takeIf { !it.available }?.why ?: "" }
+            Formats.Option(f.key, f.title, why.isEmpty(), why)
+        }
+    }
+}
+
 /** How an HDR picture is fused (0.5.2, real-phone run 3: a 16 MP 4-frame HDR hadn't finished
  *  after 60 s). Pure; unit-tested. */
 object HdrRules {

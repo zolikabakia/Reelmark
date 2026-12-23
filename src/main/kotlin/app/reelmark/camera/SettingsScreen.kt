@@ -432,6 +432,12 @@ internal class SettingsScreen(private val a: CineActivity) {
             }
             Prefs.STILL_FORMAT -> return options(item, Formats.stills(ClipRecorder.encoderList(), Build.VERSION.SDK_INT,
                     a.currentLens?.caps?.raw == true, JxlNative.loaded, StillSpeed.map()))
+            // the Photo format: only what this phone and lens can write, the rest greyed with the reason (#338)
+            Prefs.PHOTO_FORMAT -> {
+                val raw = a.currentLens?.caps?.raw == true
+                return options(item, RawRules.photoFormatOptions(raw, Formats.stills(ClipRecorder.encoderList(), Build.VERSION.SDK_INT,
+                        raw, JxlNative.loaded, StillSpeed.map())))
+            }
             Prefs.COLOUR_MODE -> {
                 // with HLG only "No LUT" can be chosen, and the others say why (#164)
                 item.enabled = null

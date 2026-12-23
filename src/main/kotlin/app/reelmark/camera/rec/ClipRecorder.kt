@@ -193,6 +193,12 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         }
     }
 
+    /** What the last take that started really recorded (its codec as chosen, direct or not, its
+     *  capture rate): the record test reports it, so phone-test can tell a clip the phone can't make
+     *  by design from a failure (#349). */
+    @Volatile var lastStartedSpec: Spec? = null
+        private set
+
     /** The take is paused (0.5.1): one clip, its recorders paused together, the time left out. */
     @Volatile var isPaused = false
         private set
@@ -372,6 +378,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             startedWithProxy = s.ptarget != null
             s.uri?.let { s.parts += it }
             recording = s
+            lastStartedSpec = s.spec
             isRecording = true
             startUptime = SystemClock.uptimeMillis()
             isPaused = false
@@ -411,6 +418,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         pausedTotal = 0
         pendingName = clipName
         val ms = startUptime - pressUptime
+        lastStartedSpec = s.spec
         Log.i(TAG, "direct take started ${s.spec}")
         ui.post { listener.onStarted(ms) }
     }
@@ -1310,10 +1318,13 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         /** What a direct take of [s] records (0.5.2): the lens's own 10-bit and HLG10 output and the
          *  encoders decide, not the GPU. */
         internal fun directCodec(s: Spec): Formats.VideoCodec? =
-                Formats.chooseDirect(s.codec, encoderList(), Build.VERSION.SDK_INT, s.width, s.height, s.fps, s.hlgCamera, s.tenBitCamera)
+                Formats.chooseDirect(s.codec, encoderList(), Build.VERSION.SDK_INT, s.width, s.height, encoderFps(s), s.hlgCamera, s.tenBitCamera)
 
         private fun whyDirect(s: Spec, c: Formats.VideoCodec) =
-                Formats.whyDirect(c, encoderList(), Build.VERSION.SDK_INT, s.width, s.height, s.fps, s.hlgCamera, s.tenBitCamera)
+                Formats.whyDirect(c, encoderList(), Build.VERSION.SDK_INT, s.width, s.height, encoderFps(s), s.hlgCamera, s.tenBitCamera)
+
+        /** The rate the encoder is really fed: slow motion's capture rate, not its playback rate (#346). */
+        private fun encoderFps(s: Spec) = app.reelmark.camera.TakeKind.encoderFps(s.fps, s.captureRate)
 
         private fun hlgLens(s: Spec) = s.codec == Formats.VideoCodec.HDR_HLG &&
                 net.sourceforge.opencamera.cameracontroller.CameraController2.last_session_dynamic_range == 2L && hlgProfile(s.cameraId) != null

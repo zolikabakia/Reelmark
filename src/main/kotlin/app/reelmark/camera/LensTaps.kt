@@ -13,8 +13,10 @@ internal class LensTaps<L : Any> {
     /** The whole decision for a tap on [lens], in selectLens's order (#207): nothing during a
      *  take; a tap on the lens already chosen ([current], perhaps still opening) cancels any tap
      *  waiting, so the last tap wins; otherwise open now, or wait while a camera is [opening]. */
-    fun select(lens: L, current: L?, opening: Boolean, recording: Boolean): Action {
-        if (recording) return Action.NOTHING
+    fun select(lens: L, current: L?, opening: Boolean, recording: Boolean, capturing: Boolean = false): Action {
+        // during a take, or a Photo capture, long exposure, interval run or DNG still, the open
+        // camera can't change: the app's lens doesn't either (#336)
+        if (recording || capturing) return Action.NOTHING
         if (lens == current) {
             waiting = null
             return Action.NOTHING

@@ -150,7 +150,10 @@ rec() {  # name lens hold_ms [extras...]: one take with the given settings
   local run="${name}_$(date +%s)"
   echo "   $name (lens $lens) $*" | tee -a "$LOG"
   adb shell am force-stop $PKG
-  adb shell am start -n $PKG/.CineActivity --es record_test "$run" --ei lens "$lens" --el hold_ms "$hold" "${BASE[@]}" "$@" >/dev/null
+  # takes on the main lens also pass main_lens (0.3.0 and later), so the app's own rule picks the
+  # lens even if the lens list missed it (#248); older APKs go by the index
+  local mx=(); [ -n "${ON_MAIN:-}" ] && [ "$lens" = "$MAIN" ] && mx=(--ez main_lens true)
+  adb shell am start -n $PKG/.CineActivity --es record_test "$run" --ei lens "$lens" "${mx[@]}" --el hold_ms "$hold" "${BASE[@]}" "$@" >/dev/null
   if run_wait "$run" $(( 45 + hold / 1000 )); then
     mv "$OUT/$run.json" "$OUT/rec-$name.json"
     adb pull "$FILES/$run.png" "$OUT/rec-$name.png" >/dev/null 2>&1
@@ -189,7 +192,8 @@ for i in "${!names[@]}"; do
   d=$(( mm > 26 ? mm - 26 : 26 - mm ))
   if [ "$d" -lt "$best" ]; then best=$d; MAIN=$i; fi
 done
-echo "   main lens: index $MAIN (${names[$MAIN]:-unknown})" | tee -a "$LOG"
+echo "   main lens: index $MAIN (${names[$MAIN]:-unknown}); the app's own choice is logged as 'main lens for the test'" | tee -a "$LOG"
+ON_MAIN=1
 echo "   $LENSES lenses${failed:+ (no result for lens index$failed)}" | tee -a "$LOG"
 
 say "Codecs and colour on the main lens (each 4 s)"
@@ -219,7 +223,7 @@ rec long60 "$MAIN" 60000 --es codec hevc --es colour_mode none --ez proxy false
 # ---- 6. controls only a person can work (#221) -------------------------------------------------
 say "Torch, AE lock and lens correction (by hand, about 1 minute)"
 adb shell am force-stop $PKG
-adb shell am start -n $PKG/.CineActivity --es record_test "manual_$(date +%s)" --ei lens "$MAIN" --el hold_ms 500 "${BASE[@]}" >/dev/null
+adb shell am start -n $PKG/.CineActivity --es record_test "manual_$(date +%s)" --ei lens "$MAIN" --ez main_lens true --el hold_ms 500 "${BASE[@]}" >/dev/null
 sleep 12
 adb shell am force-stop $PKG
 adb shell am start -n $PKG/.CineActivity >/dev/null
@@ -236,7 +240,7 @@ echo "by hand: $seen_by_hand" | tee "$OUT/by-hand.txt"
 
 # put Reelmark's settings back to its defaults
 adb shell am force-stop $PKG
-adb shell am start -n $PKG/.CineActivity --es record_test "reset_$(date +%s)" --ei lens "$MAIN" --el hold_ms 500 "${BASE[@]}" >/dev/null
+adb shell am start -n $PKG/.CineActivity --es record_test "reset_$(date +%s)" --ei lens "$MAIN" --ez main_lens true --el hold_ms 500 "${BASE[@]}" >/dev/null
 sleep 15
 
 # ---- 7. speed -----------------------------------------------------------------------------------

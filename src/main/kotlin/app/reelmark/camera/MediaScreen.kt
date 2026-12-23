@@ -451,7 +451,7 @@ internal class MediaScreen(private val a: CineActivity) {
 
         override fun onMeasure(w: Int, h: Int) {
             val tw = MeasureSpec.getSize(w)
-            setMeasuredDimension(tw, (tw * 9f / 16f + Theme.dp(52f)).toInt())
+            setMeasuredDimension(tw, (tw * 9f / 16f + Theme.dp(70f)).toInt())   // name, details, colour (#212)
         }
 
         override fun onDraw(c: Canvas) {
@@ -488,6 +488,13 @@ internal class MediaScreen(private val a: CineActivity) {
                     (if (s != null) "  " + SlateScreen.describeClip(s) else "")
             while (meta.measureText(m) > w - Theme.dp(12f) && m.length > 4) m = m.dropLast(1)
             c.drawText(m, Theme.dp(8f), th + Theme.dp(40f), meta)
+            // the take's colour on a line of its own, so it isn't cut off: what the clip and the
+            // proxy carry (#212)
+            var note = SlateScreen.colourNote(s)
+            if (note.isNotEmpty()) {
+                while (meta.measureText(note) > w - Theme.dp(12f) && note.length > 4) note = note.dropLast(1)
+                c.drawText(note, Theme.dp(8f), th + Theme.dp(58f), meta)
+            }
             if (s != null && s.optBoolean("good"))
                 c.drawText("★", w - Theme.dp(22f), th + Theme.dp(21f), star)
             if (selecting) {

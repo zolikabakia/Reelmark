@@ -195,9 +195,10 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
     // ---- recording ----
 
     /** Start recording now. [rotation] / [mirror] as in [FramePipeline.mapping]; [colour]: the clip
-     *  goes through the colour pipeline (RM Log), [lut]: with the LUT baked in. */
+     *  goes through the colour pipeline (RM Log), [lut]: with the LUT baked in; [proxyLut]: the
+     *  proxy with the LUT baked in, which can differ from the clip ("Look in proxy", #212). */
     fun start(pressUptime: Long, naturalW: Int, naturalH: Int, rotation: Int, mirror: Boolean, clipName: String,
-              colour: Boolean = false, lut: Boolean = false) {
+              colour: Boolean = false, lut: Boolean = false, proxyLut: Boolean = lut) {
         h.post {
             if (isRecording)
                 return@post
@@ -214,10 +215,16 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             val tex = FramePipeline.mapping(naturalW, naturalH, rotation, mirror, s.spec.width, s.spec.height)
             target.tex = tex
             target.onFirstFrame = { listener.onFirstFrame(SystemClock.uptimeMillis() - pressUptime) }
-            for (t in listOfNotNull(target, s.ptarget)) {
-                t.colour = colour
-                t.applyLut = lut
+            // the clip and the proxy each get their own LUT flag: with "Look in proxy" the clip
+            // stays RM Log while the proxy carries the look (#212)
+            target.colour = colour
+            target.applyLut = lut
+            s.ptarget?.let {
+                it.colour = colour
+                it.applyLut = proxyLut
             }
+            if (s.ptarget != null && proxyLut != lut)
+                Log.i(TAG, "proxy ${if (proxyLut) "with" else "without"} the look, clip ${if (lut) "with" else "without"} (#212)")
             s.ptarget?.tex = tex
             try {
                 check(!testFailStart) { "start failure requested for a test" }

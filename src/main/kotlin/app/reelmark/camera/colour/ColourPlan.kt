@@ -11,7 +11,9 @@ package app.reelmark.camera.colour
  *  RM Log comes from the camera itself where it takes a contrast curve ([Source.CURVE]: the curve
  *  is RM Log, the GPU does nothing to it); otherwise the GPU converts the camera's standard
  *  picture ([Source.STANDARD], taken as sRGB) or its HLG output ([Source.HLG]) to RM Log. */
-data class ColourPlan(val mode: Mode, val lutId: String?, val interp: Lut.Interp, val measureLook: Boolean, val source: Source) {
+data class ColourPlan(val mode: Mode, val lutId: String?, val interp: Lut.Interp, val measureLook: Boolean, val source: Source,
+                      /** "Look in proxy": with the log in the clip, the proxy carries the look (#212). */
+                      val lookInProxy: Boolean = true) {
     enum class Mode(val key: String) {
         NONE("none"), LOOK("look"), LOG("log");
 
@@ -43,6 +45,21 @@ data class ColourPlan(val mode: Mode, val lutId: String?, val interp: Lut.Interp
 
     /** The clip carries the LUT. */
     val recordLut get() = mode == Mode.LOOK && lutId != null
+
+    /** The proxy carries the LUT (#212): always with the look in the clip (the proxy is the same
+     *  picture), and with the log in the clip when "Look in proxy" is on, as cinema cameras do: the
+     *  clip keeps RM Log for grading while editors and clients see the look. */
+    val proxyLut get() = recordLut || (mode == Mode.LOG && lutId != null && lookInProxy)
+
+    /** The take needs the LUT on the GPU from its first frame: for the clip, or for a proxy
+     *  ([proxy]: one is recorded) that carries it (#160, #212). */
+    fun lutAtPress(proxy: Boolean) = recordLut || (proxy && proxyLut)
+
+    /** The take's colour note, the proxy included (#212): "Clip: RM Log; proxy: look RM Rich" when
+     *  only the proxy carries the look; otherwise as [describe]. */
+    fun describe(lutTitle: String?, proxy: Boolean): String =
+            if (proxy && mode == Mode.LOG && proxyLut && lutTitle != null) "Clip: RM Log; proxy: look $lutTitle"
+            else describe(lutTitle)
 
     /** What the analysis copy (histogram, zebra, peaking, false colour) needs done on the CPU:
      *  the same conversion, and the LUT too when the look is measured. */

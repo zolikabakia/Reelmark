@@ -8,15 +8,27 @@ maker's or other company's curve or LUT is copied, imitated or named.
 
 Set in the **LUT** tool on the camera screen (live) or in Settings > Colour.
 
-| Choice | The clip | The screen | Monitoring tools measure |
-|---|---|---|---|
-| No LUT | the camera's picture (as before) | the camera's picture | the camera's picture |
-| Look in clip ("Look recorded") | RM Log through the LUT | the same | the look (Settings: or the log) |
-| Log in clip ("Log recorded, look on screen") | RM Log | RM Log through the LUT | the look or the log (Settings) |
+| Choice | The clip | The proxy | The screen | Monitoring tools measure |
+|---|---|---|---|---|
+| No LUT | the camera's picture (as before) | the same | the camera's picture | the camera's picture |
+| Look in clip ("Look recorded") | RM Log through the LUT | the same | the same | the look (Settings: or the log) |
+| Log in clip ("Log recorded, look on screen") | RM Log | through the LUT with **Look in proxy** (on by default), else RM Log | RM Log through the LUT | the look or the log (Settings) |
+
+**Look in proxy (#212).** As cinema cameras do, the full clip keeps RM Log for grading while the
+small proxy copy carries the look, so editors and clients see it at once. It is a switch in
+Settings > Colour ("Look in proxy") and a chip in the LUT tool ("Look in proxy", shown with "Log
+in clip" when the proxy is on). It only matters with "Log in clip" and the proxy on: with "Look in
+clip" the proxy has the look anyway, with No LUT there is no look, and HLG clips (and so their
+proxies) take no look at all (#164). Tapping the Settings switch while it has no effect says why.
+A take with a proxy that carries the look waits for the LUT like a "Look in clip" take (#160);
+the proxy's colour program is among those the warm-up compiles (#189). On a 10-bit pipeline the
+proxy is HEVC 10-bit (#199), so the look is baked in from the 10-bit LUT texture (#177); where no
+encoder takes a 10-bit proxy, the take records without one and says so.
 
 The choice, the LUT's name and how it was used are stored in each clip's notes at the press and
-shown in Media ("Look: RM Rich", "RM Log (on screen: RM Log to Rec.709)"). While recording, the
-LUT panel is locked: every file of a take keeps its press-time colour.
+shown in Media on a line of their own ("Look: RM Rich", "RM Log (on screen: RM Log to
+Rec.709)", "Clip: RM Log; proxy: look RM Rich"; the notes also keep `proxy_lut`). While
+recording, the LUT panel is locked: every file of a take keeps its press-time colour.
 
 **A take only starts with its look (#160).** LUTs are read and packed on a background thread and
 uploaded to the GPU after; only the result for the LUT chosen *now* is used (a slow load of an

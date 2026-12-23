@@ -98,6 +98,28 @@ pull_clip() {  # name: copy the clip a record test made and describe it with ffp
   fi
 }
 
+pull_proxy() {  # name: copy the proxy of the take rec-<name> made (Movies/Reelmark/Proxy/<clip>_proxy.mp4)
+  local name=$1 uri path proxy
+  uri=$(grep -o '"clip": *"[^"]*"' "$OUT/$name.json" 2>/dev/null | sed 's/.*"\(content[^"]*\)"/\1/; s#\\/#/#g')
+  [ -n "$uri" ] || return 0
+  path=$(adb shell content query --uri "$uri" --projection _data 2>/dev/null | sed -n 's/.*_data=\(.*\)$/\1/p' | tr -d '\r')
+  [ -n "$path" ] || return 0
+  proxy="$(dirname "$path")/Proxy/$(basename "$path" .mp4)_proxy.mp4"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do   # the proxy is finished a moment after the clip
+    adb shell ls "$proxy" >/dev/null 2>&1 && break
+    sleep 1
+  done
+  adb pull "$proxy" "$OUT/clips/$name.proxy.mp4" >/dev/null 2>&1 || { echo "   (no proxy file for $name)" | tee -a "$LOG"; return 0; }
+  if command -v ffprobe >/dev/null; then
+    ffprobe -v error -show_entries stream=codec_name,profile,width,height,pix_fmt,color_transfer,color_primaries:format=duration \
+      -of default=noprint_wrappers=1 "$OUT/clips/$name.proxy.mp4" > "$OUT/clips/$name.proxy.ffprobe.txt" 2>&1
+  fi
+  if command -v ffmpeg >/dev/null; then   # one frame of each, to compare the clip (log) with the proxy (look)
+    ffmpeg -v error -ss 2 -i "$OUT/clips/$name.mp4" -frames:v 1 -y "$OUT/clips/$name.frame.png" 2>>"$LOG"
+    ffmpeg -v error -ss 2 -i "$OUT/clips/$name.proxy.mp4" -frames:v 1 -y "$OUT/clips/$name.proxy.frame.png" 2>>"$LOG"
+  fi
+}
+
 rec() {  # name lens hold_ms [extras...]: one take with the given settings
   local name=$1 lens=$2 hold=$3; shift 3
   local run="${name}_$(date +%s)"
@@ -133,6 +155,9 @@ rec log-look    0 4000 --es codec hevc --es colour_mode log --es lut b:rm709
 rec look        0 4000 --es codec hevc --es colour_mode look --es lut b:rm709
 rec look-hevc10 0 4000 --es codec hevc10 --es colour_mode look --es lut b:rm709
 rec proxy       0 4000 --es codec hevc --es colour_mode none --ez proxy true
+# the look in the proxy only (#212): the clip stays RM Log, the proxy carries RM Rich
+rec proxy-look  0 6000 --es codec hevc --es colour_mode log --es lut b:rmrich --ez proxy true --ez look_in_proxy true
+pull_proxy rec-proxy-look
 rec fps60       0 4000 --es codec hevc --es colour_mode none --ei fps 60
 rec vertical    0 4000 --es codec hevc --es colour_mode none --ez vertical true
 

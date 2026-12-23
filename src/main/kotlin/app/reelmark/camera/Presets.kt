@@ -9,9 +9,10 @@ internal object Presets {
     val KEYS = listOf(Prefs.FPS, Prefs.SHUTTER_AUTO, Prefs.EXPOSURE_NS, Prefs.ISO_AUTO, Prefs.ISO,
             Prefs.WB_AUTO, Prefs.WB_K, Prefs.TINT, Prefs.CODEC, Prefs.QUALITY, Prefs.COLOR, Prefs.SHUTTER_ANGLE,
             Prefs.ANTIFLICKER, Prefs.AUDIO_SRC, Prefs.CHANNELS, Prefs.SAMPLE_RATE, Prefs.METER,
-            Prefs.COLOUR_MODE, Prefs.LUT, Prefs.LUT_INTERP, Prefs.LUT_MEASURE, Prefs.BITRATE, Prefs.STILL_FORMAT,
+            Prefs.COLOUR_MODE, Prefs.LUT, Prefs.LUT_INTERP, Prefs.LUT_MEASURE, Prefs.LOOK_IN_PROXY,
+            Prefs.BITRATE, Prefs.STILL_FORMAT,
             Prefs.NOISE_MODE, Prefs.EDGE_MODE, Prefs.OIS_MODE, Prefs.ABERRATION_MODE, Prefs.TONEMAP_MODE)
-    private val BOOLS = setOf(Prefs.SHUTTER_AUTO, Prefs.ISO_AUTO, Prefs.WB_AUTO, Prefs.SHUTTER_ANGLE)
+    private val BOOLS = setOf(Prefs.SHUTTER_AUTO, Prefs.ISO_AUTO, Prefs.WB_AUTO, Prefs.SHUTTER_ANGLE, Prefs.LOOK_IN_PROXY)
     private val INTS = setOf(Prefs.FPS, Prefs.ISO, Prefs.WB_K, Prefs.TINT)
     private val LONGS = setOf(Prefs.EXPOSURE_NS)
 

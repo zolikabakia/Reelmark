@@ -130,6 +130,8 @@ internal class SettingsScreen(private val a: CineActivity) {
         toggle("MONITORING", "Show battery level", Prefs.SHOW_BATTERY)
 
         choice("COLOUR", "LUT use", Prefs.COLOUR_MODE, arrayOf("No LUT", "Look recorded", "Log recorded, look on screen"), arrayOf("none", "look", "log"))
+        // the proxy's own look: with "Log recorded" the clip keeps RM Log, the proxy the look (#212)
+        toggle("COLOUR", "Look in proxy", Prefs.LOOK_IN_PROXY)
         choice("COLOUR", "LUT", Prefs.LUT)   // built-in looks and imported .cube files
         choice("COLOUR", "LUT interpolation", Prefs.LUT_INTERP, arrayOf("Tetrahedral (best)", "Trilinear"), arrayOf("tetra", "trilinear"))
         choice("COLOUR", "Monitoring tools measure", Prefs.LUT_MEASURE, arrayOf("The look (after the LUT)", "The log signal"), arrayOf("look", "log"))
@@ -406,6 +408,8 @@ internal class SettingsScreen(private val a: CineActivity) {
         Prefs.put(key, !Prefs.bool(key))
         applyChange(key)
         refresh()
+        if (key == Prefs.LOOK_IN_PROXY)
+            a.colour.proxyLookNote()?.let { a.showToast(it) }   // when it has no effect now, why (#212)
     }
 
     /** Apply a changed setting to the running camera. */
@@ -419,7 +423,7 @@ internal class SettingsScreen(private val a: CineActivity) {
             }
             Prefs.CODEC -> a.codecChanged()   // 8 <-> 10 bits rebuilds the GL surfaces; HLG changes the session
             Prefs.VERTICAL, Prefs.PROXY, Prefs.SAMPLE_RATE, Prefs.BITRATE -> a.prepareRecorder()
-            Prefs.COLOUR_MODE, Prefs.LUT, Prefs.LUT_INTERP, Prefs.LUT_MEASURE -> {
+            Prefs.COLOUR_MODE, Prefs.LUT, Prefs.LUT_INTERP, Prefs.LUT_MEASURE, Prefs.LOOK_IN_PROXY -> {
                 if (key == Prefs.LUT) a.colour.retryIfFailed(Prefs.str(Prefs.LUT))   // (#200)
                 a.colour.refresh()
                 a.applyRequestKeys()

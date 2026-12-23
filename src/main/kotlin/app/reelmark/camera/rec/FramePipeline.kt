@@ -718,8 +718,12 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
                 eglFailed(t, "eglMakeCurrent")
                 continue   // not counted: the encoder got nothing (#131)
             }
+            val d0 = if (t.frames == 0L) System.nanoTime() else 0L
             draw(t.width, t.height, t.tex, t.colour, t.applyLut)
             timedDraws++
+            if (d0 != 0L && net.sourceforge.opencamera.BuildConfig.DEBUG)
+                Log.i(TAG, String.format(java.util.Locale.US, "first draw of a %dx%d target (LUT %b): %.1f ms",
+                        t.width, t.height, t.colour && t.applyLut, (System.nanoTime() - d0) / 1e6))
             EGLExt.eglPresentationTimeANDROID(dpy, t.egl, ts)
             if (!EGL14.eglSwapBuffers(dpy, t.egl)) {
                 // the encoder's surface is gone or broken: the frame didn't reach it, so it isn't

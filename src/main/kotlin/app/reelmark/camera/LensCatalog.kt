@@ -212,11 +212,7 @@ class LensCatalog(context: Context) {
 
     fun all(): List<Lens> = lenses
 
-    fun find(cameraIndex: Int, physicalId: String?): Lens? =
-            lenses.firstOrNull { it.sameAs(cameraIndex, physicalId) }
-                    // a logical camera chosen without a physical lens: use its first lens
-                    ?: lenses.firstOrNull { it.cameraIndex == cameraIndex }
-                    ?: lenses.firstOrNull()
+    fun find(cameraIndex: Int, physicalId: String?): Lens? = findIn(lenses, cameraIndex, physicalId)
 
     /** The lens a fresh install opens on: the main back lens (#240), not the widest. */
     fun firstBack(): Lens? = mainBack(lenses)
@@ -231,12 +227,27 @@ class LensCatalog(context: Context) {
         /** The 35 mm-equivalent focal length a main camera has (24-28 mm on most phones). */
         const val MAIN_MM = 26
 
+        /** The lens stored as [cameraIndex] / [physicalId]: that exact lens; else, when it can't be
+         *  found (renamed or unreadable after an update, or a logical camera saved without a
+         *  physical lens), the main lens of that camera, then the phone's main back lens, never the
+         *  widest (#254). Pure; unit-tested. */
+        fun findIn(lenses: List<Lens>, cameraIndex: Int, physicalId: String?): Lens? =
+                lenses.firstOrNull { it.sameAs(cameraIndex, physicalId) }
+                        ?: mainBack(lenses.filter { it.cameraIndex == cameraIndex })
+                        ?: mainBack(lenses)
+
+        /** The lens a start opens (#240, #251, #254): the stored one, or with none stored (a fresh
+         *  install) the main back lens. */
+        fun toOpen(lenses: List<Lens>, storedIndex: Int, storedPhysical: String?): Lens? =
+                if (storedIndex < 0) mainBack(lenses) else findIn(lenses, storedIndex, storedPhysical)
+
         /** The main back lens (#240): the back lens in the W role nearest [MAIN_MM], else the
          *  back lens nearest it (a lone lens, or roles not set); a phone with no back lens opens
          *  its first. Back lenses are listed widest first, so the first one is often the
          *  ultra-wide, which must not be the default. Pure; unit-tested. */
         fun mainBack(lenses: List<Lens>): Lens? {
-            val back = lenses.filter { !it.front }
+            // (no back lens among them, e.g. a front camera's lenses: its main one the same way)
+            val back = lenses.filter { !it.front }.ifEmpty { lenses }
             val pool = back.filter { it.role == "W" }.ifEmpty { back }
             return pool.minWithOrNull(compareBy<Lens> { kotlin.math.abs(it.equivMm - MAIN_MM) }.thenBy { it.equivMm })
                     ?: lenses.firstOrNull()

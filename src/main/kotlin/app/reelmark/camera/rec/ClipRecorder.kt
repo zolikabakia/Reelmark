@@ -183,7 +183,10 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
 
     /** The bytes of the take's proxy pieces so far, which the proxy needs again when it is
      *  written out after the stop (#241); 0 without a take or a proxy. */
-    fun pendingProxyBytes(): Long = recording?.let { pendingProxyBytes(it) } ?: 0
+    fun pendingProxyBytes(): Long = pendingProxyBytes(queuedProxyBytes.get(), recording?.let { pendingProxyBytes(it) } ?: 0)
+
+    /** Whether the take now recording has a proxy (for the time-left readout, #252). */
+    fun recordingWithProxy(): Boolean = recording?.ptarget != null
 
     fun setLocation(l: Location?) {
         location = l
@@ -375,9 +378,17 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             if (s.parts.isNotEmpty() && (proxyOk || s.proxyCut || pieces.size > 1)) {
                 val spec = s.spec
                 val parts = ArrayList(s.parts)
+                // these pieces are written out again: their bytes count for the next take's guard and
+                // the press check until the write-out has ended (#256)
+                val queued = pieces.sumOf { it.length() }
+                queuedProxyBytes.addAndGet(queued)
                 val job = Runnable {
-                    makeProxies(spec, parts, pieces, name)
-                    pieces.forEach(::deleteTemp)
+                    try {
+                        makeProxies(spec, parts, pieces, name)
+                        pieces.forEach(::deleteTemp)
+                    } finally {
+                        queuedProxyBytes.addAndGet(-queued)
+                    }
                 }
                 try {
                     proxyWork.execute(job)
@@ -417,7 +428,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         if (s.nextUri != null)
             return
         // the proxy pieces are written out again after the stop: their bytes stay free too (#241)
-        if (storageFull(freeBytes(), pendingProxyBytes(s), STORAGE_RESERVE + s.limit / 4)) {
+        if (storageFull(freeBytes(), pendingProxyBytes(queuedProxyBytes.get(), pendingProxyBytes(s)), STORAGE_RESERVE + s.limit / 4)) {
             Log.w(TAG, "not enough space for another part; the take will end at the limit")
             s.nextPartProblem = null   // the usual 'storage is nearly full' message is right
             return
@@ -1019,6 +1030,20 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
          *  Pure; unit-tested. */
         fun storageFull(freeBytes: Long, pendingProxyBytes: Long, reserve: Long = STORAGE_RESERVE): Boolean =
                 freeBytes < reserve + pendingProxyBytes
+
+        /** Proxy bytes still to be written out by takes that have ended (#256): one count for the
+         *  whole app, as a write-out outlives its screen. */
+        private val queuedProxyBytes = java.util.concurrent.atomic.AtomicLong(0)
+
+        /** All proxy bytes the storage must still take: the write-outs queued by ended takes
+         *  ([queued]) and the take now recording ([current]) (#241, #256). Pure; unit-tested. */
+        fun pendingProxyBytes(queued: Long, current: Long): Long = queued + current
+
+        /** The bytes a time-left readout may count on (#252): what the storage guard lets a take
+         *  use, the free space less the reserve and less the proxy bytes still to be written.
+         *  Pure; unit-tested. */
+        fun usableBytes(freeBytes: Long, pendingProxyBytes: Long, reserve: Long = STORAGE_RESERVE): Long =
+                maxOf(0L, freeBytes - reserve - pendingProxyBytes)
 
         /** The bytes of [s]'s proxy pieces so far (the one being recorded included). */
         private fun pendingProxyBytes(s: Slot): Long = s.proxyPieces.sumOf { it.length() }

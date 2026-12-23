@@ -29,6 +29,7 @@ import android.widget.BaseAdapter
 import android.widget.GridView
 import app.reelmark.camera.rec.ClipRecorder
 import app.reelmark.camera.ui.Icons
+import app.reelmark.camera.ui.ItemNodes
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.ExecutorService
@@ -42,7 +43,7 @@ internal class MediaScreen(private val a: CineActivity) {
                val size: Long, val w: Int, val h: Int)
 
     private val header = Header(a)
-    private val grid = GridView(a)
+    private val grid = GridView(a).apply { contentDescription = "Clips" }   // named for TalkBack (#250)
     private val sidebar = Sidebar(a)
     private val frame = Frame(a)
     private val all = ArrayList<Clip>()
@@ -132,6 +133,7 @@ internal class MediaScreen(private val a: CineActivity) {
     private fun refreshViews() {
         adapter.notifyDataSetChanged()
         header.invalidate()
+        header.changedNodes()   // the actions change with select mode (#250)
         sidebar.invalidate()
     }
 
@@ -354,12 +356,18 @@ internal class MediaScreen(private val a: CineActivity) {
                 return true
             val x = e.x
             val sl = height.toFloat()   // each action is a square slot
-            if (x < sl) {
+            act(if (x < sl) SIDEBAR else ((width - x) / sl).toInt())   // 0 = rightmost
+            return true
+        }
+
+        /** The header's actions: [SIDEBAR], or a slot counted from the right (0 = rightmost). */
+        private fun act(k: Int) {
+            if (k == SIDEBAR) {
                 sidebarOpen = !sidebarOpen
                 sidebar.visibility = if (sidebarOpen) VISIBLE else GONE
-                return true
+                nodes.changed()
+                return
             }
-            val k = ((width - x) / sl).toInt()   // 0 = rightmost
             if (selecting) {
                 when (k) {
                     0 -> {
@@ -374,11 +382,7 @@ internal class MediaScreen(private val a: CineActivity) {
                 when (k) {
                     0 -> {
                         sort = (sort + 1) % 3
-                        a.showToast(when (sort) {
-                            0 -> "Newest first"
-                            1 -> "Oldest first"
-                            else -> "By name"
-                        })
+                        a.showToast(sortName())
                         applyFilter()
                     }
                     1 -> {
@@ -388,7 +392,42 @@ internal class MediaScreen(private val a: CineActivity) {
                     2 -> importClip()
                 }
             }
-            return true
+            nodes.changed()
+        }
+
+        private fun sortName() = when (sort) {
+            0 -> "Newest first"
+            1 -> "Oldest first"
+            else -> "By name"
+        }
+
+        // TalkBack: the sidebar toggle and the actions, left to right as drawn, in the header's own
+        // words (#250). Node 0 is the sidebar; nodes 1..3 are the actions from left (slot 2) to right
+        private val nodes = ItemNodes(this, object : ItemNodes.Items {
+            override fun count() = 4
+            override fun bounds(i: Int, out: Rect) {
+                val h = height
+                if (i == 0) out.set(0, 0, h, h)
+                else {
+                    val k = 3 - i
+                    out.set(width - (k + 1) * h, 0, width - k * h, h)
+                }
+            }
+            override fun label(i: Int) = when {
+                i == 0 -> if (sidebarOpen) "Hide clip lists" else "Clip lists"
+                selecting -> arrayOf("Share selected clips", "Delete selected clips", "Done selecting")[i - 1]
+                else -> arrayOf("Import a clip", "Select clips", "Sort: " + sortName())[i - 1]
+            }
+            override fun enabled(i: Int) = !(selecting && (i == 1 || i == 2) && selected.isEmpty())
+            override fun click(i: Int) = act(if (i == 0) SIDEBAR else 3 - i)
+        })
+
+        override fun getAccessibilityNodeProvider(): android.view.accessibility.AccessibilityNodeProvider = nodes
+
+        override fun dispatchHoverEvent(e: MotionEvent) = nodes.onHover(e) || super.dispatchHoverEvent(e)
+
+        fun changedNodes() {
+            nodes.changed()
         }
     }
 
@@ -419,16 +458,41 @@ internal class MediaScreen(private val a: CineActivity) {
         override fun onTouchEvent(e: MotionEvent): Boolean {
             if (e.actionMasked == MotionEvent.ACTION_UP) {
                 val d = Theme.dp(1f)
-                val i = ((e.y - 52 * d) / (64 * d)).toInt()
-                if (i == 0 || i == 1) {
-                    goodOnly = i == 1
-                    applyFilter()
-                }
-                sidebarOpen = false
-                visibility = GONE
+                choose(((e.y - 52 * d) / (64 * d)).toInt())
             }
             return true
         }
+
+        /** List [i] chosen (0 all clips, 1 good takes; anything else just closes the sidebar). */
+        private fun choose(i: Int) {
+            if (i == 0 || i == 1) {
+                goodOnly = i == 1
+                applyFilter()
+            }
+            sidebarOpen = false
+            visibility = GONE
+            header.changedNodes()
+        }
+
+        // TalkBack: the two clip lists with their counts, the one shown selected (#250)
+        private val nodes = ItemNodes(this, object : ItemNodes.Items {
+            override fun count() = 2
+            override fun bounds(i: Int, out: Rect) {
+                val d = Theme.dp(1f)
+                val top = 52 * d + i * 64 * d
+                out.set((12 * d).toInt(), top.toInt(), (width - 12 * d).toInt(), (top + 58 * d).toInt())
+            }
+            override fun label(i: Int): String {
+                val n = if (i == 0) all.size else all.count { isGood(it) }
+                return (if (i == 0) "All clips, " else "Good takes, ") + n + if (n == 1) " clip" else " clips"
+            }
+            override fun selected(i: Int) = (i == 1) == goodOnly
+            override fun click(i: Int) = choose(i)
+        })
+
+        override fun getAccessibilityNodeProvider(): android.view.accessibility.AccessibilityNodeProvider = nodes
+
+        override fun dispatchHoverEvent(e: MotionEvent) = nodes.onHover(e) || super.dispatchHoverEvent(e)
     }
 
     private inner class Adapter : BaseAdapter() {
@@ -459,7 +523,32 @@ internal class MediaScreen(private val a: CineActivity) {
 
         fun bind(c: Clip) {
             clip = c
+            // set again at every bind: the grid may give its recycled children its own delegate
+            if (accessibilityDelegate !== tileDelegate) accessibilityDelegate = tileDelegate
             invalidate()
+        }
+
+        // TalkBack's click on a tile does what a tap does (open it, or select it in select mode);
+        // the grid's own item click is touch only here (#250)
+        private val tileDelegate = object : AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.isClickable = true
+                    info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
+                    info.isSelected = selecting && clip?.id in selected
+                }
+
+                override fun performAccessibilityAction(host: View, action: Int, args: android.os.Bundle?): Boolean {
+                    if (action == android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) {
+                        clip?.let { onTap(it) } ?: return false
+                        return true
+                    }
+                    return super.performAccessibilityAction(host, action, args)
+                }
+        }
+
+        init {
+            accessibilityDelegate = tileDelegate
         }
 
         override fun onMeasure(w: Int, h: Int) {
@@ -510,6 +599,10 @@ internal class MediaScreen(private val a: CineActivity) {
             }
             if (s != null && s.optBoolean("good"))
                 c.drawText("★", w - Theme.dp(22f), th + Theme.dp(21f), star)
+            // what TalkBack reads for the tile (#250): name, length, slate, good take, selected
+            val desc = tileDescription(clip.name, d, if (s != null) SlateScreen.describeClip(s) else "", s?.optBoolean("good") == true,
+                    if (selecting) clip.id in selected else null)
+            if (contentDescription != desc) contentDescription = desc
             if (selecting) {
                 val on = clip.id in selected
                 if (on) {
@@ -580,6 +673,9 @@ internal class MediaScreen(private val a: CineActivity) {
         private var pendingDelete: List<Uri>? = null
 
         /** Whether a result with this request code belongs to the Media screen. */
+        /** The header's sidebar toggle, as opposed to an action slot (#250). */
+        private const val SIDEBAR = -1
+
         fun handles(requestCode: Int) = requestCode == REQ_IMPORT || requestCode == REQ_DELETE
 
         /** Reelmark's clips, newest first; null when the query failed (a failed query must not
@@ -626,6 +722,12 @@ internal class MediaScreen(private val a: CineActivity) {
             }
             return out
         }
+
+        /** A tile's spoken description (#250): the clip's name without '.mp4', its length, its
+         *  slate, 'good take', and in select mode 'selected' or 'not selected'. Pure; unit-tested. */
+        fun tileDescription(name: String, length: String, slate: String, good: Boolean, selected: Boolean?): String =
+                listOfNotNull(name.removeSuffix(".mp4"), length, slate.trim().replace(Regex("\\s+"), " ").ifEmpty { null },
+                        if (good) "good take" else null, selected?.let { if (it) "selected" else "not selected" }).joinToString(", ")
 
         fun fmtDur(ms: Long): String {
             val s = ms / 1000

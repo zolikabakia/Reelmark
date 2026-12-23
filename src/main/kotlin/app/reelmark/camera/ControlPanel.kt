@@ -726,11 +726,18 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         private val txt = Theme.text(12f, Theme.TEXT, Theme.BOLD).apply { textAlign = Paint.Align.CENTER }
 
         init {
-            contentDescription = if (text != null) "Auto" else "Lock"
+            describe()
+        }
+
+        /** "Auto, on" / "Lock, off", and selected when on, for TalkBack (#253). */
+        private fun describe() {
+            contentDescription = (if (text != null) "Auto" else "Lock") + if (on) ", on" else ", off"
+            isSelected = on
         }
 
         fun setOn(v: Boolean) {
             on = v
+            describe()
             invalidate()
         }
 

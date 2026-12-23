@@ -4,11 +4,13 @@ import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.View
 import android.widget.EditText
 import app.reelmark.camera.ui.Icons
+import app.reelmark.camera.ui.ItemNodes
 import org.json.JSONObject
 import java.util.Locale
 import kotlin.math.abs
@@ -38,11 +40,20 @@ internal class SlateScreen(private val a: CineActivity) {
         card.bringToFront()
         a.tabs.bringToFront()
         card.invalidate()
+        card.changedNodes()
+        hideBehind(true)
     }
+
+    /** Test hook (#250): TalkBack's click on the first node named [prefix]; its name, or null. */
+    fun clickNodeForTest(prefix: String, suffix: String = ""): String? = card.clickNodeForTest(prefix, suffix)
+
+    /** The camera controls under the card are hidden from TalkBack while it is open (#250). */
+    private fun hideBehind(@Suppress("UNUSED_PARAMETER") hide: Boolean) = a.refreshAccessibilityCover()
 
     fun hide() {
         isShowing = false
         card.visibility = View.GONE
+        hideBehind(false)
     }
 
     /** The slate card, drawn as tiles; taps are routed by tile. */
@@ -81,6 +92,97 @@ internal class SlateScreen(private val a: CineActivity) {
         init {
             isClickable = true
         }
+
+        /** One tappable place on the card: its rectangle, TalkBack's name for it, whether it is
+         *  selected, and what a tap does (#250). Taps and TalkBack go through the same list. */
+        private inner class Spot(val box: () -> RectF, val half: Int, val label: () -> String,
+                                 val selected: () -> Boolean = { false }, val clickable: Boolean = true, val run: () -> Unit = {}) {
+            /** The spot's rectangle ([half]: 0 whole, -1 left half, 1 right half of [box]). */
+            fun rect(out: RectF): RectF {
+                val b = box()
+                when (half) {
+                    -1 -> out.set(b.left, b.top, b.centerX(), b.bottom)
+                    1 -> out.set(b.centerX(), b.top, b.right, b.bottom)
+                    else -> out.set(b)
+                }
+                return out
+            }
+        }
+
+        private fun stepperSpots(box: () -> RectF, name: String, key: String) = listOf(
+                Spot(box, -1, { "$name ${num(key)}, decrease" }, run = { step(key, -1) }),
+                Spot(box, 1, { "$name ${num(key)}, increase" }, run = { step(key, 1) }))
+
+        private val common = listOf(
+                Spot({ close }, 0, { "Close slate" }, run = { hide() }),
+                Spot({ dots }, 0, { if (page == 0) "Page 1 of 2, show page 2" else "Page 2 of 2, show page 1" }, run = { page = 1 - page }))
+
+        private val page0: List<Spot> = listOf(
+                Spot({ target }, 0, { "Slate for, " + if (ClipNotes.lastMode()) "last clip" else "next clip" }, run = {
+                    // "last clip" only exists once a clip has been shot
+                    if (ClipNotes.lastClip() != null) ClipNotes.setLastMode(!ClipNotes.lastMode())
+                    else a.showToast("No clip yet: the slate is for the next clip")
+                }),
+                Spot({ lens }, 0, { "Lens, " + (a.currentLens?.let { it.describe() + " f" + it.focalMm + "mm" } ?: "none") }, clickable = false)) +
+                stepperSpots({ reel }, "Reel", Prefs.S_REEL) + stepperSpots({ scene }, "Scene", Prefs.S_SCENE) +
+                stepperSpots({ take }, "Take", Prefs.S_TAKE) + listOf(
+                Spot({ inte }, 0, { "Interior" }, { flag(Prefs.S_INTERIOR) }, run = { setFlag(Prefs.S_INTERIOR, true) }),
+                Spot({ exte }, 0, { "Exterior" }, { !flag(Prefs.S_INTERIOR) }, run = { setFlag(Prefs.S_INTERIOR, false) }),
+                Spot({ day }, 0, { "Day" }, { flag(Prefs.S_DAY) }, run = { setFlag(Prefs.S_DAY, true) }),
+                Spot({ night }, 0, { "Night" }, { !flag(Prefs.S_DAY) }, run = { setFlag(Prefs.S_DAY, false) }),
+                Spot({ good }, 0, { goodLabel() }, { ClipNotes.lastClip()?.let { ClipNotes.isGood(it) } == true },
+                        run = { ClipNotes.lastClip()?.let { setGood(it, !ClipNotes.isGood(it)) } }))
+
+        private val page1: List<Spot> = listOf(
+                Spot({ project }, 0, { "Project, " + text(Prefs.S_PROJECT).ifEmpty { "not set" } }, run = { askText("Project", Prefs.S_PROJECT) }),
+                Spot({ director }, 0, { "Director, " + text(Prefs.S_DIRECTOR).ifEmpty { "not set" } }, run = { askText("Director", Prefs.S_DIRECTOR) }),
+                Spot({ camera }, 0, { "Camera letter, " + text(Prefs.S_CAMERA) + ", next letter" }, run = {
+                    val ch = text(Prefs.S_CAMERA).firstOrNull() ?: 'A'
+                    setText(Prefs.S_CAMERA, (if (ch >= 'Z') 'A' else ch + 1).toString())
+                }),
+                Spot({ operator }, 0, { "Camera operator, " + text(Prefs.S_OPERATOR).ifEmpty { "not set" } }, run = { askText("Camera operator", Prefs.S_OPERATOR) }))
+
+        /** The spots of the page shown now. */
+        private fun spots(): List<Spot> = common + if (page == 0) page0 else page1
+
+        private fun goodLabel(): String {
+            val last = ClipNotes.lastClip()
+            return when {
+                last == null -> "No clip yet"
+                ClipNotes.isGood(last) -> "Last clip marked good ✓"
+                else -> "Mark last clip as good take"
+            }
+        }
+
+        private val spotRect = RectF()
+
+        // TalkBack: one node per spot of the page shown, in the card's own words (#250)
+        private val nodes = ItemNodes(this, object : ItemNodes.Items {
+            override fun count() = spots().size
+            override fun bounds(i: Int, out: Rect) {
+                layoutTiles()
+                spots()[i].rect(spotRect).round(out)
+            }
+            override fun label(i: Int) = spots()[i].label()
+            override fun selected(i: Int) = spots()[i].selected()
+            override fun clickable(i: Int) = spots()[i].clickable
+            override fun click(i: Int) {
+                spots()[i].run()
+                invalidate()
+                changedNodes()
+            }
+        })
+
+        override fun getAccessibilityNodeProvider(): android.view.accessibility.AccessibilityNodeProvider = nodes
+
+        override fun dispatchHoverEvent(e: MotionEvent) = nodes.onHover(e) || super.dispatchHoverEvent(e)
+
+        fun changedNodes() {
+            nodes.changed()
+        }
+
+        /** Test hook (#250): the click TalkBack makes on the first node named [prefix]. */
+        fun clickNodeForTest(prefix: String, suffix: String): String? = nodes.clickForTest(prefix, suffix)
 
         private fun layoutTiles() {
             val w = width.toFloat()
@@ -153,11 +255,7 @@ internal class SlateScreen(private val a: CineActivity) {
                 drawToggle(c, night, "Night", !dy)
                 val last = ClipNotes.lastClip()
                 val isGood = last != null && ClipNotes.isGood(last)
-                drawToggle(c, good, when {
-                    last == null -> "No clip yet"
-                    isGood -> "Last clip marked good ✓"
-                    else -> "Mark last clip as good take"
-                }, isGood)
+                drawToggle(c, good, goodLabel(), isGood)
             } else {
                 drawField(c, project, "PROJECT", orDash(text(Prefs.S_PROJECT)))
                 drawField(c, director, "DIRECTOR", orDash(text(Prefs.S_DIRECTOR)))
@@ -221,34 +319,11 @@ internal class SlateScreen(private val a: CineActivity) {
                 invalidate()
                 return true
             }
-            if (close.contains(x, y)) {
-                hide()
-                return true
-            }
-            when {
-                dots.contains(x, y) -> page = 1 - page
-                page == 0 -> when {
-                    // "last clip" only exists once a clip has been shot
-                    target.contains(x, y) -> if (ClipNotes.lastClip() != null) ClipNotes.setLastMode(!ClipNotes.lastMode())
-                    else a.showToast("No clip yet: the slate is for the next clip")
-                    reel.contains(x, y) -> step(Prefs.S_REEL, if (x < reel.centerX()) -1 else 1)
-                    scene.contains(x, y) -> step(Prefs.S_SCENE, if (x < scene.centerX()) -1 else 1)
-                    take.contains(x, y) -> step(Prefs.S_TAKE, if (x < take.centerX()) -1 else 1)
-                    inte.contains(x, y) -> setFlag(Prefs.S_INTERIOR, true)
-                    exte.contains(x, y) -> setFlag(Prefs.S_INTERIOR, false)
-                    day.contains(x, y) -> setFlag(Prefs.S_DAY, true)
-                    night.contains(x, y) -> setFlag(Prefs.S_DAY, false)
-                    good.contains(x, y) -> ClipNotes.lastClip()?.let { setGood(it, !ClipNotes.isGood(it)) }
-                }
-                project.contains(x, y) -> askText("Project", Prefs.S_PROJECT)
-                director.contains(x, y) -> askText("Director", Prefs.S_DIRECTOR)
-                operator.contains(x, y) -> askText("Camera operator", Prefs.S_OPERATOR)
-                camera.contains(x, y) -> {
-                    val ch = text(Prefs.S_CAMERA).firstOrNull() ?: 'A'
-                    setText(Prefs.S_CAMERA, (if (ch >= 'Z') 'A' else ch + 1).toString())
-                }
-            }
+            // the spot under the finger, the same list TalkBack's nodes use (#250); a stepper's left
+            // half decreases, its right half increases
+            spots().firstOrNull { it.rect(spotRect).contains(x, y) }?.takeIf { it.clickable }?.run?.invoke()
             invalidate()
+            changedNodes()
             return true
         }
 
@@ -264,6 +339,7 @@ internal class SlateScreen(private val a: CineActivity) {
                     .setPositiveButton("OK") { _, _ ->
                         setText(key, et.text.toString().trim())
                         invalidate()
+                        changedNodes()
                     }
                     .setNegativeButton("Cancel", null).show()
         }

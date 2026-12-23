@@ -257,6 +257,8 @@ object Hud {
                 used = usedFrac
                 free = fr
                 rec = recording
+                // TalkBack reads the card too (#250's round): the time left and the free space
+                contentDescription = "Recording time left $rem, ${(usedFrac * 100).roundToInt()}% used, $fr"
                 invalidate()
             }
         }
@@ -351,6 +353,21 @@ object Hud {
             var warn = false
         }
 
+        companion object {
+            /** What TalkBack says for a readout's caption (#255): the same names as the rulers
+             *  ("Frame rate", "ISO", "White balance"), not the caption spelled as a word. Pure. */
+            fun spokenName(caption: String): String = when (caption.uppercase(Locale.US)) {
+                "LENS" -> "Lens"
+                "FPS" -> "Frame rate"
+                "SHUTTER" -> "Shutter"
+                "IRIS" -> "Iris"
+                "ISO" -> "ISO"
+                "WB" -> "White balance"
+                "TINT" -> "Tint"
+                else -> caption
+            }
+        }
+
         private var cells = emptyArray<Cell>()
         private var weights: FloatArray? = null
         private var onItem: OnItem? = null
@@ -377,8 +394,7 @@ object Hud {
             override fun count() = cells.size
             override fun bounds(i: Int, out: Rect) = out.set(cellX(i).toInt(), 0, cellX(i + 1).toInt(), height)
             override fun label(i: Int) = cells[i].let { c ->
-                c.label.lowercase(Locale.US).replaceFirstChar { it.titlecase(Locale.US) } + " " + c.value +
-                        (if (c.locked) ", locked" else if (c.auto) ", auto" else "")
+                spokenName(c.label) + " " + c.value + (if (c.locked) ", locked" else if (c.auto) ", auto" else "")
             }
             override fun enabled(i: Int) = cells[i].enabled
             override fun selected(i: Int) = cells[i].selected
@@ -522,6 +538,8 @@ object Hud {
                 else out.set((s * i).toInt(), 0, (s * (i + 1)).toInt(), height)
             }
             override fun label(i: Int) = (descriptions.getOrNull(i) ?: "Tool ${i + 1}") + if (auto[i]) ", auto" else ""
+            // the record button's gap in the landscape rail: no icon, no name, no node (#257)
+            override fun present(i: Int) = IconBar.isItem(icons.getOrElse(i) { 0 }, descriptions.getOrNull(i))
             override fun enabled(i: Int) = enabled[i]
             override fun selected(i: Int) = selected[i]
             override fun click(i: Int) {
@@ -617,6 +635,11 @@ object Hud {
         }
 
         fun description(i: Int) = descriptions[i]
+
+        companion object {
+            /** Whether an icon slot is a real item (#257): it has an icon or a name. Pure. */
+            fun isItem(icon: Int, description: String?) = icon != 0 || !description.isNullOrEmpty()
+        }
     }
 
     // ------------------------------------------------------------------------------------------

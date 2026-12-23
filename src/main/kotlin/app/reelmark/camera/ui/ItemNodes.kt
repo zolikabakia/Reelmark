@@ -22,6 +22,11 @@ class ItemNodes(private val host: View, private val items: Items) : Accessibilit
         fun label(i: Int): String
         fun enabled(i: Int): Boolean = true
         fun selected(i: Int): Boolean = false
+        /** Whether the item does something when tapped (a readout-only tile isn't, #250). */
+        fun clickable(i: Int): Boolean = true
+        /** Whether slot [i] is an item at all: a gap (the record button's place in the landscape
+         *  tool rail) gets no node, so TalkBack never stops on an unlabelled dead button (#257). */
+        fun present(i: Int): Boolean = true
         /** What a tap on the item does. */
         fun click(i: Int)
     }
@@ -40,10 +45,10 @@ class ItemNodes(private val host: View, private val items: Items) : Accessibilit
             val info = AccessibilityNodeInfo(host)
             host.onInitializeAccessibilityNodeInfo(info)
             for (i in 0 until items.count())
-                info.addChild(host, i)
+                if (items.present(i)) info.addChild(host, i)
             return info
         }
-        if (id !in 0 until items.count())
+        if (id !in 0 until items.count() || !items.present(id))
             return null
         val info = AccessibilityNodeInfo(host, id)
         info.packageName = host.context.packageName
@@ -51,8 +56,9 @@ class ItemNodes(private val host: View, private val items: Items) : Accessibilit
         info.setSource(host, id)
         info.setParent(host)
         info.contentDescription = items.label(id)
+        val canClick = items.enabled(id) && items.clickable(id)
         info.isEnabled = items.enabled(id)
-        info.isClickable = items.enabled(id)
+        info.isClickable = canClick
         info.isSelected = items.selected(id)
         info.isFocusable = true
         info.isVisibleToUser = host.isShown
@@ -60,8 +66,10 @@ class ItemNodes(private val host: View, private val items: Items) : Accessibilit
         host.getLocationOnScreen(loc)
         r.offset(loc[0], loc[1])
         info.setBoundsInScreen(r)
-        if (items.enabled(id))
+        if (canClick)
             info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
+        else
+            info.className = "android.widget.TextView"
         info.isAccessibilityFocused = focused == id
         info.addAction(if (focused == id) AccessibilityNodeInfo.AccessibilityAction.ACTION_CLEAR_ACCESSIBILITY_FOCUS
                        else AccessibilityNodeInfo.AccessibilityAction.ACTION_ACCESSIBILITY_FOCUS)
@@ -71,11 +79,11 @@ class ItemNodes(private val host: View, private val items: Items) : Accessibilit
     override fun performAction(id: Int, action: Int, arguments: Bundle?): Boolean {
         if (id == HOST_VIEW_ID)
             return host.performAccessibilityAction(action, arguments)
-        if (id !in 0 until items.count())
+        if (id !in 0 until items.count() || !items.present(id))
             return false
         return when (action) {
             AccessibilityNodeInfo.ACTION_CLICK -> {
-                if (!items.enabled(id)) return false
+                if (!items.enabled(id) || !items.clickable(id)) return false
                 items.click(id)
                 send(id, AccessibilityEvent.TYPE_VIEW_CLICKED)
                 true
@@ -132,6 +140,7 @@ class ItemNodes(private val host: View, private val items: Items) : Accessibilit
 
     private fun at(x: Int, y: Int): Int {
         for (i in 0 until items.count()) {
+            if (!items.present(i)) continue
             items.bounds(i, r)
             if (r.contains(x, y)) return i
         }
@@ -153,8 +162,22 @@ class ItemNodes(private val host: View, private val items: Items) : Accessibilit
         parent.requestSendAccessibilityEvent(host, ev)
     }
 
+    /** Test hook: the click TalkBack makes on the first item whose label starts with [prefix]. */
+    fun clickForTest(prefix: String, suffix: String = ""): String? {
+        for (i in 0 until items.count()) {
+            if (items.present(i) && items.label(i).startsWith(prefix) && items.label(i).endsWith(suffix)) {
+                val label = items.label(i)
+                return if (performAction(i, AccessibilityNodeInfo.ACTION_CLICK, null)) label else null
+            }
+        }
+        return null
+    }
+
     companion object {
         private const val NONE = Int.MIN_VALUE
+
+        /** The ids of the items that get a node (#257): pure, unit-tested. */
+        fun presentIds(count: Int, present: (Int) -> Boolean): List<Int> = (0 until count).filter(present)
     }
 }
 

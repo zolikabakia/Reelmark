@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(27).md](ISSUES(27).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(28).md](ISSUES(28).md); the rules for
 both lists are there.
 
 

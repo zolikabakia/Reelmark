@@ -54,8 +54,9 @@ bash tools/phone-test.sh
   Enter on Fedora once the camera picture is on screen.
 - Then leave the phone **unlocked, screen on, still** (on a table or tripod), pointed at something
   with detail and normal light. The run takes about 15 minutes: the self-test, one take per lens,
-  every codec, the LUT modes, stills in every format during takes, a 60 s take, and five cold
-  starts.
+  every codec, the LUT modes, a take with the look in the proxy only (the clip stays RM Log, the
+  proxy carries RM Rich; both files are pulled), stills in every format during takes, a 60 s
+  take, and five cold starts.
 - If Android asks for anything on the phone during the run, allow it.
 
 At the end it prints something like:
@@ -75,6 +76,7 @@ Send that `.tar.gz` file (or paste where it is if this chat can read it). It hol
 | `selftest.json` | The self-test's ten steps |
 | `rec-*.json`, `rec-*.png` | Each take's summary (start time, frames, codec, LUT, stills) and a still from it |
 | `clips/*.ffprobe.txt` | Codec, profile, bit depth, frame rate and colour tags of each clip |
+| `clips/rec-proxy-look.proxy.ffprobe.txt`, `clips/rec-proxy-look*.frame.png` | The look-in-proxy take: the proxy's tags, and one frame of the clip (flat log) and of its proxy (with the look), with ffmpeg installed |
 | `coldstart.txt`, `gfxinfo.txt` | Start-up times and frame timing |
 | `logcat-reelmark.txt`, `logcat-full.txt` | The phone's log of the run |
 | `run.log` | What the script did |

@@ -3,6 +3,24 @@
 Measured on the Android emulator "Blackmagic" (Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
 RAM), debug build, back camera unless noted.
 
+## Look in proxy (#212, 2026-12-23)
+
+Same emulator, back camera, debug build, sound off; codec HEVC, "Log in clip" with RM Mono, the
+proxy on, "Look in proxy" on and off alternating (`build/r9_perf.py`, `build/r9_start.py`).
+
+| | Look in proxy on | Look in proxy off |
+|---|---|---|
+| GL frame time, 22 s takes (300-frame average) | 7.40, 7.54 ms | 7.39, 6.74 ms |
+| Draws a frame | 2.8 | 2.8 |
+| Frames in a 22 s take | 351, 351 | 352, 352 |
+| Record start, press to first recorded frame, 5 takes each | 57, 45, 84, 38, 59 ms (median 57) | 44, 78, 60, 63, 60 ms (median 60) |
+
+No change: the proxy draws with the LUT program instead of the plain colour one, at the same
+cost (each target's first draw logs 0.1 ms on the emulator). The two 22 s takes with the
+switch on first showed a later first frame (98 and 90 ms against 39 and 38 ms); five short takes
+each showed it was where the press fell between the emulator camera's frames (about 16 fps, one
+frame every 62 ms), not the proxy.
+
 ## Fix round after review cycle 8 (2026-12-23)
 
 Same emulator, back camera, portrait.

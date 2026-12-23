@@ -89,7 +89,8 @@ internal class ColourController(private val a: CineActivity) : TextureView.Surfa
         val id = Prefs.str(Prefs.LUT).takeIf { it.isNotEmpty() }
         val interp = if (Prefs.str(Prefs.LUT_INTERP) == "trilinear") Lut.Interp.TRILINEAR else Lut.Interp.TETRAHEDRAL
         val p = ColourPlan(mode, id, interp, Prefs.str(Prefs.LUT_MEASURE) != "log",
-                if (mode == ColourPlan.Mode.NONE) ColourPlan.Source.STANDARD else source())
+                if (mode == ColourPlan.Mode.NONE) ColourPlan.Source.STANDARD else source(),
+                Prefs.bool(Prefs.LOOK_IN_PROXY))   // the proxy's own look (#212)
         plan = p
         CameraController2.custom_tonemap_curve = if (p.cameraCurve)
             RmLog.cameraCurve(minOf(64, a.currentLens?.capsOrNull()?.maxCurvePoints ?: 64)) else null
@@ -151,6 +152,17 @@ internal class ColourController(private val a: CineActivity) : TextureView.Surfa
         if (state.failedFor(id)) state.forget(id)
     }
 
+    /** Why "Look in proxy" has no effect now, or null when it does (#212): it needs the proxy on
+     *  and "Log recorded, look on screen"; with "Look recorded" the proxy has the look anyway;
+     *  HLG clips have no look at all (#164). */
+    fun proxyLookNote(): String? = when {
+        blockedReason() != null -> "Not with HLG: HDR clips and their proxies have no look"
+        !Prefs.bool(Prefs.PROXY) -> "Look in proxy takes effect when the proxy copy is on"
+        plan.mode == ColourPlan.Mode.LOOK -> "With 'Look recorded' the proxy has the look anyway"
+        plan.mode == ColourPlan.Mode.NONE -> "Look in proxy takes effect with 'Log recorded, look on screen'"
+        else -> null
+    }
+
     /** The wanted LUT is on the GPU now (uploaded, not just loaded). */
     fun lutUploaded(): Boolean {
         val l = state.current ?: return false
@@ -158,10 +170,10 @@ internal class ColourController(private val a: CineActivity) : TextureView.Surfa
     }
 
     /** Why a press must not start a take now, or null (#160). */
-    fun pressRefusal(): String? = LutState.refusal(plan, state.failed, lutUploaded(), lutTitle())
+    fun pressRefusal(): String? = LutState.refusal(plan, state.failed, lutUploaded(), lutTitle(), Prefs.bool(Prefs.PROXY))
 
     /** The clip's colour note at the press: a LUT is named only when it is on the GPU (#160). */
-    fun noteForPress(): String = LutState.note(plan, plan.lutId != null && lutUploaded(), lutTitle())
+    fun noteForPress(): String = LutState.note(plan, plan.lutId != null && lutUploaded(), lutTitle(), Prefs.bool(Prefs.PROXY))
 
     /** The camera's tone curve, now (no reopen). */
     private fun applyToCamera() {

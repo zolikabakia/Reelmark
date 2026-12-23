@@ -423,6 +423,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             // record test only: optional settings for the test run (they stay saved)
             if (hasExtra("vertical")) Prefs.put(Prefs.VERTICAL, getBooleanExtra("vertical", false))
             if (hasExtra("proxy")) Prefs.put(Prefs.PROXY, getBooleanExtra("proxy", false))
+            if (hasExtra("look_in_proxy")) Prefs.put(Prefs.LOOK_IN_PROXY, getBooleanExtra("look_in_proxy", true))   // #212
             if (hasExtra("flip")) Prefs.put(Prefs.FLIP, getBooleanExtra("flip", false))
             if (hasExtra("mirror")) Prefs.put(Prefs.MIRROR_FRONT, getBooleanExtra("mirror", true))
             if (hasExtra("fps")) Prefs.put(Prefs.FPS, getIntExtra("fps", 24))
@@ -1206,6 +1207,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             // a LUT is named only when it is really on the GPU (#160)
             put("lut", if (plan.active && colour.lutUploaded()) plan.lutId ?: "" else "")
             put("colour_note", colour.noteForPress())
+            // what the proxy carries (#212): the LUT id, or "" for the clip's own picture
+            put("proxy_lut", if (Prefs.bool(Prefs.PROXY) && plan.proxyLut && colour.lutUploaded()) plan.lutId ?: "" else "")
         }
         setRecState(RecState.STARTING)
         audio.stop()      // hand the microphone to the recorder before it starts
@@ -1216,7 +1219,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         val nw = if (sideways) pipeline.inputHeight else pipeline.inputWidth
         val nh = if (sideways) pipeline.inputWidth else pipeline.inputHeight
         val mirror = l != null && l.front && !Prefs.bool(Prefs.MIRROR_FRONT)
-        recorder.start(pressUptime, nw, nh, recordRotation(), mirror, CineAppInterface.clipName(), plan.active, plan.recordLut)
+        // the proxy carries the look on its own with "Look in proxy" (#212); only once it is on the GPU
+        val proxyLut = Prefs.bool(Prefs.PROXY) && plan.proxyLut && colour.lutUploaded()
+        recorder.start(pressUptime, nw, nh, recordRotation(), mirror, CineAppInterface.clipName(), plan.active, plan.recordLut, proxyLut)
     }
 
     private var autoStopUptime = 0L

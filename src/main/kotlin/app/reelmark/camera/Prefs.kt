@@ -33,6 +33,7 @@ object Prefs {
     const val LUT = "lut"                      // b:<look id> | f:<file name>
     const val LUT_INTERP = "lut_interp"        // tetra | trilinear
     const val LUT_MEASURE = "lut_measure"      // look | log: what the monitoring tools measure
+    const val LOOK_IN_PROXY = "look_in_proxy"  // with "Log recorded": the proxy carries the look (#212)
 
     // formats
     const val BITRATE = "bitrate"              // auto | Mbit/s
@@ -136,7 +137,7 @@ object Prefs {
 
     fun boolDefault(k: String): Boolean = when (k) {
         SHUTTER_AUTO, ISO_AUTO, WB_AUTO, FOCUS_AUTO, LOCK_WB_REC, MIRROR_FRONT, LENS_CORR,
-        SHOW_METERS, SHOW_HISTOGRAM, SHOW_STORAGE, SAVE_LOCATION, S_INTERIOR, S_DAY -> true
+        SHOW_METERS, SHOW_HISTOGRAM, SHOW_STORAGE, SAVE_LOCATION, S_INTERIOR, S_DAY, LOOK_IN_PROXY -> true
         else -> false
     }
 

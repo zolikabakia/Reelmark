@@ -344,13 +344,16 @@ internal class SlateScreen(private val a: CineActivity) {
             if (last != null) ClipNotes.setTake(last, field(key), v) else Prefs.put(key, v)
         }
 
+        /** The take's colour: the LUT and how it was used, the proxy's look included ("Clip: RM
+         *  Log; proxy: look RM Rich"); "" for none (#150-#153, #212). */
+        fun colourNote(s: JSONObject?): String = s?.optString("colour_note").orEmpty()
+
         fun describeClip(s: JSONObject?): String {
             if (s == null) return ""
             var names = ""
             if (s.optString("director").isNotEmpty()) names += "  Dir " + s.optString("director")
             if (s.optString("operator").isNotEmpty()) names += "  Op " + s.optString("operator")
-            // the clip's colour: the LUT and how it was used (#150-#153)
-            if (s.optString("colour_note").isNotEmpty()) names += "  " + s.optString("colour_note")
+            // the clip's colour is a line of its own now (colourNote, #212)
             return String.format(Locale.US, "R%d S%d T%d  %s %s", s.optInt("reel"), s.optInt("scene"), s.optInt("take"),
                     if (s.optBoolean("int")) "INT" else "EXT", if (s.optBoolean("day")) "DAY" else "NIGHT") + names
         }

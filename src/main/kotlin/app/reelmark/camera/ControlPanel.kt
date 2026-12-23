@@ -165,14 +165,21 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
      *  colour, so both rows are locked then). */
     private fun buildLut(rec: Boolean) {
         // short enough for the landscape column; the screen shows the look in both LUT modes
-        val modes = arrayOf("No LUT", "Look in clip", "Log in clip")
-        chips.setChips(modes, null)
         // HLG clips have no look or log: only "No LUT" is on and can be chosen (#164)
         val blocked = a.colour.blockedReason() != null
         val cur = if (blocked) "none" else Prefs.str(Prefs.COLOUR_MODE)
+        // with the log in the clip and a proxy, the proxy can carry the look on its own (#212)
+        val proxyChip = !blocked && cur == "log" && Prefs.bool(Prefs.PROXY)
+        val modes = if (proxyChip) arrayOf("No LUT", "Look in clip", "Log in clip", "Look in proxy")
+        else arrayOf("No LUT", "Look in clip", "Log in clip")
+        chips.setChips(modes, null)
         listOf("none", "look", "log").forEachIndexed { i, k ->
             chips.setOn(i, k == cur)
             chips.setChipEnabled(i, !rec && (i == 0 || !blocked))
+        }
+        if (proxyChip) {
+            chips.setOn(PROXY_LOOK_CHIP, Prefs.bool(Prefs.LOOK_IN_PROXY))
+            chips.setChipEnabled(PROXY_LOOK_CHIP, !rec)
         }
         chips.visibility = View.VISIBLE
         if (blocked) {
@@ -494,6 +501,12 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
                 val why = a.colour.blockedReason()
                 if (why != null && i != 0) {
                     a.showToast(why)
+                    return
+                }
+                if (i == PROXY_LOOK_CHIP) {   // "Look in proxy" on or off (#212)
+                    Prefs.put(Prefs.LOOK_IN_PROXY, !Prefs.bool(Prefs.LOOK_IN_PROXY))
+                    a.colour.refresh()
+                    refresh()
                     return
                 }
                 Prefs.put(Prefs.COLOUR_MODE, arrayOf("none", "look", "log")[i])
@@ -843,6 +856,9 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
     }
 
     companion object {
+        /** The LUT tool's "Look in proxy" chip, after the three mode chips (#212). */
+        private const val PROXY_LOOK_CHIP = 3
+
         val SHUTTER_DEN = longArrayOf(2, 4, 8, 15, 24, 25, 30, 48, 50, 60, 96, 100, 120, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
         val ANGLES = doubleArrayOf(360.0, 270.0, 180.0, 172.8, 144.0, 90.0, 45.0, 22.5, 11.25)
         val ISO_STOPS = intArrayOf(25, 32, 40, 50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800)

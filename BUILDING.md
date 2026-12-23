@@ -54,7 +54,7 @@ The app needs Android 11 (API 30) or newer.
 ## Tests and checks
 
 ```
-gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 139): clip notes (incl. the move out of the
+gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 143): clip notes (incl. the move out of the
                             settings file and one save per burst), presets and lens limits, frame
                             watch, audio meter (incl. who releases the microphone), orientation,
                             lens rules (frame rates, correction, listing, LEGACY stream cap),
@@ -144,7 +144,7 @@ too), `start`, `stop`, `top`, `sh`. `tools/step.py` does one tap + screenshot + 
 several screenshots for comparison. Screenshots are full device resolution (2160x3840).
 
 - `tools/rectest.py <name> [lens] [out] [am extras]`: starts Reelmark with `--es record_test
-  <name>` (optionally `--ei lens N`, `--ez vertical true`, `--ez proxy true`, `--ez flip true`,
+  <name>` (optionally `--ei lens N`, `--ez vertical true`, `--ez proxy true`, `--ez look_in_proxy true|false` (#212), `--ez flip true`,
   `--ez mirror false`, `--ei fps N`, `--es audio_src none|camcorder|mic|unprocessed`,
   `--el hold_ms N` (take length, default 2500)), records,
   then fetches a still from the clip and a summary (size, press-to-start, press-to-first-frame,

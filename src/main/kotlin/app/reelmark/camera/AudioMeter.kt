@@ -1,0 +1,215 @@
+package app.reelmark.camera
+
+import android.annotation.SuppressLint
+import android.media.AudioDeviceInfo
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import kotlin.math.abs
+import kotlin.math.log10
+import kotlin.math.sqrt
+
+/** Listens to the microphone while not recording, so the level meters move before you press
+ *  record. Stopped the moment recording starts (the recorder needs the microphone).
+ *  VU ballistics average over ~300 ms; PPM shows the peak of each ~10 ms block.
+ *
+ *  Each start is its own run with its own stop flag. The run's thread opens, reads and always
+ *  releases its microphone itself; stop() only clears the flag and makes a blocked read return,
+ *  so it never waits on the caller's thread (the record press) and never releases a microphone
+ *  another thread is still using (#44, #59, #84). [factory] and [ui] are replaced in tests (a
+ *  fake microphone; no UI handler: levels go straight to [out]).
+ */
+internal class AudioMeter(
+        private val out: Levels,
+        private val factory: MicFactory = MicFactory(::openAudioRecord),
+        private val ui: Handler? = Handler(Looper.getMainLooper()),
+) {
+    fun interface Levels {
+        fun onLevels(leftDb: Float, rightDb: Float)
+    }
+
+    /** Where samples come from (an AudioRecord; a fake in tests). */
+    fun interface Reader {
+        fun read(buf: ShortArray, off: Int, len: Int): Int
+    }
+
+    /** A microphone: an AudioRecord, or a fake in tests. */
+    interface Mic : Reader {
+        fun start()
+
+        /** Makes a blocked read() return; may be called from any thread. */
+        fun stop()
+
+        fun release()
+    }
+
+    /** Opens a microphone (on the run's thread); null if it can't. */
+    fun interface MicFactory {
+        fun open(channels: Int, source: Int, device: AudioDeviceInfo?): Mic?
+    }
+
+    /** One listening session. */
+    class Run {
+        @Volatile var running = true
+        @Volatile var mic: Mic? = null
+        var thread: Thread? = null
+    }
+
+    private var run: Run? = null
+
+    @get:Synchronized
+    val isRunning: Boolean get() = run != null
+
+    /** Start listening: [source] is a MediaRecorder.AudioSource, [mic] a preferred built-in
+     *  microphone or null. Returns at once; the microphone is opened on the meter's thread. */
+    @Synchronized
+    fun start(channels: Int, vu: Boolean, source: Int, mic: AudioDeviceInfo?): Run {
+        run?.let { return it }
+        val r = Run()
+        run = r
+        r.thread = Thread({ listen(r, channels, vu, source, mic) }, "audiometer").apply { start() }
+        return r
+    }
+
+    private fun listen(r: Run, channels: Int, vu: Boolean, source: Int, device: AudioDeviceInfo?) {
+        try {
+            listenOnce(r, channels, vu, source, device)
+        } finally {
+            ended(r)
+        }
+    }
+
+    /** A run that ends by itself (the microphone couldn't open, or died) is over: it no longer
+     *  counts as running, so the next start makes a new one, and the meters fall to silence
+     *  instead of freezing at the last level (#120). */
+    private fun ended(r: Run) {
+        val mine = synchronized(this) {
+            (run === r).also { if (it) run = null }
+        }
+        if (mine)
+            post { out.onLevels(-90f, -90f) }
+    }
+
+    private fun listenOnce(r: Run, channels: Int, vu: Boolean, source: Int, device: AudioDeviceInfo?) {
+        val m = try {
+            factory.open(channels, source, device)
+        } catch (e: Exception) {
+            warn("mic unavailable", e)
+            null
+        } ?: return
+        try {
+            r.mic = m            // published before the check: a stop() from now on reaches it
+            if (!r.running)      // stopped while opening
+                return
+            m.start()
+            loop(m, channels, vu, r) { l, rr -> post { out.onLevels(l, rr) } }
+        } catch (e: Exception) {
+            warn("meter stopped", e)
+        } finally {
+            r.mic = null
+            try {
+                m.release()      // always here, on this thread
+            } catch (_: Exception) {
+                // already gone
+            }
+        }
+    }
+
+    private fun post(x: () -> Unit) {
+        if (ui != null) ui.post(x) else x()
+    }
+
+    /** Stops the run without waiting: the run's thread releases the microphone. */
+    @Synchronized
+    fun stop() {
+        val r = run ?: return
+        run = null
+        r.running = false
+        r.mic?.stop()   // makes a blocked read() return
+        post { out.onLevels(-90f, -90f) }
+    }
+
+    companion object {
+        private const val RATE = 48000
+
+        private fun warn(what: String, e: Exception) {
+            try {
+                Log.w("AudioMeter", what, e)
+            } catch (_: RuntimeException) {
+                // no Android log (unit tests on the computer)
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        private fun openAudioRecord(channels: Int, source: Int, device: AudioDeviceInfo?): Mic? {
+            val cfg = if (channels == 1) AudioFormat.CHANNEL_IN_MONO else AudioFormat.CHANNEL_IN_STEREO
+            val min = AudioRecord.getMinBufferSize(RATE, cfg, AudioFormat.ENCODING_PCM_16BIT)
+            if (min <= 0)
+                return null
+            val rec = AudioRecord(source, RATE, cfg, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE / 5))
+            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                rec.release()
+                return null
+            }
+            if (device != null)
+                rec.setPreferredDevice(device)
+            return object : Mic {
+                override fun start() = rec.startRecording()
+                override fun read(buf: ShortArray, off: Int, len: Int) = rec.read(buf, off, len)
+                override fun stop() {
+                    try {
+                        rec.stop()
+                    } catch (_: Exception) {
+                        // not started yet, or already released
+                    }
+                }
+                override fun release() = rec.release()
+            }
+        }
+
+        /** Read and measure until the run is stopped or the reader fails. Returns the number of
+         *  blocks read. Internal so unit tests can drive it with a fake reader. */
+        fun loop(reader: Reader, ch: Int, vu: Boolean, r: Run, sink: Levels): Int {
+            val buf = ShortArray(RATE / 100 * ch)   // 10 ms blocks
+            val avg = DoubleArray(2)
+            val peak = DoubleArray(2)
+            val sq = DoubleArray(2)
+            val db = FloatArray(2)
+            var n = 0
+            while (r.running) {
+                val got = reader.read(buf, 0, buf.size)
+                if (got < 0)
+                    break   // dead recorder (e.g. the audio server restarted): end this run
+                if (got == 0)
+                    continue
+                peak.fill(0.0)
+                sq.fill(0.0)
+                for (i in 0 until got) {
+                    val c = if (ch == 1) 0 else i % 2
+                    val v = abs(buf[i].toInt()) / 32768.0
+                    if (v > peak[c]) peak[c] = v
+                    sq[c] += v * v
+                }
+                if (ch == 1) {
+                    peak[1] = peak[0]
+                    sq[1] = sq[0]
+                }
+                for (c in 0..1) {
+                    val lvl = if (vu) {
+                        val rms = sqrt(sq[c] / maxOf(1, got / ch))
+                        avg[c] += (rms * 1.414 - avg[c]) * 0.033 * 3   // ~300 ms integration
+                        avg[c]
+                    } else {
+                        peak[c]
+                    }
+                    db[c] = if (lvl <= 1e-5) -90f else (20 * log10(lvl)).toFloat()
+                }
+                if (++n % 3 == 0)   // ~33 updates a second
+                    sink.onLevels(db[0], db[1])
+            }
+            return n
+        }
+    }
+}

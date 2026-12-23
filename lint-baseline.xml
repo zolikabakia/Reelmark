@@ -1,0 +1,380 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<issues format="6" by="lint 8.13.2" type="baseline" client="gradle" dependencies="false" name="AGP (8.13.2)" variant="all" version="8.13.2">
+
+
+    <issue
+        id="OldTargetApi"
+        message="Not targeting the latest versions of Android; compatibility modes apply. Consider testing and updating this version. Consult the `android.os.Build.VERSION_CODES` javadoc for details."
+        errorLine1="        targetSdk 35"
+        errorLine2="        ~~~~~~~~~~~~">
+        <location
+            file="build.gradle"
+            line="18"
+            column="9"/>
+    </issue>
+
+
+    <issue
+        id="AndroidGradlePluginVersion"
+        message="A newer version of com.android.application than 8.13.2 is available: 9.5.3"
+        errorLine1="    id &apos;com.android.application&apos; version &apos;8.13.2&apos;"
+        errorLine2="                                         ~~~~~~~~">
+        <location
+            file="build.gradle"
+            line="4"
+            column="42"/>
+    </issue>
+
+    <issue
+        id="GradleDependency"
+        message="A newer version of `compileSdkVersion` than 35 is available: 36"
+        errorLine1="    compileSdk 35"
+        errorLine2="    ~~~~~~~~~~~~~">
+        <location
+            file="build.gradle"
+            line="11"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="GradleDependency"
+        message="A newer version of androidx.annotation:annotation than 1.9.1 is available: 1.11.0"
+        errorLine1="    implementation &apos;androidx.annotation:annotation:1.9.1&apos;"
+        errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle"
+            line="80"
+            column="20"/>
+    </issue>
+
+    <issue
+        id="NewerVersionAvailable"
+        message="A newer version of org.json:json than 20240303 is available: 20261213"
+        errorLine1="    testImplementation &apos;org.json:json:20240303&apos;"
+        errorLine2="                       ~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle"
+            line="83"
+            column="24"/>
+    </issue>
+
+
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 30"
+        errorLine1="        if( Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &amp;&amp; has_control_zoom_ratio ) {"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/cameracontroller/Camera2Settings.java"
+            line="602"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is never &lt; 30"
+        errorLine1="        else if( scalar_crop_region != null &amp;&amp; Build.VERSION.SDK_INT &lt; Build.VERSION_CODES.R ) {"
+        errorLine2="                                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/cameracontroller/Camera2Settings.java"
+            line="611"
+            column="48"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 30"
+        errorLine1="            if( Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ) {"
+        errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/cameracontroller/CameraController2.java"
+            line="1818"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 30"
+        errorLine1="        else if( Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ) {"
+        errorLine2="                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/cameracontroller/CameraController2.java"
+            line="1839"
+            column="18"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 30"
+        errorLine1="            if( capability == CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA &amp;&amp; Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ) {"
+        errorLine2="                                                                                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/cameracontroller/CameraController2.java"
+            line="2023"
+            column="108"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 30"
+        errorLine1="        if( Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R ) {"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/cameracontroller/CameraController2.java"
+            line="2318"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 30"
+        errorLine1="                    if( ( is_samsung_galaxy_s || is_samsung_galaxy_f ) &amp;&amp; Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ) {"
+        errorLine2="                                                                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/cameracontroller/CameraController2.java"
+            line="2621"
+            column="75"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 30"
+        errorLine1="        if( capabilities_logical_multi_camera &amp;&amp; Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ) {"
+        errorLine2="                                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/cameracontroller/CameraController2.java"
+            line="2712"
+            column="50"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 30"
+        errorLine1="        if( Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ) {"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/cameracontroller/CameraController2.java"
+            line="4371"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 28"
+        errorLine1="    @RequiresApi(api = Build.VERSION_CODES.P)"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/cameracontroller/CameraController2.java"
+            line="5225"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 30"
+        errorLine1="                if( ( cameraIdSPhysical != null || want_jpeg_r ) &amp;&amp; Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ) {"
+        errorLine2="                                                                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/cameracontroller/CameraController2.java"
+            line="5712"
+            column="69"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 30"
+        errorLine1="                    if( ( cameraIdSPhysical != null || want_jpeg_r ) &amp;&amp; Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ) {"
+        errorLine2="                                                                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/cameracontroller/CameraController2.java"
+            line="5764"
+            column="73"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 30"
+        errorLine1="                if( Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &amp;&amp; sessionType != SessionType.SESSIONTYPE_EXTENSION ) {"
+        errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/cameracontroller/CameraController2.java"
+            line="6398"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 30"
+        errorLine1="                if( MyDebug.LOG &amp;&amp; Build.VERSION.SDK_INT >= Build.VERSION_CODES.O  ) {"
+        errorLine2="                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/cameracontroller/CameraController2.java"
+            line="6635"
+            column="36"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 30"
+        errorLine1="                    if( Build.VERSION.SDK_INT >= Build.VERSION_CODES.N ) {"
+        errorLine2="                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/preview/Preview.java"
+            line="3807"
+            column="25"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 30"
+        errorLine1="                if( Build.VERSION.SDK_INT >= Build.VERSION_CODES.N ) {"
+        errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/preview/Preview.java"
+            line="3847"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 30"
+        errorLine1="        if( Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &amp;&amp; what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_APPROACHING &amp;&amp; video_restart_on_max_filesize ) {"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/preview/Preview.java"
+            line="5775"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 30"
+        errorLine1="        else if( Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &amp;&amp; what == MediaRecorder.MEDIA_RECORDER_INFO_NEXT_OUTPUT_FILE_STARTED &amp;&amp; video_restart_on_max_filesize ) {"
+        errorLine2="                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/preview/Preview.java"
+            line="5846"
+            column="18"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is never &lt; 30"
+        errorLine1="        if( Build.VERSION.SDK_INT &lt; Build.VERSION_CODES.N ) {"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/preview/Preview.java"
+            line="6430"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `Build.VERSION.SDK_INT >= Build.VERSION_CODES.N` is always true here (`SDK_INT` ≥ 30 and &lt; 33)"
+        errorLine1="        else if( Build.VERSION.SDK_INT >= Build.VERSION_CODES.N ) {"
+        errorLine2="                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/preview/Preview.java"
+            line="9203"
+            column="18"/>
+    </issue>
+
+
+    <issue
+        id="StaticFieldLeak"
+        message="This `AsyncTask` class should be static or leaks might occur (net.sourceforge.opencamera.preview.Preview.CloseCameraTask)"
+        errorLine1="    private class CloseCameraTask extends AsyncTask&lt;Void, Void, Void> {"
+        errorLine2="                  ~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/preview/Preview.java"
+            line="1390"
+            column="19"/>
+    </issue>
+
+    <issue
+        id="StaticFieldLeak"
+        message="This `AsyncTask` class should be static or leaks might occur (anonymous android.os.AsyncTask)"
+        errorLine1="            open_camera_task = new AsyncTask&lt;Void, Void, CameraController>() {"
+        errorLine2="                               ^">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/preview/Preview.java"
+            line="1815"
+            column="32"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.started_timer` appears to be unused"
+        errorLine1="    &lt;string name=&quot;started_timer&quot;>Started timer&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/engine_strings.xml"
+            line="43"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.array.flash_icons` appears to be unused"
+        errorLine1="    &lt;array name=&quot;flash_icons&quot;>"
+        errorLine2="           ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/engine_strings.xml"
+            line="62"
+            column="12"/>
+    </issue>
+
+
+    <issue
+        id="ViewConstructor"
+        message="Custom view `CanvasView` is missing constructor used by tools: `(Context)` or `(Context,AttributeSet)` or `(Context,AttributeSet,int)`"
+        errorLine1="public class CanvasView extends View {"
+        errorLine2="             ~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/preview/CanvasView.java"
+            line="17"
+            column="14"/>
+    </issue>
+
+
+    <issue
+        id="ViewConstructor"
+        message="Custom view `MySurfaceView` is missing constructor used by tools: `(Context)` or `(Context,AttributeSet)` or `(Context,AttributeSet,int)`"
+        errorLine1="public class MySurfaceView extends SurfaceView implements CameraSurface {"
+        errorLine2="             ~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/preview/camerasurface/MySurfaceView.java"
+            line="23"
+            column="14"/>
+    </issue>
+
+    <issue
+        id="ViewConstructor"
+        message="Custom view `MyTextureView` is missing constructor used by tools: `(Context)` or `(Context,AttributeSet)` or `(Context,AttributeSet,int)`"
+        errorLine1="public class MyTextureView extends TextureView implements CameraSurface {"
+        errorLine2="             ~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/net/sourceforge/opencamera/preview/camerasurface/MyTextureView.java"
+            line="19"
+            column="14"/>
+    </issue>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+</issues>

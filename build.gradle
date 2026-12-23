@@ -1,0 +1,145 @@
+// Reelmark: a cinema-style video camera for Android, a fork of Open Camera (GPLv3).
+// Single-module build: this folder is both the Gradle root and the app module.
+plugins {
+    id 'com.android.application' version '8.13.2'
+    // Reelmark's own code is Kotlin (src/main/kotlin); Open Camera's engine stays Java
+    // (src/main/java) so it can be compared with upstream.
+    id 'org.jetbrains.kotlin.android' version '2.0.21'
+}
+
+kotlin {
+    jvmToolchain(17)
+}
+
+android {
+    // The borrowed Open Camera engine imports net.sourceforge.opencamera.R, so the resource
+    // namespace stays Open Camera's; the installed app has its own id (applicationId).
+    namespace 'net.sourceforge.opencamera'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'app.reelmark.camera'
+        // Android 11+: Reelmark uses the window-metrics, insets and MediaStore APIs of API 29-30
+        // throughout (#27); Android 8-10 would need a second code path for each.
+        minSdk 30
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+        // JPEG XL stills: libjxl (vendored in third_party/libjxl) built by ndk-build for phones
+        // (arm64, 32-bit armeabi-v7a) and the emulator (x86_64); no CMake and no download needed
+        externalNativeBuild {
+            ndkBuild {
+                abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'   // 32-bit ARM too: Android Go phones (#171)
+                arguments 'NDK_APPLICATION_MK=src/main/cpp/Application.mk'
+            }
+        }
+    }
+
+    // 26.3: the NDK installed here with a complete sysroot (27.2 on this machine lacks its headers)
+    ndkVersion '26.3.11579264'
+    externalNativeBuild {
+        ndkBuild {
+            path file('src/main/cpp/Android.mk')
+        }
+    }
+
+    // One release key for every published build (GitHub Actions passes it in through the
+    // REELMARK_KEYSTORE* variables), so a newer APK installs over an older one and keeps its
+    // settings. Without those variables (a local build) the debug key is used.
+    signingConfigs {
+        reelmark {
+            def ks = System.getenv('REELMARK_KEYSTORE')
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv('REELMARK_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('REELMARK_KEY_ALIAS') ?: 'reelmark'
+                keyPassword System.getenv('REELMARK_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+    def releaseKey = System.getenv('REELMARK_KEYSTORE') ? signingConfigs.reelmark : signingConfigs.debug
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.txt'
+            signingConfig releaseKey
+        }
+        debug {
+            // the published debug build (with the test hooks used by tools/phone-test.sh) carries
+            // the same key, so either APK can replace the other on a phone
+            signingConfig releaseKey
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+        encoding 'UTF-8'
+    }
+
+    lint {
+        // Lint errors fail lintDebug and every release build (#100). Findings that came with the
+        // Open Camera engine are listed in lint-baseline.xml and don't count; anything new does.
+        abortOnError true
+        checkReleaseBuilds true
+        baseline = file('lint-baseline.xml')
+        // Reelmark's own exceptions, each with its reason (#118)
+        lintConfig = file('lint.xml')
+        // a call newer than minSdk is a crash on older phones: always an error (#27)
+        fatal 'NewApi'
+    }
+
+    buildFeatures {
+        buildConfig true   // BuildConfig.DEBUG gates the test hooks (#68)
+    }
+
+    testOptions {
+        // an Android call in a unit test fails it instead of quietly returning 0 / null (#94)
+        unitTests.returnDefaultValues = false
+    }
+}
+
+// Desktop launcher (build/libs/reelmark-launcher.jar): runs the real app on a connected phone or
+// emulator through adb, with --screenshot and --self-test (see BUILDING.md). Plain Java, no Android.
+def compileLauncher = tasks.register('compileLauncher', JavaCompile) {
+    source = fileTree('launcher') { include '**/*.java' }
+    classpath = files()
+    destinationDirectory = layout.buildDirectory.dir('launcher-classes')
+    sourceCompatibility = '17'
+    targetCompatibility = '17'
+    options.encoding = 'UTF-8'
+}
+def launcherJar = tasks.register('launcherJar', Jar) {
+    from compileLauncher
+    archiveFileName = 'reelmark-launcher.jar'
+    destinationDirectory = layout.buildDirectory.dir('libs')
+    manifest { attributes 'Main-Class': 'ReelmarkLauncher' }
+}
+tasks.named('assemble') { dependsOn launcherJar }
+
+// The licence texts of everything shipped in the APK, copied from their own source files into
+// the APK's assets (assets/licences/), so Settings > About > Open-source licences shows them
+// offline (#172). Nothing is duplicated in the project: the copies live in build/.
+def licenceAssets = layout.buildDirectory.dir('generated/licence-assets')
+def copyLicences = tasks.register('copyLicences', Sync) {   // Sync: a text taken out is gone from the APK too (#196)
+    into licenceAssets.map { it.dir('licences') }
+    from('LICENSE') { rename { 'gpl-3.0.txt' } }                        // Reelmark and Open Camera
+    from('third_party/libjxl/LICENSE') { rename { 'libjxl.txt' } }      // BSD-3-Clause
+    from('third_party/libjxl/PATENTS') { rename { 'libjxl-patents.txt' } }
+    from('third_party/libjxl/third_party/highway/LICENSE') { rename { 'apache-2.0.txt' } }   // highway, kotlin-stdlib
+    from('third_party/libjxl/third_party/brotli/LICENSE') { rename { 'brotli.txt' } }        // MIT
+    from('third_party/libjxl/third_party/skcms/LICENSE') { rename { 'skcms.txt' } }          // BSD-3-Clause
+}
+android.sourceSets.main.assets.srcDir(licenceAssets)
+tasks.named('preBuild') { dependsOn copyLicences }
+
+dependencies {
+    // Annotations only (no runtime code): the app uses no AppCompat or other AndroidX runtime,
+    // which keeps the cold start short.
+    implementation 'androidx.annotation:annotation:1.9.1'
+    testImplementation 'junit:junit:4.13.2'
+    // a real org.json for the JVM unit tests (android.jar's copy is a stub there)
+    testImplementation 'org.json:json:20240303'
+}

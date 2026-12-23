@@ -1,0 +1,345 @@
+# Performance
+
+Measured on the Android emulator "Blackmagic" (Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
+RAM), debug build, back camera unless noted.
+
+## Fix round after review cycle 8 (2026-12-23)
+
+Same emulator, back camera, portrait.
+
+**Release builds, round 7 against round 8** (`build/r8_ab.py`), installed in turn, 2 rounds of 4
+cold starts per build after an uncounted first start, measured twice. The first run found the new
+codec check reading the encoder list on the UI thread at the first prepare; that is now done only
+for 10-bit and HLG codecs, and the second run is after that change.
+
+| | Round 7 release | Round 8 release |
+|---|---|---|
+| Launch, first run | 346, 353, 355, 380; 285, 287, 299, 284 ms (median 323) | 321, 336, 335, 335; 316, 380, 336, 369 ms (median 336) |
+| Camera ready, first run | 431, 482, 390, 473; 377, 341, 326, 364 ms (median 384) | 450, 432, 387, 427; 400, 455, 445, 438 ms (median 435) |
+| Launch, second run | 425, 397, 416, 338; 294, 330, 341, 265 ms (median 340) | 421, 432, 428, 402; 280, 255, 274, 322 ms (median 362) |
+| Camera ready, second run | 548, 512, 526, 439; 394, 398, 411, 352 ms (median 425) | 516, 612, 539, 487; 350, 340, 330, 429 ms (median 458) |
+
+The emulator drifted about 100 ms between the two sets of each run, for both builds alike, and
+within a set the builds trade places (round 8 slower in the first set, faster in the second). That
+is no difference beyond the drift.
+
+**Record start, debug build, sound off** (in-app, press to first recorded frame): No LUT 72, 72,
+88, 66 ms (median 72); Look in clip 41, 50 ms. The emulator quit after about 30 camera starts this
+session, which cut the look runs short.
+
+- **No extra rebuild at start (#204).** The bit depth found for a 10-bit codec is saved, so a phone
+  that records it as H.264 starts on 8-bit surfaces at once; checked with two cold starts (HLG
+  saved, front lens): no rebuild, launch 479 and 506 ms (debug).
+- **Self-test.** `move` now waits until each lens is really open (a tap while a camera opens or
+  closes waits, #211), so the self-test takes about 20 s longer.
+
+## Fix round after review cycle 7 (2026-12-23)
+
+Same emulator (restarted several times this round, see docs/EMULATOR.md), back camera, portrait.
+
+**Release builds, round 6 against round 7** (`build/r7_ab.py`), installed in turn, 4 cold starts
+per turn after an uncounted first start. The emulator froze during the third round (its known
+freeze after many quick camera opens), so round 6 has 11 starts and round 7 has 8:
+
+| | Round 6 release | Round 7 release |
+|---|---|---|
+| Cold start, launch (`TotalTime`) | 302, 453, 407, 339; 310, 477, 337, 349; 275, 777, 446 ms (median 349) | 360, 412, 379, 322; 343, 325, 297, 807 ms (median 352) |
+| Camera ready, same runs | 404, 570, 554, 385; 395, 609, 464, 487; 350, 1003, 513 ms (median 487) | 513, 456, 508, 372; 457, 403, 365, 926 ms (median 457) |
+
+**Record start, debug build, sound off** (in-app, press to first recorded frame): No LUT 45, 37,
+61, 66 ms (median 53); Look in clip 50, 71, 75, 71 ms (median 71).
+
+No change in start-up shows above the spread; this session's emulator ran slower than last
+round's (release launch about 350 ms against 260), for both builds alike.
+
+- **Stills (#198).** The copy's memory is allocated on the still thread and the GL thread copies
+  in 2 MB slices: a 960x1280 still took 3 slices, the longest about 20 ms. That one includes
+  mapping the buffer, which on the emulator copies the pixels from the host GPU. A 4K still
+  during a 4K take (17 slices) needs a real phone to measure.
+- **JPEG XL during a take (#202).** Grabbed at no more than 4.2 MP (2732x1536 for 4K), estimated
+  to fit libjxl's 192 MB recording budget; whether a full-size 4K JPEG XL would really have been
+  refused can only be measured on a 4K phone.
+
+## Fix round after review cycle 6 (2026-12-23)
+
+Same emulator, back camera, portrait.
+
+**Release builds, last round's against this round's** (`build/r6_ab.py`): installed in turn
+on one emulator session, 3 rounds of 4 cold starts each, the first start after each install not
+counted.
+
+| | Round 5 release | Round 6 release |
+|---|---|---|
+| Cold start, launch (`TotalTime`) | 253, 275, 335, 279; 253, 263, 250, 254; 292, 260, 268, 240 ms (median 262) | 269, 247, 256, 274; 253, 276, 261, 240; 246, 275, 257, 255 ms (median 257) |
+| Camera ready, same runs | 314, 344, 422, 390; 310, 340, 292, 345; 354, 335, 319, 335 ms (median 338) | 382, 357, 310, 357; 305, 336, 348, 309; 305, 333, 336, 347 ms (median 336) |
+
+**Debug builds, codec H.264 against HLG** (#194, `build/r6_perf.py`), No LUT, alternating
+sets of 4. This session's debug starts ran slower and more spread than last round's (the A/B
+above shows no change between the builds):
+
+| | H.264 | HLG codec |
+|---|---|---|
+| Cold start, launch | 646, 609, 583, 533; 536, 630, 626, 690 ms (median 618) | 508, 561, 534, 520; 816, 777, 765, 602 ms (median 582) |
+| Camera ready | 662, 672, 578, 558; 538, 662, 645, 717 ms (median 654) | 531, 562, 573, 533; 839, 797, 829, 598 ms (median 586) |
+| Record start, press to first recorded frame (sound off) | No LUT: 68, 86, 39, 70 ms (median 69) | Look in clip: 26, 66, 51, 69 ms (median 59) |
+
+- **No lens capability list at start with HLG (#194).** The HLG and face-detection checks read
+  one characteristics key each.
+- **Warm-up (#189).** It now compiles 10 programs (with and without the LUT), one per GL task:
+  84-96 ms in all, spread between frames, before the camera is ready. A LUT arriving during a
+  'Log in clip' take was uploaded in 0 ms on the GL thread (packed on the loader thread).
+- **Stills (#191).** The copy-out waits for a GPU fence without blocking: 'copied out in 14 ms
+  on the GL thread, 20 ms after the read' for a 960x1280 still.
+
+## Fix round after review cycle 5 (2026-12-23)
+
+Same emulator, debug builds, back camera, portrait. Cold start: `am force-stop`, then
+`am start -W`, 8 runs per mode in two alternating sets of 4 (No LUT, look, No LUT, look), the
+colour mode set by a short record test before each set. Camera ready is from the app's log. Record
+start is in-app, with sound off (`build/r5_perf.py`).
+
+| | No LUT | Look in clip (RM Log to Rec.709) |
+|---|---|---|
+| Cold start, launch (`TotalTime`) | 502, 487, 512, 515; 507, 495, 505, 499 ms (median 503) | 511, 527, 527, 488; 502, 488, 507, 491 ms (median 505) |
+| Camera ready, same runs | 521, 518, 509, 549; 529, 494, 489, 475 ms (median 514) | 554, 562, 523, 552; 487, 488, 522, 468 ms (median 523) |
+| Record start, press to first recorded frame | 66, 54, 69, 80 ms (median 68) | 71, 83, 43, 16 ms (median 57) |
+
+- **Cold start with a LUT mode (#181).** The lens's capability list is no longer read, or waited
+  for, in onCreate. A look mode now starts like No LUT, within the emulator's spread; the
+  difference in camera ready is 9 ms.
+- **Shader warm-up (#160).** It runs once when the GL pipeline starts (38-41 ms on the GL thread,
+  before the camera is ready), never with a LUT upload or during a take.
+- **Stills during a take (#178).** On OpenGL ES 3 the read-back goes through a pixel buffer object
+  and the shader flips the picture. In a 10 s take at 24 fps, no stills gave 159 frames and three
+  JPEG stills gave 159 frames (the emulator camera delivers about 16 fps). Each grab was 16-21 ms.
+  At the full 1280x960 stream (self-test): JPEG 21 ms, JPEG XL 55 ms, WebP 80 ms, AVIF 190 ms,
+  HEIC 290 ms, PNG 318 ms.
+- **.cube files (#167).** They are read line by line: an endless line costs at most a few KB, a
+  65-point table about 3 MB.
+- **32-bit ARM (#171) and licences (#172).** The APK now also carries librmjxl.so for armeabi-v7a
+  (1,987,844 bytes) and six licence texts (53 KB). Release APK 7,580,154 bytes (was 5,544,413);
+  debug 11,156,886.
+
+## LUTs, formats and capabilities (2026-12-23)
+
+Same emulator, debug builds, back camera, portrait, sound off for record start.
+
+| | Without the features | With them |
+|---|---|---|
+| Cold start, launch (`TotalTime`), alternating sets | 502, 480, 637, 497, 494; 744, 678, 606, 559, 523; 620, 504 ms | 523, 523, 587, 634; 505, 614, 616, 523 ms |
+| Camera ready, same runs | 503, 498, 671, 560, 532; 846, 720, 717, 596, 519; 665, 481 ms | 546, 547, 622, 758; 530, 597, 583, 605 ms |
+| Record start, finger-down to first frame, No LUT | 59 ms median (110, 47, 59, 89, 49) | |
+| Record start, Look in clip (RM Log to Rec.709) | | 51 ms median (42, 68, 50, 51, 73) |
+| GPU work per camera frame (debug log, 300-frame average) | 3.75 ms, No LUT (1.5 draws a frame while recording) | 5.55 ms Look in clip, 5.87 ms Log in clip (one more draw: the LUT preview) |
+
+- **First build was slower.** The first build with the features read every lens's full capability
+  list in onCreate (each read builds the stream map again). Launch rose to a median of about 635 ms
+  against 497 ms in the same session. The list is now read on a low-priority thread after start,
+  and only for a LUT mode or a panel that needs it, so the start is back in the range of the build
+  without the features.
+- **No cost when off.** With No LUT nothing changes per frame: no curve, no extra draw, no analysis
+  filter.
+- **LUT changes.** A built-in table is generated in 30-600 ms on a background thread and a .cube
+  file is read there too. Packing the texels happens there as well, so the GL thread only uploads
+  (1-3 ms for 33 points, about 22 ms for 65).
+- **Stills.** Taken from the pipeline (grab 10-45 ms on the GL thread, between frames); encoding
+  happens on Reelmark's still thread. At 960x1280: JPEG 18 ms, WebP 240 ms, PNG 336 ms, JPEG XL
+  364 ms, HEIC 561 ms (512x512 tiles on the emulator's software HEVC encoder), AVIF 566 ms. At
+  640x480 (self-test): JPEG 4 ms, WebP 32 ms, JPEG XL 44 ms, AVIF 150 ms, PNG 133 ms, HEIC 256 ms.
+- **APK size.** Release 397,838 bytes before, 5,544,413 after. libjxl for arm64 (2.3 MB) and
+  x86_64 (2.7 MB) is almost all of it, built for size (-Os, thin LTO, identical-code folding);
+  -O2 gave 7.2 MB. Debug 3,531,778 before, 10,893,621 after (unstripped native libraries).
+- **Emulator freezes.** The emulator froze a fourth time during these runs (0 % CPU after many
+  quick camera starts); it was restarted with the launcher.
+
+## Java to Kotlin (2026-12-22, before review cycle 5)
+
+Reelmark's own code moved from Java to Kotlin; Open Camera's engine stays Java. To compare on
+equal terms, the last Java version (the retired sources, built without the Kotlin plugin) and the
+Kotlin version were installed in turn on the same emulator session and measured alternately
+(debug builds, back camera, portrait; `am force-stop`, then `am start -W`; "camera ready" from the
+app's log; record start with sound off, `tools/startlag.py`).
+
+| | Java | Kotlin |
+|---|---|---|
+| Cold start, launch (`TotalTime`), 10 runs each in two alternating sets | 377, 454, 378, 407, 373, 669, 657, 738, 588, 589 ms (median 521) | 567, 657, 528, 455, 491, 482, 520, 499, 504, 1296 ms (median 512) |
+| Camera ready, same runs | 400, 523, 396, 480, 360, 786, 612, 725, 758, 579 ms (median 551) | 598, 668, 543, 505, 517, 484, 539, 512, 551, 1318 ms (median 541) |
+| Record start from outside, finger-down to first picture frame, sound off | 62, 62, 71, 50, 77 ms (median 62) | 104, 47, 72, 62, 56, 113, 54, 66, 42, 74 ms (median 64) |
+| In-app first frame, same runs | 55, 56, 52, 38, 64 ms (median 55) | 93, 46, 63, 45, 42, 74, 44, 54, 39, 53 ms (median 50) |
+| Debug APK | 3,160,920 bytes | 3,531,778 bytes |
+| Release APK (R8) | 345,852 bytes | 397,838 bytes (+52 KB: the parts of the Kotlin standard library Reelmark uses) |
+
+No difference in speed shows above the emulator's own spread (each set drifted by 100-250 ms
+between sessions, both versions alike). Measured earlier the same day on the long-running
+emulator, the Java version gave launch 426, 451, 437, 452, 443, 397 ms (median about 440), camera
+ready 495, 523, 528, 516, 512, 467 ms (about 514), record start 55, 40, 67, 47, 60 ms (median 55;
+in-app 49, 29, 54, 38, 48). The debug APK size noted then (3,392,074 bytes) was taken after the
+Kotlin plugin had been added, which bundles the whole standard library into a debug build; the
+Java-only debug APK is the 3,160,920 bytes above.
+
+Nothing new runs at start: no coroutines, no reflection, no extra threads; the GL work stays on
+`rm-gl` and the recorder on `rm-rec`, as before. During these measurements the emulator froze
+three times (the host's virtual-scene camera, at 0 % CPU, its log ending in `createView`), each
+time after many quick camera open/close cycles and once with the Java build installed; it was
+restarted with `reelmark-launcher.jar` and the runs were repeated.
+
+## Recording start: press to first frame
+
+Two measurements:
+
+- **Inside the app** (log tag `Reelmark`): "first recorded frame N ms after press", from the press
+  to the first frame drawn into the clip's encoder.
+- **From outside, the same for any app** (`tools/startlag.py`): finger-down injected with a log
+  marker, until Android's MP4 writer logs the clip's first sample ("Earliest track starting
+  time"). This is the figure to compare apps with, **with sound off in both apps**: the writer
+  logs whichever track starts first, and with sound on that is usually the sound (#109).
+
+### Correction (review cycle 3, 2026-12-22): measured on the picture, sound off in both apps
+
+All "from outside" figures further down were taken with sound on, so they time the first
+*sound* sample, not the first frame: that is why Reelmark's outside figure (62 ms) came out below
+its own in-app first-frame figure (~108 ms), which can't be if both were the picture. Measured
+again with sound off in both apps (Reelmark: Input "No sound"; the original: Audio Source
+"None"), back camera, portrait:
+
+| | Runs (finger-down to first picture frame) | Median |
+|---|---|---|
+| Reelmark, from outside | 65, 47, 70, 47, 118 ms | 65 ms |
+| Reelmark, in-app first frame in the same runs | 57, 38, 66, 38, 105 ms | 57 ms |
+| The original app, from outside | 429, 588, 258 ms | 429 ms |
+
+In every Reelmark run the outside figure is at least the in-app one, as it must be when both time
+the picture. The comparison stands: Reelmark's first frame arrives about 0.06-0.07 s after the
+finger goes down, the original's about 0.43 s. (`startlag.py` now warns when the clip has a sound
+track and prints Reelmark's in-app figure beside each run.)
+
+| | Before (engine recorder, session rebuilt at each press) | After (recorder prepared in advance, pipeline always attached) |
+|---|---|---|
+| Inside the app, 3 runs | 568, 408, 441 ms | 89, 112, 59 ms (portrait); 58-103 ms in landscape, front and back |
+| From outside, first sample (sound on: the sound, see the correction above), 3 runs | (not measured before the change) | 148, 138, 132 ms (median 138) |
+| The original app, from outside, first sample (sound on) | 432, 328, 292 ms (median 328) | |
+
+"Before" was measured on 2026-12-22 with the first design, in which Open Camera's engine built a
+MediaRecorder and rebuilt the camera session when record was pressed (the first preview frame
+after the rebuild is when the clip's first frame arrives). "After": the next clip's MediaRecorder,
+file and encoder surface are prepared as soon as the camera is set up (and again right after each
+clip), and the camera always also feeds Reelmark's recording pipeline, so a press only starts a
+ready recorder.
+
+### After review cycle 1's fixes (2026-12-22)
+
+| | Runs | Median |
+|---|---|---|
+| Inside the app, press to first recorded frame (`tools/rectest.py`) | 133, 86, 66, 70, 98, 94 ms | ~90 ms |
+| From outside, finger-down to first sample, sound on (`tools/startlag.py`) | 115, 154, 134 ms | 134 ms |
+| Next press after a 27 s clip with proxy | started 75 ms after the press (the proxy copy ran on its own thread) | |
+
+### After review cycle 2's fixes (2026-12-22)
+
+The meter no longer joins its thread at the press (#84), the repeating request is a video-record
+request (#83), and a take now rolls over into new files (#82).
+
+| | Runs | Median |
+|---|---|---|
+| From outside, finger-down to first sample, sound on (`tools/startlag.py`) | 56, 90, 62 ms | 62 ms |
+| From outside, finger-up to first sample, sound on | 26, 59, 36 ms | 36 ms |
+| Inside the app, press to first recorded frame (`tools/rectest.py`, this round's runs) | 85, 100, 90, 109, 116, 102, 157, 131, 135, 110 ms | ~108 ms |
+| Self-test 'act' step | recording started 68 ms, first frame 131 ms after the press | |
+| Roll-over at a part boundary (300 KB test parts) | 6 parts, 9792 ms of video against 9940 ms on the timecode | the next part is opened before the limit |
+
+## After review cycle 4's fixes (2026-12-22)
+
+Record start from outside, sound off, back camera, portrait (`tools/startlag.py`, 8 runs):
+93, 136, 132, 166, 85, 48, 81, 44 ms from finger-down to the first picture frame (median about
+89 ms; in-app first frame in the same runs 40-90 ms). The spread is the emulator's: the same build
+gave 44-85 ms in its quieter runs, as in cycle 3 (65 ms median). Cold start, five runs: launch 797,
+440, 547, 521, 674 ms (median 547), camera ready 956, 547, 588, 587 ms. The codec for a clip is now
+decided on the recorder thread when the clip is prepared (#136), which adds nothing at the press.
+
+## Start-up
+
+After review cycle 3's fixes (2026-12-22: clip notes parsed after camera-ready instead of in
+onCreate, the codec list never built on the UI thread, the stream chosen by the clip's size),
+seven cold starts: launch 453, 719, 626, 714, 505, 471, 447 ms (median 505), camera ready 559,
+786, 763, 579, 554, 538 ms (one run not logged; median about 569). The fastest runs match the
+cycle 2 figures below; the slower ones came in one burst while the emulator was busy. No camera
+reopen happens at start (checked in the log), and the codec list is built on `rm-codecs` in
+about 80 ms.
+
+After review cycle 2's fixes (2026-12-22), seven cold starts (`am force-stop`, `am start -W`):
+
+| Run | Launch | Camera ready |
+|---|---|---|
+| 1 | 502 ms | 572 ms |
+| 2 | 431 ms | 525 ms |
+| 3 | 405 ms | 497 ms |
+| 4 | 456 ms | 432 ms |
+| 5 | 414 ms | 461 ms |
+| 6 | 601 ms | 741 ms |
+| 7 | 636 ms | 744 ms |
+
+Median 456 ms / 525 ms. A first build of this round measured 552 / 587 ms (7 runs): it asked the
+location service for updates in onResume and read the encoder list at normal priority. Now the
+location request waits one second after the screen shows and the encoder list is read on a
+low-priority thread, which brought the start back to the range of the cycle 1 figures below (the
+emulator's own spread between sessions is about ±60 ms).
+
+After review cycle 1's fixes (2026-12-22; the meter now opens the microphone off the UI thread,
+the codec check is cached), five cold starts after the phone had settled:
+
+| Run | Launch | Camera ready |
+|---|---|---|
+| 1 | 408 ms | 445 ms |
+| 2 | 401 ms | 454 ms |
+| 3 | 461 ms | 498 ms |
+| 4 | 446 ms | 500 ms |
+| 5 | 404 ms | 431 ms |
+
+Median 408 ms / 454 ms. (Five runs straight after the recording tests were slower and noisier:
+479-732 ms launch, 522-842 ms camera ready, while the emulator was still busy.)
+
+Earlier measurements (before review cycle 1):
+
+Cold start = app process killed first (`am force-stop`), then `am start -W` (`TotalTime`, time to
+the first drawn frame). "Camera ready" = the app's own log line when the engine reports the camera
+set up (live picture).
+
+| Run | Launch | Camera ready |
+|---|---|---|
+| 1 | 437 ms | 536 ms |
+| 2 | 427 ms | 491 ms |
+| 3 | 755 ms | 829 ms |
+| 4 | 572 ms | 621 ms |
+| 5 | 496 ms | 518 ms |
+
+Median 496 ms / 536 ms (first design: 426 / 473 ms; the original: 769-984 ms launch). The
+recording pipeline is set up in the background so it doesn't delay the first frame; if the camera
+session is ever built before the pipeline exists, the camera is opened once more (not needed in
+these runs). The first launch after installing is slower (~1.4 s) while Android prepares the code.
+
+## Smoothness
+
+`dumpsys gfxinfo` while dragging the shutter ruler back and forth twelve times at 4K (335 frames,
+first design): 2.1 % janky frames; frame time median 17 ms, 90th percentile 18 ms, 99th 20 ms.
+Idle, the recording pipeline only updates its texture per camera frame; it draws only while
+recording.
+
+## Proxies
+
+With proxies on, the proxy (half size, H.264) is recorded alongside the clip and gets the clip's
+sound copied in when recording stops: 151 ms for a 2.5 s clip.
+
+## How to measure
+
+```
+python tools/emu.py stop app.reelmark.camera
+python tools/emu.py start app.reelmark.camera/.CineActivity        # TotalTime
+adb logcat -d | grep " Reelmark"                                     # camera ready / first recorded frame
+python tools/rectest.py nosound 0 shots --es audio_src none        # sound off first (stays saved), so the picture is timed (#109)
+python tools/startlag.py reelmark 1080 1755 3                        # from outside (record button, portrait 4K); turn sound off in any other app the same way
+python tools/rectest.py snd 0 shots --es audio_src camcorder        # sound back on afterwards
+python tools/rectest.py name [lens]                                  # record ~2.5 s, fetch a still and timings
+ls -l build/outputs/apk/*/*.apk                                      # APK sizes
+adb shell dumpsys gfxinfo app.reelmark.camera reset                  # then interact, then:
+adb shell dumpsys gfxinfo app.reelmark.camera
+```

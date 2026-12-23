@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Reelmark's own mark: an amber ring with three reel holes and a record dot, on graphite. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFB43A"
+        android:pathData="M54,26a28,28 0,1 1,0 56a28,28 0,1 1,0 -56zM54,32a22,22 0,1 0,0 44a22,22 0,1 0,0 -44z" />
+    <path android:fillColor="#FFFFB43A" android:pathData="M54,36a5,5 0,1 1,0 10a5,5 0,1 1,0 -10z" />
+    <path android:fillColor="#FFFFB43A" android:pathData="M41,59a5,5 0,1 1,0 10a5,5 0,1 1,0 -10z" />
+    <path android:fillColor="#FFFFB43A" android:pathData="M67,59a5,5 0,1 1,0 10a5,5 0,1 1,0 -10z" />
+    <path android:fillColor="#FFE8452C" android:pathData="M54,50a4,4 0,1 1,0 8a4,4 0,1 1,0 -8z" />
+</vector>

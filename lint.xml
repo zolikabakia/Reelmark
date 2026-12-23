@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Reelmark's own lint exceptions, each with its reason (#118). Everything else that lint finds
+     in Reelmark's code fails the build; lint-baseline.xml only lists what came with Open Camera
+     and the build setup. -->
+<lint>
+    <!-- Reelmark is English-only and builds its screens in code: its texts are written where they
+         are used, not in string resources. -->
+    <issue id="SetTextI18n">
+        <ignore path="src/main/kotlin/app/reelmark/**" />
+    </issue>
+    <!-- Reelmark's views are only ever created in code, never inflated from layout XML, so the
+         XML constructors lint asks for would never run. -->
+    <issue id="ViewConstructor">
+        <ignore path="src/main/kotlin/app/reelmark/**" />
+    </issue>
+    <!-- Reelmark's drawn controls (rulers, readouts, tab bar, chips, slate tiles, settings rows)
+         handle touch per region in onTouchEvent instead of a single click; they don't call
+         performClick. Known accessibility gap: a TalkBack-friendly version would expose each
+         region as a virtual view. -->
+    <issue id="ClickableViewAccessibility">
+        <ignore path="src/main/kotlin/app/reelmark/**" />
+    </issue>
+    <!-- Reelmark lists its own clips (Movies/Reelmark) and imports others only through the system
+         file picker; READ_MEDIA_VIDEO is there so clips made before a reinstall still show. A
+         partial 'selected videos' grant is not needed for either (#145). -->
+    <issue id="SelectedPhotoAccess">
+        <ignore path="src/main/AndroidManifest.xml" />
+    </issue>
+    <!-- fullUser on purpose: the camera screen follows the phone in all four directions and the
+         'Lock orientation' setting locks it at run time (#145). -->
+    <issue id="DiscouragedApi">
+        <ignore path="src/main/AndroidManifest.xml" />
+    </issue>
+    <!-- Reelmark's own flash icon, referenced from engine_strings.xml: the engine's flash list
+         points at it (tools/engine_res.py); lint can't see the engine's use (#145). -->
+    <issue id="UnusedResources">
+        <ignore path="src/main/res/drawable/ic_flash.xml" />
+    </issue>
+    <!-- The engine uses the platform's android.media.ExifInterface instead of AndroidX's
+         (a Reelmark change): Reelmark ships no AndroidX runtime libraries. -->
+    <issue id="ExifInterface">
+        <ignore path="src/main/java/net/sourceforge/opencamera/cameracontroller/Camera2Settings.java" />
+    </issue>
+</lint>

@@ -1,0 +1,72 @@
+package app.reelmark.camera.colour
+
+/** What the colour pipeline does for one clip, worked out from the person's choice and what the
+ *  camera can give (pure; unit-tested).
+ *
+ *  - [Mode.NONE]: nothing changes; the camera's own picture is recorded and shown.
+ *  - [Mode.LOOK]: the picture is turned into RM Log and the LUT is applied to both the clip and
+ *    the screen ("look recorded").
+ *  - [Mode.LOG]: the clip is RM Log, the screen shows the LUT ("log recorded, look on screen").
+ *
+ *  RM Log comes from the camera itself where it takes a contrast curve ([Source.CURVE]: the curve
+ *  is RM Log, the GPU does nothing to it); otherwise the GPU converts the camera's standard
+ *  picture ([Source.STANDARD], taken as sRGB) or its HLG output ([Source.HLG]) to RM Log. */
+data class ColourPlan(val mode: Mode, val lutId: String?, val interp: Lut.Interp, val measureLook: Boolean, val source: Source) {
+    enum class Mode(val key: String) {
+        NONE("none"), LOOK("look"), LOG("log");
+
+        companion object {
+            fun of(key: String) = entries.firstOrNull { it.key == key } ?: NONE
+        }
+    }
+
+    enum class Source { CURVE, STANDARD, HLG }
+
+    enum class Convert { NONE, FROM_SRGB, FROM_HLG }
+
+    val active get() = mode != Mode.NONE
+
+    /** The camera is asked for the RM Log curve. */
+    val cameraCurve get() = active && source == Source.CURVE
+
+    /** The GPU's first step, before any LUT. */
+    val convert: Convert
+        get() = when {
+            !active -> Convert.NONE
+            source == Source.STANDARD -> Convert.FROM_SRGB
+            source == Source.HLG -> Convert.FROM_HLG
+            else -> Convert.NONE
+        }
+
+    /** The screen shows the LUT (needs a LUT that loaded). */
+    val previewLut get() = active && lutId != null
+
+    /** The clip carries the LUT. */
+    val recordLut get() = mode == Mode.LOOK && lutId != null
+
+    /** What the analysis copy (histogram, zebra, peaking, false colour) needs done on the CPU:
+     *  the same conversion, and the LUT too when the look is measured. */
+    val analysisLut get() = previewLut && measureLook
+
+    /** What the clip's notes say about its colour ("RM Log, look on screen: RM Rich"). */
+    fun describe(lutTitle: String?): String = when {
+        !active -> ""
+        mode == Mode.LOOK && lutTitle != null -> "Look: $lutTitle"
+        mode == Mode.LOOK -> "RM Log"
+        lutTitle != null -> "RM Log (on screen: $lutTitle)"
+        else -> "RM Log"
+    }
+
+    companion object {
+        /** The conversion as a 256-entry table (0..1) for the CPU (the analysis copy). */
+        fun convertTable(c: Convert): FloatArray? = when (c) {
+            Convert.NONE -> null
+            Convert.FROM_SRGB -> FloatArray(256) { RmLog.encode(Transfer.srgbToLinear(it / 255.0)).toFloat() }
+            // HLG's peak is ~12x reference white; reference white (75 % HLG) maps to RM Log's clip
+            Convert.FROM_HLG -> FloatArray(256) { RmLog.encode(Transfer.hlgToLinear(it / 255.0) * HLG_SCALE).toFloat() }
+        }
+
+        /** HLG scene light 1.0 is its peak; 0.75 HLG code (reference white) is ~0.265 of that. */
+        const val HLG_SCALE = 1 / 0.2646
+    }
+}

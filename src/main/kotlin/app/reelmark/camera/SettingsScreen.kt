@@ -1,0 +1,895 @@
+package app.reelmark.camera
+
+import android.Manifest
+import android.app.AlertDialog
+import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.graphics.Bitmap
+import android.os.Build
+import app.reelmark.camera.colour.Lut
+import app.reelmark.camera.colour.LutLibrary
+import app.reelmark.camera.rec.ClipRecorder
+import app.reelmark.camera.rec.Formats
+import app.reelmark.camera.rec.JxlNative
+import app.reelmark.camera.ui.Icons
+import org.json.JSONObject
+
+/** The Settings tab: one scrolling list in sections. A row with a value opens a page of choices;
+ *  a row with a switch flips it. Every change is saved at once and applied to the camera.
+ */
+internal class SettingsScreen(private val a: CineActivity) {
+    private val frame = FrameLayout(a).apply { setBackgroundColor(Theme.BG) }
+    private val list = LinearLayout(a).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(Theme.dpi(18f), Theme.dpi(8f), Theme.dpi(18f), Theme.dpi(40f))
+    }
+    private var page: ScrollView? = null   // open choice page
+    /** Where back goes from the open page, if not to the settings list (a licence text). */
+    private var pageUp: (() -> Unit)? = null
+    private var landscape = false
+
+    /** A row: a choice (key + values), a switch (key), or an action. */
+    private class Item(val section: String, val title: String, val key: String? = null,
+                       var labels: Array<String> = emptyArray(), var values: Array<String> = emptyArray(),
+                       val toggle: Boolean = false, val action: (() -> Unit)? = null, val intValue: Boolean = false) {
+        /** The shown value, worked out once per refresh rather than on every redraw: the
+         *  Microphone and Resolution rows ask Android and the engine (#91). */
+        var cachedLabel: String? = null
+        /** Per value: whether this phone can do it, and if not, why (greyed out on the page). */
+        var enabled: BooleanArray? = null
+        var whys: Array<String>? = null
+    }
+
+    /** How many times a row's label was worked out (read by the self-test, #91). */
+    var labelResolves = 0
+        private set
+
+    private val items = ArrayList<Item>()
+
+    init {
+        frame.addView(ScrollView(a).apply { addView(list) })
+        define()
+        build()
+    }
+
+    fun view(): View = frame
+
+    fun setLandscape(l: Boolean) {
+        landscape = l
+        val side = Theme.dpi(if (l) 48f else 18f)
+        list.setPadding(side, Theme.dpi(8f), side, Theme.dpi(40f))
+    }
+
+    // ------------------------------------------------------------------------------------------
+
+    private fun choice(section: String, title: String, key: String, labels: Array<String> = emptyArray(),
+                       values: Array<String> = emptyArray(), intValue: Boolean = false) {
+        items.add(Item(section, title, key, labels, values, intValue = intValue))
+    }
+
+    private fun toggle(section: String, title: String, key: String) {
+        items.add(Item(section, title, key, toggle = true))
+    }
+
+    private fun action(section: String, title: String, r: (() -> Unit)?) {
+        items.add(Item(section, title, action = r))
+    }
+
+    private fun define() {
+        choice("RECORDING", "Codec", Prefs.CODEC)   // filled from the phone's encoders (Formats)
+        choice("RECORDING", "Resolution", Prefs.QUALITY)   // filled from the camera
+        choice("RECORDING", "Bitrate", Prefs.BITRATE, arrayOf("Auto (from the camera)", "10 Mbit/s", "25 Mbit/s", "50 Mbit/s", "100 Mbit/s", "200 Mbit/s"),
+                Formats.BITRATES.toTypedArray())
+        choice("RECORDING", "Container", Prefs.CONTAINER)   // MP4; MOV greyed out with the reason
+        action("RECORDING", "Key-frame interval: chosen by Android") { info("Key-frame interval", Formats.keyFrameNote) }
+        choice("RECORDING", "Colour", Prefs.COLOR, arrayOf("Standard (Rec.709)", "Flat (for grading)"), arrayOf("rec709", "flat"))
+        choice("RECORDING", "When frames drop", Prefs.DROP_ACTION, arrayOf("Show a warning", "Stop recording"), arrayOf("warn", "stop"))
+        toggle("RECORDING", "Also record a small proxy copy", Prefs.PROXY)
+
+        toggle("CAMERA", "Record vertical video", Prefs.VERTICAL)
+        choice("CAMERA", "Record start / stop cue", Prefs.INDICATOR, arrayOf("None", "Beep", "Beep and screen flash"), arrayOf("none", "beep", "beep_flash"))
+        toggle("CAMERA", "Volume keys start and stop recording", Prefs.VOLUME_RECORD)
+        toggle("CAMERA", "Hold white balance while recording", Prefs.LOCK_WB_REC)
+        choice("CAMERA", "Show shutter as", Prefs.SHUTTER_ANGLE, arrayOf("Speed (1/50)", "Angle (180°)"), arrayOf("false", "true"))
+        choice("CAMERA", "Anti-flicker", Prefs.ANTIFLICKER, arrayOf("Auto", "Off", "50 Hz", "60 Hz"), arrayOf("auto", "off", "50", "60"))
+        toggle("CAMERA", "Correct lens distortion", Prefs.LENS_CORR)
+        toggle("CAMERA", "Turn picture upside down (lens adapters)", Prefs.FLIP)
+        toggle("CAMERA", "Keep the current orientation", Prefs.LOCK_ORIENT)
+        toggle("CAMERA", "Mirror the front camera", Prefs.MIRROR_FRONT)
+
+        choice("AUDIO", "Input", Prefs.AUDIO_SRC, arrayOf("Camera microphone (tuned)", "Plain microphone", "Unprocessed", "No sound"),
+                arrayOf("camcorder", "mic", "unprocessed", "none"))
+        choice("AUDIO", "Microphone", Prefs.MIC)   // filled from the phone
+        choice("AUDIO", "Sound format", Prefs.AUDIO_FORMAT)   // AAC; PCM greyed out with the reason
+        choice("AUDIO", "Channels", Prefs.CHANNELS, arrayOf("Mono", "Stereo"), arrayOf("mono", "stereo"))
+        choice("AUDIO", "Sample rate", Prefs.SAMPLE_RATE, arrayOf("Auto", "44.1 kHz", "48 kHz"), arrayOf("auto", "44100", "48000"))
+        choice("AUDIO", "Meter scale", Prefs.METER, arrayOf("VU, reference -18 dBFS", "VU, reference -20 dBFS", "Peak, reference -18 dBFS", "Peak, reference -20 dBFS"),
+                arrayOf("vu18", "vu20", "ppm18", "ppm20"))
+
+        choice("MONITORING", "Focus assist style", Prefs.PEAK_STYLE, arrayOf("Sharp edges glow", "Thick coloured lines"), arrayOf("edges", "lines"))
+        choice("MONITORING", "Focus assist colour", Prefs.PEAK_COLOR, arrayOf("White", "Black", "Red", "Green", "Blue"),
+                arrayOf("white", "black", "red", "green", "blue"))
+        choice("MONITORING", "Guide and frame opacity", Prefs.GUIDE_OPACITY, arrayOf("25%", "50%", "75%", "100%"), arrayOf("25", "50", "75", "100"), intValue = true)
+        choice("MONITORING", "Guide colour", Prefs.GUIDE_COLOR, arrayOf("White", "Black", "Red", "Green", "Blue", "Amber"),
+                arrayOf("white", "black", "red", "green", "blue", "amber"))
+        toggle("MONITORING", "Show audio meters", Prefs.SHOW_METERS)
+        toggle("MONITORING", "Show histogram", Prefs.SHOW_HISTOGRAM)
+        toggle("MONITORING", "Show storage", Prefs.SHOW_STORAGE)
+        toggle("MONITORING", "Show battery level", Prefs.SHOW_BATTERY)
+
+        choice("COLOUR", "LUT use", Prefs.COLOUR_MODE, arrayOf("No LUT", "Look recorded", "Log recorded, look on screen"), arrayOf("none", "look", "log"))
+        choice("COLOUR", "LUT", Prefs.LUT)   // built-in looks and imported .cube files
+        choice("COLOUR", "LUT interpolation", Prefs.LUT_INTERP, arrayOf("Tetrahedral (best)", "Trilinear"), arrayOf("tetra", "trilinear"))
+        choice("COLOUR", "Monitoring tools measure", Prefs.LUT_MEASURE, arrayOf("The look (after the LUT)", "The log signal"), arrayOf("look", "log"))
+        action("COLOUR", "Manage LUTs", ::openLuts)
+        action("COLOUR", "About RM Log") { info("RM Log", RM_LOG_NOTE) }
+
+        choice("STILLS", "Still format", Prefs.STILL_FORMAT)   // only what this phone can write
+
+        choice("CAMERA PROCESSING", "Noise reduction", Prefs.NOISE_MODE)   // the lens's own modes
+        choice("CAMERA PROCESSING", "Sharpening", Prefs.EDGE_MODE)
+        choice("CAMERA PROCESSING", "Colour-fringe correction", Prefs.ABERRATION_MODE)
+        choice("CAMERA PROCESSING", "Tone-curve quality (no LUT, standard colour)", Prefs.TONEMAP_MODE)
+        choice("CAMERA PROCESSING", "Optical stabilisation", Prefs.OIS_MODE)
+        toggle("CAMERA PROCESSING", "Show detected faces", Prefs.FACES)
+        action("CAMERA PROCESSING", "Camera info", ::openCameraInfo)
+
+        toggle("FILES", "Save location with clips", Prefs.SAVE_LOCATION)
+        choice("FILES", "Clip names", Prefs.FILENAME, arrayOf("Date and time (RM_20261222_183000)", "Camera, reel, scene, take (A001_S01_T01)"),
+                arrayOf("date", "reel"))
+
+        action("PRESETS", "Save these settings as a preset", ::savePreset)
+        action("PRESETS", "Load a preset", ::loadPreset)
+
+        action("RESET", "Reset all settings", ::confirmReset)
+
+        action("ABOUT", "Reelmark " + versionName(), null)
+        action("ABOUT", "Built on Open Camera") {
+            info("Built on Open Camera",
+                    "Reelmark's camera engine comes from Open Camera by Mark Harman and contributors, " +
+                            "used under the GNU General Public License version 3. Reelmark's interface is its own.")
+        }
+        action("ABOUT", "Licence: GNU GPL version 3") {
+            info("Licence",
+                    "Reelmark is free software: you may share and change it under the GNU General Public License " +
+                            "version 3. It comes with no warranty. The full text is under Open-source licences.")
+        }
+        action("ABOUT", "Open-source licences", ::openLicences)
+        action("ABOUT", "Works offline") {
+            info("Works offline", "Reelmark needs no account and no internet: clips stay on this phone.")
+        }
+    }
+
+    private fun dialog() = AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+
+    private fun info(title: String, text: String) {
+        dialog().setTitle(title).setMessage(text).setPositiveButton("OK", null).show()
+    }
+
+    private fun versionName(): String = try {
+        a.packageManager.getPackageInfo(a.packageName, 0).versionName ?: ""
+    } catch (_: Exception) {
+        ""
+    }
+
+    private fun build() {
+        list.removeAllViews()
+        list.addView(TextView(a).apply {
+            text = "Settings"
+            setTextColor(Theme.TEXT)
+            textSize = 26f
+            typeface = Theme.BOLD
+            setPadding(0, Theme.dpi(14f), 0, Theme.dpi(6f))
+        })
+        var section: String? = null
+        for (item in items) {
+            if (item.section != section) {
+                section = item.section
+                list.addView(TextView(a).apply {
+                    text = item.section
+                    setTextColor(Theme.ACCENT)
+                    textSize = 12.5f
+                    typeface = Theme.BOLD
+                    letterSpacing = 0.08f
+                    setPadding(0, Theme.dpi(22f), 0, Theme.dpi(6f))
+                })
+            }
+            list.addView(Row(a, item), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dpi(56f)))
+        }
+    }
+
+    fun refresh() {
+        for (item in items) item.cachedLabel = null
+        redrawRows()
+    }
+
+    /** Redraws every row without changing anything (self-test, #91). */
+    fun redrawRows() {
+        for (i in 0 until list.childCount) list.getChildAt(i).invalidate()
+    }
+
+    /** Close an open choice page; false when none was open. */
+    fun back(): Boolean {
+        val p = page ?: return false
+        pageUp?.let { up ->
+            pageUp = null
+            up()
+            return true
+        }
+        frame.removeView(p)
+        page = null
+        refresh()
+        return true
+    }
+
+    private fun currentValue(item: Item, key: String): String = when {
+        item.intValue ->Prefs.integer(key).toString()
+        key == Prefs.SHUTTER_ANGLE -> Prefs.bool(Prefs.SHUTTER_ANGLE).toString()
+        // the stored id may be stale after a reboot: show the microphone found by address
+        key == Prefs.MIC -> Microphones.chosen(a)?.id?.toString() ?: ""
+        // HLG clips have no look or log (#164): the row says what really happens
+        key == Prefs.COLOUR_MODE && a.colour.blockedReason() != null -> "none"
+        else -> Prefs.str(key)
+    }
+
+    private fun options(item: Item, opts: List<Formats.Option>) {
+        item.values = opts.map { it.key }.toTypedArray()
+        item.labels = opts.map { it.title }.toTypedArray()
+        item.enabled = opts.map { it.available }.toBooleanArray()
+        item.whys = opts.map { it.why }.toTypedArray()
+    }
+
+    private fun lensMode(item: Item, kind: LensCaps.Kind) {
+        val ch = a.currentLens?.caps?.choices(kind).orEmpty()
+        if (ch.isEmpty()) {
+            item.values = arrayOf("")
+            item.labels = arrayOf("Not offered by this lens")
+        } else {
+            item.values = ch.map { it.first }.toTypedArray()
+            item.labels = ch.map { it.second }.toTypedArray()
+        }
+        item.enabled = null
+        item.whys = null
+    }
+
+    private fun resolveChoices(item: Item) {
+        when (item.key) {
+            Prefs.CODEC -> {
+                val lens = a.currentLens
+                val spec = a.clipSize()
+                val hlg = lens?.caps?.hlg10 == true && ClipRecorder.hlgProfile(lens.cameraId) != null
+                return options(item, Formats.videoCodecs(ClipRecorder.encoderList(), Build.VERSION.SDK_INT, spec[0], spec[1],
+                        Prefs.integer(Prefs.FPS), hlg, a.pipelineOrNull()?.hlgSurfaces == true,
+                        a.pipelineOrNull()?.tenBitAvailable == true))   // the rate and GPU too (#169, #187)
+            }
+            Prefs.STILL_FORMAT -> return options(item, Formats.stills(ClipRecorder.encoderList(), Build.VERSION.SDK_INT,
+                    a.currentLens?.caps?.raw == true, JxlNative.loaded))
+            Prefs.COLOUR_MODE -> {
+                // with HLG only "No LUT" can be chosen, and the others say why (#164)
+                item.enabled = null
+                item.whys = null
+                val why = a.colour.blockedReason() ?: return
+                item.enabled = booleanArrayOf(true, false, false)
+                item.whys = arrayOf("", why, why)
+                return
+            }
+            Prefs.CONTAINER -> return options(item, Formats.containers())
+            Prefs.AUDIO_FORMAT -> return options(item, Formats.audioFormats())
+            Prefs.LUT -> {
+                val e = LutLibrary.entries()
+                item.values = e.map { it.id }.toTypedArray()
+                item.labels = e.map { it.title + if (it.builtIn) "" else "  (imported)" }.toTypedArray()
+                return
+            }
+            Prefs.NOISE_MODE -> return lensMode(item, LensCaps.Kind.NOISE)
+            Prefs.EDGE_MODE -> return lensMode(item, LensCaps.Kind.EDGE)
+            Prefs.ABERRATION_MODE -> return lensMode(item, LensCaps.Kind.ABERRATION)
+            Prefs.TONEMAP_MODE -> return lensMode(item, LensCaps.Kind.TONEMAP)
+            Prefs.OIS_MODE -> return lensMode(item, LensCaps.Kind.OIS)
+        }
+        val ids = arrayListOf("")
+        val names = ArrayList<String>()
+        when (item.key) {
+            Prefs.MIC -> {
+                names.add("Automatic")
+                Microphones.builtIn(a).forEachIndexed { i, m ->
+                    ids.add(m.id.toString())
+                    names.add(Microphones.label(m, i))
+                }
+            }
+            Prefs.QUALITY -> {
+                names.add("Best available")
+                try {
+                    for (q in a.preview.getSupportedVideoQuality(Prefs.integer(Prefs.FPS).toString())) {
+                        ids.add(q)
+                        names.add(a.preview.getCamcorderProfileDescriptionShort(q))
+                    }
+                } catch (_: Exception) {
+                    // camera not open yet: only "best"
+                }
+            }
+            else -> return
+        }
+        item.values = ids.toTypedArray()
+        item.labels = names.toTypedArray()
+    }
+
+    private fun currentLabel(item: Item, key: String): String {
+        item.cachedLabel?.let { return it }
+        labelResolves++
+        resolveChoices(item)
+        val i = item.values.indexOf(currentValue(item, key))
+        val label = if (i >= 0) item.labels[i] else item.labels.firstOrNull() ?: ""
+        item.cachedLabel = label
+        return label
+    }
+
+    private fun refuseWhileRecording(): Boolean {
+        if (a.isRecording) a.showToast("Stop recording to change this")
+        return a.isRecording
+    }
+
+    private fun openChoices(item: Item, key: String) {
+        if (refuseWhileRecording())
+            return
+        resolveChoices(item)
+        val side = Theme.dpi(if (landscape) 48f else 18f)
+        val col = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(side, Theme.dpi(8f), side, Theme.dpi(30f))
+        }
+        val p = ScrollView(a).apply {
+            setBackgroundColor(Theme.BG)
+            isClickable = true
+            addView(col)
+        }
+        page = p
+        col.addView(TextView(a).apply {
+            text = "‹  " + item.title
+            setTextColor(Theme.TEXT)
+            textSize = 22f
+            typeface = Theme.BOLD
+            setPadding(0, Theme.dpi(14f), 0, Theme.dpi(16f))
+            contentDescription = "Back"
+            setOnClickListener { back() }
+        })
+        val cur = currentValue(item, key)
+        item.values.forEachIndexed { k, v ->
+            val ok = item.enabled?.getOrNull(k) ?: true
+            val why = item.whys?.getOrNull(k).orEmpty()
+            val c = Choice(a, item.labels[k], v == cur, ok, why)
+            c.setOnClickListener {
+                if (!ok) {
+                    a.showToast(why.ifEmpty { "Not available on this phone" })
+                    return@setOnClickListener
+                }
+                set(item, key, v)
+                back()
+            }
+            col.addView(c, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dpi(54f)))
+        }
+        frame.addView(p)
+    }
+
+    private fun set(item: Item, key: String, value: String) {
+        if (key == Prefs.MIC) {
+            // remember the microphone's address too: its id can change after a reboot (#54)
+            val d = Microphones.find(a, value, "")
+            Prefs.edit().putString(Prefs.MIC, value).putString(Prefs.MIC_ADDR, d?.address ?: "").apply()
+            applyChange(key)
+            return
+        }
+        when {
+            item.intValue -> Prefs.put(key, value.toInt())
+            key == Prefs.SHUTTER_ANGLE -> Prefs.put(key, value.toBoolean())
+            else -> Prefs.put(key, value)
+        }
+        applyChange(key)
+        refresh()   // the shown labels are worked out again
+    }
+
+    private fun flip(key: String) {
+        if (refuseWhileRecording())
+            return
+        Prefs.put(key, !Prefs.bool(key))
+        applyChange(key)
+        refresh()
+    }
+
+    /** Apply a changed setting to the running camera. */
+    private fun applyChange(key: String) {
+        when (key) {
+            Prefs.QUALITY, Prefs.COLOR, Prefs.ANTIFLICKER ->
+                a.preview.reopenCamera()   // the next clip is prepared again once the camera is set up
+            Prefs.LENS_CORR -> {
+                a.applyLensOutputs()
+                a.preview.reopenCamera()
+            }
+            Prefs.CODEC -> a.codecChanged()   // 8 <-> 10 bits rebuilds the GL surfaces; HLG changes the session
+            Prefs.VERTICAL, Prefs.PROXY, Prefs.SAMPLE_RATE, Prefs.BITRATE -> a.prepareRecorder()
+            Prefs.COLOUR_MODE, Prefs.LUT, Prefs.LUT_INTERP, Prefs.LUT_MEASURE -> {
+                if (key == Prefs.LUT) a.colour.retryIfFailed(Prefs.str(Prefs.LUT))   // (#200)
+                a.colour.refresh()
+                a.applyRequestKeys()
+            }
+            Prefs.NOISE_MODE, Prefs.EDGE_MODE, Prefs.ABERRATION_MODE, Prefs.TONEMAP_MODE, Prefs.OIS_MODE -> a.applyRequestKeys()
+            Prefs.FACES -> a.preview.reopenCamera()
+            Prefs.SAVE_LOCATION -> {
+                if (Prefs.bool(Prefs.SAVE_LOCATION)) {
+                    // clips are tagged from GPS only, which needs precise location (#112, #132):
+                    // with none, or only 'Approximate', ask (Android offers the upgrade)
+                    if (a.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                        a.showToast("Clips get their position from GPS, which needs precise location")
+                        a.requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION), 13)
+                    }
+                    a.app.startLocation()   // live positions only while wanted (#62)
+                } else {
+                    a.app.stopLocation()
+                }
+                a.prepareRecorder()
+            }
+            Prefs.AUDIO_SRC, Prefs.CHANNELS, Prefs.MIC -> {
+                a.prepareRecorder()
+                a.restartAudio()   // the meter listens with the new input (#50)
+            }
+            Prefs.METER, Prefs.SHOW_METERS -> a.restartAudio()
+            Prefs.LOCK_ORIENT -> applyOrientationLock(a)
+            Prefs.FLIP, Prefs.MIRROR_FRONT -> applyPreviewTransform(a)
+            Prefs.INDICATOR -> a.updateTone()   // a beep chosen now sounds at the next press (#86)
+        }
+        a.refreshAll()
+        a.startAudio()
+    }
+
+    // ---- pages: LUTs, camera info ----
+
+    /** A page over the list with a back header; [fill] adds its rows. */
+    private fun openPage(title: String, fill: (LinearLayout) -> Unit) {
+        val side = Theme.dpi(if (landscape) 48f else 18f)
+        val col = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(side, Theme.dpi(8f), side, Theme.dpi(30f))
+        }
+        val p = ScrollView(a).apply {
+            setBackgroundColor(Theme.BG)
+            isClickable = true
+            addView(col)
+        }
+        page?.let { frame.removeView(it) }
+        page = p
+        pageUp = null
+        col.addView(TextView(a).apply {
+            text = "‹  $title"
+            setTextColor(Theme.TEXT)
+            textSize = 22f
+            typeface = Theme.BOLD
+            setPadding(0, Theme.dpi(14f), 0, Theme.dpi(16f))
+            contentDescription = "Back"
+            setOnClickListener { back() }
+        })
+        fill(col)
+        frame.addView(p)
+    }
+
+    private fun text(col: LinearLayout, s: String, size: Float, color: Int, bold: Boolean = false, top: Float = 0f) =
+            TextView(a).apply {
+                text = s
+                setTextColor(color)
+                textSize = size
+                typeface = if (bold) Theme.BOLD else Theme.REG
+                setPadding(0, Theme.dpi(top), 0, Theme.dpi(4f))
+                col.addView(this)
+            }
+
+    /** Settings > About > Open-source licences: what the APK carries, each with its licence's
+     *  full text (from the APK itself, offline, #172). */
+    private fun openLicences() {
+        openPage("Open-source licences") { col ->
+            text(col, "Reelmark carries these parts. Tap one for its licence.", 12.5f, Theme.TEXT_DIM, top = 4f)
+            for (e in Licences.ALL) {
+                // one tappable row: the part's name, then its licence and what it does
+                val row = LinearLayout(a).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(Theme.dpi(36f), Theme.dpi(12f), 0, Theme.dpi(12f))
+                    isClickable = true
+                    contentDescription = "${e.name}, ${e.licence}"
+                    setOnClickListener { openLicence(e) }
+                }
+                text(row, e.name, 16f, Theme.TEXT)
+                text(row, "${e.licence}: ${e.what}", 12f, Theme.TEXT_DIM)
+                col.addView(row)
+                col.addView(View(a).apply { setBackgroundColor(Theme.LINE) },
+                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, Theme.dpi(1f))))
+            }
+        }
+    }
+
+    private fun openLicence(e: Licences.Entry) {
+        openPage(e.name) { col ->
+            text(col, e.licence + " — " + e.what, 13f, Theme.TEXT_DIM, top = 2f)
+            // the texts' own line breaks are for 80 columns: joined into paragraphs, so they wrap
+            // to the screen in portrait and landscape alike
+            text(col, Licences.paragraphs(Licences.text(a, e)), 12.5f, Theme.TEXT, top = 8f).apply {
+                setTextIsSelectable(true)
+            }
+        }
+        pageUp = ::openLicences   // back goes to the list, not out of Settings
+    }
+
+    /** Settings > Manage LUTs: import, see each on a test chart, delete. */
+    private fun openLuts() {
+        openPage("LUTs") { col ->
+            val imp = Choice(a, "Import a .cube file…", false)
+            imp.setOnClickListener { a.importLut() }
+            col.addView(imp, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dpi(54f)))
+            text(col, "LUTs are applied to RM Log. Imported files stay on this phone, in Reelmark's own storage; " +
+                    "3D tables up to ${Lut.MAX_SIZE} points (17, 33 and 65 are usual) and 1D tables.", 12.5f, Theme.TEXT_DIM, top = 8f)
+            chartWork.execute { LutLibrary.dropStaleImports() }
+            for (e in LutLibrary.entries()) {
+                val row = LutRow(a, e)
+                col.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dpi(76f)))
+                if (!e.builtIn) row.setOnClickListener {
+                    dialog().setTitle("Delete ${e.title}?").setMessage("The LUT file is removed from Reelmark. Clips keep its name in their notes.")
+                            .setPositiveButton("Delete") { _, _ ->
+                                if (Prefs.str(Prefs.LUT) == e.id) Prefs.put(Prefs.LUT, "b:rm709")
+                                LutLibrary.delete(e.id)
+                                a.colour.forget(e.id)   // a new file of this name loads afresh (#186)
+                                openLuts()
+                            }.setNegativeButton("Cancel", null).show()
+                }
+            }
+        }
+    }
+
+    /** A picked .cube file came back (CineActivity): import it off the UI thread. */
+    fun onLutPicked(uri: android.net.Uri) {
+        Thread({
+            var imported: String? = null
+            val msg = LutLibrary.import(a, uri) { imported = it }
+            a.ui.post {
+                // a LUT of this name that failed to load before (a preset naming a deleted file) is
+                // read again now (#200)
+                imported?.let { a.colour.forget(it) }
+                a.showToast(msg)
+                if (page != null) openLuts()
+            }
+        }, "rm-lut-import").start()
+    }
+
+    /** Settings > Camera info: what each lens and this phone offer. */
+    private fun openCameraInfo() {
+        openPage("Camera info") { col ->
+            val pl = a.pipelineOrNull()
+            text(col, "THIS PHONE", 12.5f, Theme.ACCENT, true, 10f)
+            text(col, "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}", 14f, Theme.TEXT)
+            text(col, "GPU colour pipeline: " + (if (pl?.lut3d == true) "3D LUT texture (OpenGL ES 3)" else "tiled 2D LUT texture") +
+                    if (pl?.surfaces10 == true) ", 10-bit surfaces" else ", 8-bit surfaces", 14f, Theme.TEXT)
+            val enc = ClipRecorder.encoderList()
+            val size = a.clipSize()
+            text(col, "Video codecs", 14f, Theme.TEXT_DIM, true, 8f)
+            val lens = a.currentLens
+            val hlgOk = lens?.caps?.hlg10 == true && ClipRecorder.hlgProfile(lens.cameraId) != null
+            for (o in Formats.videoCodecs(enc, Build.VERSION.SDK_INT, size[0], size[1], Prefs.integer(Prefs.FPS), hlgOk,
+                    a.pipelineOrNull()?.hlgSurfaces == true, a.pipelineOrNull()?.tenBitAvailable == true))
+                text(col, (if (o.available) "✓ " else "– ") + o.title + if (o.available) "" else ": " + o.why, 13.5f, if (o.available) Theme.TEXT else Theme.TEXT_DIM)
+            text(col, "Stills", 14f, Theme.TEXT_DIM, true, 8f)
+            for (o in Formats.stills(enc, Build.VERSION.SDK_INT, lens?.caps?.raw == true, JxlNative.loaded))
+                text(col, (if (o.available) "✓ " else "– ") + o.title + if (o.available) "" else ": " + o.why, 13.5f, if (o.available) Theme.TEXT else Theme.TEXT_DIM)
+            for (l in a.lenses.all()) {
+                text(col, l.describe().uppercase() + "  (camera ${l.cameraId}" + (l.physicalId?.let { ", lens $it" } ?: "") + ")", 12.5f, Theme.ACCENT, true, 18f)
+                for ((k, v) in l.caps.describe()) {
+                    text(col, k, 12f, Theme.TEXT_DIM, top = 4f)
+                    text(col, v, 14f, Theme.TEXT)
+                }
+            }
+        }
+    }
+
+    // ---- presets ----
+
+    private fun savePreset() {
+        val et = EditText(a).apply {
+            hint = "Preset name"
+            isSingleLine = true
+        }
+        dialog().setTitle("Save preset").setView(et)
+                .setPositiveButton("Save") { _, _ ->
+                    val name = et.text.toString().trim()
+                    if (name.isEmpty()) return@setPositiveButton
+                    try {
+                        val all = JSONObject(Prefs.str(Prefs.PRESETS))
+                        all.put(name, Presets.snapshot())
+                        Prefs.put(Prefs.PRESETS, all.toString())
+                        a.showToast("Saved preset $name")
+                    } catch (_: Exception) {
+                        a.showToast("Could not save the preset")
+                    }
+                }
+                .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun loadPreset() {
+        if (refuseWhileRecording())   // loading reopens the camera (#30)
+            return
+        try {
+            val all = JSONObject(Prefs.str(Prefs.PRESETS))
+            val names = all.keys().asSequence().toList()
+            if (names.isEmpty()) {
+                a.showToast("No presets saved yet")
+                return
+            }
+            dialog().setTitle("Load preset")
+                    .setItems(names.toTypedArray()) { _, which -> apply(all.optJSONObject(names[which])) }
+                    .setNegativeButton("Cancel", null).show()
+        } catch (_: Exception) {
+            a.showToast("Could not read presets")
+        }
+    }
+
+    /** The camera after a preset or a reset replaced the settings. */
+    private fun reapply() {
+        // a preset or Reset that changes the codec between 8 and 10 bits needs new GL surfaces (#161)
+        if (a.rebuildIfBitDepthChanged()) return
+        a.settingsReplaced()   // within this lens; lens outputs, meter, cue, lens ids (#80)
+        applyOrientationLock(a)
+        applyPreviewTransform(a)
+        a.preview.reopenCamera()
+        a.refreshAll()
+        refresh()
+    }
+
+    private fun apply(p: JSONObject?) {
+        if (p == null || a.isRecording) return
+        Presets.apply(p)
+        reapply()
+        a.showToast("Preset loaded")
+    }
+
+    private fun confirmReset() {
+        if (refuseWhileRecording())   // resetting reopens the camera (#30)
+            return
+        dialog().setTitle("Reset all settings?")
+                .setMessage("Every setting goes back to how it was when Reelmark was new. Clips, their slate notes and presets stay.")
+                .setPositiveButton("Reset") { _, _ ->
+                    if (a.isRecording) return@setPositiveButton
+                    Prefs.reset()
+                    reapply()
+                }
+                .setNegativeButton("Cancel", null).show()
+    }
+
+    // ------------------------------------------------------------------------------------------
+
+    /** One settings row: title on the left; value + chevron, or a switch, on the right. */
+    private inner class Row(c: Context, private val item: Item) : View(c) {
+        private val title = Theme.text(15.5f, Theme.TEXT, Theme.REG)
+        private val value = Theme.text(14.5f, Theme.TEXT_DIM, Theme.REG).apply { textAlign = Paint.Align.RIGHT }
+        private val line = Theme.stroke(Theme.LINE, 1f)
+        private val chev = Theme.stroke(Theme.TEXT_DIM, 1.6f)
+        private val track = Theme.fill(Theme.PANEL_HI)
+        private val knob = Theme.fill(Theme.TEXT)
+        private val r = RectF()
+
+        init {
+            contentDescription = item.title
+        }
+
+        override fun onDraw(c: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val cy = h / 2
+            c.drawLine(0f, h - 1, w, h - 1, line)
+            val key = item.key
+            val active = item.action != null || key != null
+            title.color = if (active) Theme.TEXT else Theme.TEXT_DIM
+            var right = w
+            if (item.toggle && key != null) {
+                val on = Prefs.bool(key)
+                val tw = Theme.dp(46f)
+                val th = Theme.dp(26f)
+                r.set(w - tw, cy - th / 2, w, cy + th / 2)
+                track.color = if (on) Theme.ACCENT else Theme.PANEL_HI
+                c.drawRoundRect(r, th / 2, th / 2, track)
+                knob.color = if (on) Theme.ACCENT_INK else Theme.TEXT_DIM
+                c.drawCircle(if (on) r.right - th / 2 else r.left + th / 2, cy, th / 2 - Theme.dp(3f), knob)
+                right = w - tw - Theme.dp(12f)
+            } else if (key != null) {
+                Icons.draw(c, Icons.RIGHT, w - Theme.dp(8f), cy, Theme.dp(16f), chev)
+                var v = currentLabel(item, key)
+                val max = w * 0.42f
+                while (value.measureText(v) > max && v.length > 4) v = v.dropLast(1)
+                c.drawText(v, w - Theme.dp(22f), cy + Theme.dp(5f), value)
+                right = w - Theme.dp(22f) - value.measureText(v) - Theme.dp(12f)
+            } else if (item.action != null) {
+                Icons.draw(c, Icons.RIGHT, w - Theme.dp(8f), cy, Theme.dp(16f), chev)
+                right = w - Theme.dp(26f)
+            }
+            var t = item.title
+            while (title.measureText(t) > right && t.length > 4) t = t.dropLast(1)
+            if (t != item.title) t = t.dropLast(1) + "…"
+            c.drawText(t, 0f, cy + Theme.dp(5.5f), title)
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_UP) {
+                val key = item.key
+                when {
+                    item.toggle && key != null -> flip(key)
+                    key != null -> openChoices(item, key)
+                    else -> item.action?.invoke()
+                }
+            }
+            return true
+        }
+    }
+
+    /** A choice on a choice page, ticked when current; greyed out with its reason when this
+     *  phone can't do it. */
+    private class Choice(c: Context, private val label: String, private val on: Boolean,
+                         private val ok: Boolean = true, private val why: String = "") : View(c) {
+        private val txt = Theme.text(16f, if (!ok) Theme.TEXT_OFF else if (on) Theme.ACCENT else Theme.TEXT, Theme.REG)
+        private val small = Theme.text(12f, Theme.TEXT_DIM, Theme.REG)
+        private val tick = Theme.stroke(Theme.ACCENT, 2.4f)
+        private val line = Theme.stroke(Theme.LINE, 1f)
+
+        init {
+            contentDescription = if (ok) label else "$label, not available: $why"
+        }
+
+        override fun onDraw(c: Canvas) {
+            val h = height.toFloat()
+            c.drawLine(0f, h - 1, width.toFloat(), h - 1, line)
+            if (!ok && why.isNotEmpty()) {
+                c.drawText(label, Theme.dp(36f), h / 2 - Theme.dp(2f), txt)
+                var w = why
+                while (small.measureText(w) > width - Theme.dp(44f) && w.length > 4) w = w.dropLast(1)
+                if (w != why) w = w.dropLast(1) + "…"
+                c.drawText(w, Theme.dp(36f), h / 2 + Theme.dp(15f), small)
+                return
+            }
+            c.drawText(label, Theme.dp(36f), h / 2 + Theme.dp(6f), txt)
+            if (on)
+                Icons.draw(c, Icons.CHECK, Theme.dp(14f), h / 2, Theme.dp(20f), tick)
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_UP)
+                performClick()
+            return true
+        }
+
+        override fun performClick(): Boolean = super.performClick()
+    }
+
+    /** One LUT on the LUTs page: its look on a test chart (made off the UI thread), name and
+     *  kind; an imported one is deleted with a tap. */
+    private inner class LutRow(c: Context, private val e: LutLibrary.Entry) : View(c) {
+        private var swatch: Bitmap? = null
+        private var failed = false
+        private val title = Theme.text(15.5f, Theme.TEXT, Theme.REG)
+        private val sub = Theme.text(12.5f, Theme.TEXT_DIM, Theme.REG)
+        private val line = Theme.stroke(Theme.LINE, 1f)
+        private val r = RectF()
+
+        init {
+            contentDescription = e.title + if (e.builtIn) ", built in" else ", imported; tap to delete"
+            chartWork.execute {
+                if (gone) return@execute   // the page was closed or rebuilt meanwhile
+                val l = LutLibrary.load(e.id)
+                val bmp = try {
+                    l?.let { chart(it) }
+                } catch (_: Throwable) {   // OutOfMemoryError: no chart, no crash (#167)
+                    null
+                }
+                a.ui.post {
+                    swatch = bmp
+                    failed = l == null
+                    invalidate()
+                }
+            }
+        }
+
+        @Volatile private var gone = false
+
+        override fun onDetachedFromWindow() {
+            super.onDetachedFromWindow()
+            gone = true
+        }
+
+        override fun onDraw(c: Canvas) {
+            val h = height.toFloat()
+            c.drawLine(0f, h - 1, width.toFloat(), h - 1, line)
+            val sw = Theme.dp(150f)
+            r.set(0f, Theme.dp(8f), sw, h - Theme.dp(8f))
+            swatch?.let { c.drawBitmap(it, null, r, null) }
+            val x = sw + Theme.dp(14f)
+            c.drawText(e.title, x, h / 2 - Theme.dp(2f), title)
+            val kind = when {
+                failed -> "can't be read"
+                e.builtIn -> "built in, generated by Reelmark"
+                else -> "imported, ${(e.bytes + 1023) / 1024} KB, tap to delete"
+            }
+            c.drawText(kind, x, h / 2 + Theme.dp(16f), sub)
+        }
+
+        override fun onTouchEvent(ev: MotionEvent): Boolean {
+            if (ev.actionMasked == MotionEvent.ACTION_UP)
+                performClick()
+            return true
+        }
+
+        override fun performClick(): Boolean = super.performClick()
+    }
+
+    companion object {
+        /** Manage LUTs' charts are made one at a time on this one thread, never one thread per
+         *  LUT at every open (#167). */
+        private val chartWork = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "rm-lut-chart").apply { priority = Thread.MIN_PRIORITY }
+        }
+
+        /** What Settings > About RM Log says (docs/COLOUR.md has the full description). */
+        const val RM_LOG_NOTE = "RM Log is Reelmark's own log curve. Above a linear toe, every stop of light gets the same " +
+                "share of the code values (0.08 a stop): code = 0.95 + 0.08 × log2(light), where light 1.0 is the " +
+                "brightest the sensor holds and 0.18 is mid grey (code 0.75). Below 0.0012 the curve is a straight line " +
+                "down to code 0.06. Colours stay in the camera's Rec.709 primaries. Where the camera takes a tone curve " +
+                "it records RM Log itself; otherwise the GPU makes it from the standard picture. The built-in LUTs turn " +
+                "RM Log back into Rec.709 looks; imported .cube files are applied to RM Log too."
+
+        /** A test chart in RM Log (a grey ramp over 9 stops above, colour patches below) through [lut]. */
+        fun chart(lut: Lut): Bitmap {
+            val w = 240
+            val h = 80
+            val px = IntArray(w * h)
+            fun code(v: Double) = (app.reelmark.camera.colour.RmLog.encode(v).coerceIn(0.0, 1.0) * 255 + 0.5).toInt()
+            for (y in 0 until h) for (x in 0 until w) {
+                px[y * w + x] = if (y < h / 2) {
+                    val g = code(Math.pow(2.0, -9.0 + 9.0 * x / (w - 1)))
+                    (0xFF shl 24) or (g shl 16) or (g shl 8) or g
+                } else {
+                    // twelve hues at mid-grey brightness, saturated
+                    val hue = (x * 12 / w) / 12.0 * 6
+                    val f = hue - Math.floor(hue)
+                    val (r, gr, b) = when (hue.toInt()) {
+                        0 -> Triple(1.0, f, 0.0)
+                        1 -> Triple(1 - f, 1.0, 0.0)
+                        2 -> Triple(0.0, 1.0, f)
+                        3 -> Triple(0.0, 1 - f, 1.0)
+                        4 -> Triple(f, 0.0, 1.0)
+                        else -> Triple(1.0, 0.0, 1 - f)
+                    }
+                    (0xFF shl 24) or (code(0.05 + 0.4 * r) shl 16) or (code(0.05 + 0.4 * gr) shl 8) or code(0.05 + 0.4 * b)
+                }
+            }
+            lut.apply(px, Lut.Interp.TETRAHEDRAL)
+            return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+        }
+
+        fun applyOrientationLock(a: CineActivity) {
+            a.requestedOrientation = if (Prefs.bool(Prefs.LOCK_ORIENT)) ActivityInfo.SCREEN_ORIENTATION_LOCKED
+            else ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        }
+
+        /** Upside-down picture for inverting lens adapters; front camera shown unmirrored if asked. */
+        fun applyPreviewTransform(a: CineActivity) {
+            val v = a.previewHost
+            v.rotation = if (Prefs.bool(Prefs.FLIP)) 180f else 0f
+            val front = a.currentLens?.front == true
+            // the engine mirrors the front camera like a mirror; flip it back when asked not to
+            v.scaleX = if (front && !Prefs.bool(Prefs.MIRROR_FRONT)) -1f else 1f
+        }
+    }
+}

@@ -1,0 +1,754 @@
+package app.reelmark.camera.ui
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Shader
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import app.reelmark.camera.Theme
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/** The camera screen's small canvas-drawn parts. Each is a plain View that redraws only when its
+ *  data changes, so the screen stays smooth while the preview runs.
+ */
+object Hud {
+    /** Tap handler shared by the clickable parts: [index] is the item tapped. */
+    fun interface OnItem {
+        fun onItem(v: View, index: Int)
+    }
+
+    private fun baseline(p: Paint, cy: Float): Float {
+        val fm = p.fontMetrics
+        return cy - (fm.ascent + fm.descent) / 2
+    }
+
+    // ------------------------------------------------------------------------------------------
+    /** HH:MM:SS:FF timecode, red while recording. */
+    class Timecode(c: Context) : View(c) {
+        private val p = Theme.text(38f, Theme.TEXT, Theme.MONO).apply {
+            textAlign = Paint.Align.CENTER
+            letterSpacing = 0.02f
+        }
+        private var text = "00:00:00:00"
+        private var rec = false
+        private var scale = 1f
+
+        fun set(ms: Long, fps: Int, recording: Boolean) {
+            val rate = maxOf(1, fps)
+            val totalFrames = ms * rate / 1000
+            val t = String.format(Locale.US, "%02d:%02d:%02d:%02d", totalFrames / rate / 3600, (totalFrames / rate / 60) % 60,
+                    (totalFrames / rate) % 60, totalFrames % rate)
+            if (t != text || rec != recording) {
+                text = t
+                rec = recording
+                invalidate()
+            }
+        }
+
+        fun setTextScale(s: Float) {
+            scale = s
+            invalidate()
+        }
+
+        override fun onDraw(c: Canvas) {
+            p.textSize = Theme.dp(38f) * scale
+            val max = width * 0.94f
+            val w = p.measureText(text)
+            if (w > max)
+                p.textSize = p.textSize * max / w
+            p.color = if (rec) Theme.REC else Theme.TEXT
+            c.drawText(text, width / 2f, baseline(p, height / 2f), p)
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------
+    /** RGB histogram of the preview, with a small clipping bar on the right. */
+    class Histogram(c: Context) : View(c) {
+        private var data: IntArray? = null
+        private val bg = Theme.fill(Theme.PANEL)
+        private val frame = Theme.stroke(Theme.LINE, 1f)
+        private val ch = arrayOf(Theme.fill(0xC0E84A3C.toInt()), Theme.fill(0xC05BD06A.toInt()), Theme.fill(0xC04C8DF0.toInt()), Theme.fill(0xC0F4F1EC.toInt()))
+        private val path = Path()
+        private val r = RectF()
+
+        fun setCard(card: Boolean) {
+            bg.color = if (card) Theme.PANEL else Theme.SCRIM
+            invalidate()
+        }
+
+        fun set(histogram: IntArray?) {
+            data = histogram
+            invalidate()
+        }
+
+        override fun onDraw(c: Canvas) {
+            val pad = Theme.dp(6f)
+            r.set(0f, 0f, width.toFloat(), height.toFloat())
+            c.drawRoundRect(r, Theme.dp(6f), Theme.dp(6f), bg)
+            val bar = Theme.dp(6f)
+            val l = pad
+            val t = pad
+            val rr = width - pad - bar - Theme.dp(4f)
+            val b = height - pad
+            c.drawRect(l, t, rr, b, frame)
+            c.drawRect(rr + Theme.dp(4f), t, width - pad, b, frame)
+            val d = data
+            if (d == null || d.size < 256)
+                return
+            val channels = d.size / 256
+            val max = maxOf(1, d.maxOrNull() ?: 1)
+            var clip = 0L
+            var total = 0L
+            for (k in 0 until channels) {
+                path.reset()
+                path.moveTo(l, b)
+                for (i in 0 until 256) {
+                    val v = d[k * 256 + i]
+                    path.lineTo(l + (rr - l) * i / 255f, b - (b - t) * sqrt(v / max.toDouble()).toFloat())
+                    total += v
+                    if (i >= 250)
+                        clip += v
+                }
+                path.lineTo(rr, b)
+                path.close()
+                c.drawPath(path, ch[if (channels == 1) 3 else minOf(k, 2)])
+            }
+            val frac = if (total == 0L) 0f else minOf(1f, clip * 20f / total)
+            c.drawRect(rr + Theme.dp(5f), b - (b - t) * maxOf(0.08f, frac), width - pad - Theme.dp(1f), b, if (frac > 0.3f) ch[0] else ch[1])
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------
+    /** Two-channel audio level meter on a dBFS scale with a reference mark. */
+    class Meters(c: Context) : View(c) {
+        private val level = floatArrayOf(-90f, -90f)
+        private val peak = floatArrayOf(-90f, -90f)
+        private val peakAt = LongArray(2)
+        private val bg = Theme.fill(Theme.PANEL)
+        private val seg = Paint()
+        private val dim = Theme.fill(0xFF2C2925.toInt())
+        private val txt = Theme.text(9.5f, Theme.TEXT_DIM, Theme.BOLD).apply { textAlign = Paint.Align.CENTER }
+        private val num = Theme.text(10f, Theme.TEXT, Theme.BOLD)
+        private val peakP = Theme.fill(Theme.TEXT)
+        private val r = RectF()
+        private var shader: Shader? = null
+        private var shaderW = 0f
+        private var reference = -18
+
+        fun setCard(card: Boolean) {
+            bg.color = if (card) Theme.PANEL else Theme.SCRIM
+            invalidate()
+        }
+
+        fun setReference(db: Int) {
+            if (reference != db) {
+                reference = db
+                shader = null   // the green/amber boundary moves with the reference (#63)
+            }
+            invalidate()
+        }
+
+        /** Levels in dBFS (-90 = silence). */
+        fun set(leftDb: Float, rightDb: Float) {
+            val now = System.currentTimeMillis()
+            var change = false
+            for (i in 0..1) {
+                val v = (if (i == 0) leftDb else rightDb).coerceIn(-90f, 0f)
+                // fall back smoothly (meter ballistics), rise instantly
+                val nl = if (v > level[i]) v else level[i] - (level[i] - v) * 0.25f
+                if (abs(nl - level[i]) > 0.2f) {
+                    level[i] = nl
+                    change = true
+                }
+                if (v >= peak[i] || now - peakAt[i] > 1500) {
+                    peak[i] = v
+                    peakAt[i] = now
+                    change = true
+                }
+            }
+            if (change)
+                invalidate()
+        }
+
+        // -48..0 dB mapped linearly, anything quieter pinned left
+        private fun x(db: Float, l: Float, w: Float) = l + w * maxOf(0f, (db + 48) / 48f)
+
+        override fun onDraw(c: Canvas) {
+            val pad = Theme.dp(6f)
+            r.set(0f, 0f, width.toFloat(), height.toFloat())
+            c.drawRoundRect(r, Theme.dp(6f), Theme.dp(6f), bg)
+            val l = pad + Theme.dp(12f)
+            val w = width - l - pad - Theme.dp(4f)
+            val scaleH = Theme.dp(13f)
+            val barH = (height - pad * 2 - scaleH - Theme.dp(4f)) / 2f
+            if (shader == null || shaderW != w) {
+                shaderW = w
+                val refX = (reference + 48) / 48f
+                shader = LinearGradient(l, 0f, l + w, 0f,
+                        intArrayOf(0xFF3FAE55.toInt(), 0xFF3FAE55.toInt(), 0xFFE8C23A.toInt(), 0xFFE8C23A.toInt(), Theme.REC),
+                        floatArrayOf(0f, refX, refX + 0.01f, 0.86f, 0.9f), Shader.TileMode.CLAMP)
+                seg.shader = shader
+            }
+            for (i in 0..1) {
+                val top = pad + i * (barH + Theme.dp(3f))
+                c.drawText((i + 1).toString(), pad + Theme.dp(5f), baseline(num, top + barH / 2), num)
+                c.drawRect(l, top, l + w, top + barH, dim)
+                c.drawRect(l, top, x(level[i], l, w), top + barH, seg)
+                val px = x(peak[i], l, w)
+                c.drawRect(px - Theme.dp(1f), top, px + Theme.dp(1f), top + barH, peakP)
+            }
+            val sy = height - pad - Theme.dp(2f)
+            for (db in SCALE)
+                c.drawText(db.toString(), x(db.toFloat(), l, w), sy, txt)
+            // reference level (-18 or -20 dBFS): a small amber mark under the bars
+            val rx = x(reference.toFloat(), l, w)
+            val top = pad + 2 * barH + Theme.dp(4f)
+            peakP.color = Theme.ACCENT
+            c.drawRect(rx - Theme.dp(1f), top, rx + Theme.dp(1f), top + Theme.dp(4f), peakP)
+            peakP.color = Theme.TEXT
+        }
+
+        private companion object {
+            val SCALE = intArrayOf(-48, -36, -24, -12, 0)
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------
+    /** Storage card: remaining record time, a fill bar, percent used and free space. */
+    class Storage(c: Context) : View(c) {
+        private val bg = Theme.fill(Theme.PANEL)
+        private val big = Theme.text(17f, Theme.TEXT, Theme.BOLD)
+        private val small = Theme.text(11.5f, Theme.TEXT_DIM, Theme.BOLD)
+        private val track = Theme.fill(Theme.LINE)
+        private val fillP = Theme.fill(Theme.ACCENT)
+        private val icon = Theme.stroke(Theme.TEXT, 1.6f)
+        private val r = RectF()
+        private var remaining = "--:--"
+        private var used = 0f
+        private var free = ""
+        private var rec = false
+
+        fun setCard(card: Boolean) {
+            bg.color = if (card) Theme.PANEL else Theme.SCRIM
+            invalidate()
+        }
+
+        fun set(remainingSec: Long, usedFrac: Float, freeBytes: Long, recording: Boolean) {
+            val rem = if (remainingSec >= 3600)
+                String.format(Locale.US, "%d:%02d:%02d", remainingSec / 3600, remainingSec / 60 % 60, remainingSec % 60)
+            else
+                String.format(Locale.US, "%02d:%02d", remainingSec / 60, remainingSec % 60)
+            val fr = if (freeBytes >= 1_000_000_000L) "${freeBytes / 1_000_000_000L} GB free" else "${freeBytes / 1_000_000L} MB free"
+            if (rem != remaining || abs(usedFrac - used) > 0.001f || fr != free || rec != recording) {
+                remaining = rem
+                used = usedFrac
+                free = fr
+                rec = recording
+                invalidate()
+            }
+        }
+
+        override fun onDraw(c: Canvas) {
+            val h = height.toFloat()
+            val w = width.toFloat()
+            r.set(0f, 0f, w, h)
+            c.drawRoundRect(r, Theme.dp(8f), Theme.dp(8f), bg)
+            val iconW = h * 0.8f
+            Icons.draw(c, Icons.STORAGE, Theme.dp(6f) + iconW / 2, h / 2, minOf(iconW, Theme.dp(30f)), icon)
+            val l = Theme.dp(10f) + iconW
+            val rr = w - Theme.dp(10f)
+            c.drawText(remaining, l, h * 0.40f, big)
+            val by = h * 0.55f
+            r.set(l, by, rr, by + Theme.dp(4f))
+            c.drawRoundRect(r, Theme.dp(2f), Theme.dp(2f), track)
+            fillP.color = if (rec) Theme.REC else Theme.ACCENT
+            r.set(l, by, l + (rr - l) * maxOf(0.02f, used), by + Theme.dp(4f))
+            c.drawRoundRect(r, Theme.dp(2f), Theme.dp(2f), fillP)
+            c.drawText("${(used * 100).roundToInt()}% used", l, h * 0.86f, small)
+            c.drawText(free, rr - small.measureText(free), h * 0.86f, small)
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------
+    /** The big record button: amber ring with a red dot, a red rounded square while recording. */
+    class RecordButton(c: Context) : View(c) {
+        private var rec = false
+        private var warn = false
+        private val ring = Theme.stroke(Theme.TEXT, 3f)
+        private val dot = Theme.fill(Theme.REC)
+        private val bg = Theme.fill(0x66000000)
+        private val warnP = Theme.text(26f, Theme.TEXT, Theme.BOLD).apply { textAlign = Paint.Align.CENTER }
+        private val r = RectF()
+
+        init {
+            contentDescription = "Record"
+            isHapticFeedbackEnabled = true
+        }
+
+        fun set(recording: Boolean, warning: Boolean) {
+            if (rec != recording || warn != warning) {
+                rec = recording
+                warn = warning
+                contentDescription = if (recording) "Stop recording" else "Record"
+                invalidate()
+            }
+        }
+
+        override fun onDraw(c: Canvas) {
+            val s = minOf(width, height).toFloat()
+            val cx = width / 2f
+            val cy = height / 2f
+            val rad = s / 2f - Theme.dp(3f)
+            c.drawCircle(cx, cy, rad, bg)
+            ring.color = if (rec) Theme.REC else Theme.TEXT
+            c.drawCircle(cx, cy, rad, ring)
+            if (rec) {
+                val q = rad * 0.46f
+                r.set(cx - q, cy - q, cx + q, cy + q)
+                c.drawRoundRect(r, Theme.dp(5f), Theme.dp(5f), dot)
+            } else {
+                c.drawCircle(cx, cy, rad * 0.62f, dot)
+            }
+            if (warn)
+                c.drawText("!", cx, baseline(warnP, cy), warnP)
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            // react on finger down: recording starts with no tap-up delay
+            if (e.actionMasked == MotionEvent.ACTION_DOWN && isEnabled) {
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                performClick()
+                return true
+            }
+            return e.actionMasked != MotionEvent.ACTION_DOWN || super.onTouchEvent(e)
+        }
+
+        override fun performClick() = super.performClick()
+    }
+
+    // ------------------------------------------------------------------------------------------
+    /** A row of parameter readouts: small label (+ auto badge or lock) above a large value. */
+    class ReadoutStrip(c: Context) : View(c) {
+        class Cell(val label: String) {
+            var value = ""
+            var auto = false
+            var locked = false
+            var enabled = true
+            var selected = false
+            var warn = false
+        }
+
+        private var cells = emptyArray<Cell>()
+        private var weights: FloatArray? = null
+        private var onItem: OnItem? = null
+        private val lab = Theme.text(12f, Theme.TEXT, Theme.BOLD)
+        private val v = Theme.text(22f, Theme.TEXT, Theme.BOLD)
+        private val badge = Theme.fill(Theme.ACCENT)
+        private val badgeTxt = Theme.text(9.5f, Theme.ACCENT_INK, Theme.BOLD).apply { textAlign = Paint.Align.CENTER }
+        private val sel = Theme.fill(Theme.ACCENT)
+        private val lockP = Theme.stroke(Theme.TEXT, 1.4f)
+        private val r = RectF()
+
+        fun setCells(cells: Array<Cell>, weights: FloatArray?) {
+            this.cells = cells
+            this.weights = weights
+            invalidate()
+        }
+
+        /** Drawn over the preview: a soft shadow under the text. */
+        fun setOverlay(o: Boolean) {
+            if (o) {
+                lab.setShadowLayer(Theme.dp(3f), 0f, 0f, 0xCC000000.toInt())
+                v.setShadowLayer(Theme.dp(4f), 0f, 0f, 0xCC000000.toInt())
+            } else {
+                lab.clearShadowLayer()
+                v.clearShadowLayer()
+            }
+            invalidate()
+        }
+
+        fun setOnItem(l: OnItem?) {
+            onItem = l
+        }
+
+        private fun cellX(i: Int): Float {
+            var total = 0f
+            var before = 0f
+            for (k in cells.indices) {
+                val wk = weights?.get(k) ?: 1f
+                if (k < i) before += wk
+                total += wk
+            }
+            return width * before / total
+        }
+
+        override fun onDraw(c: Canvas) {
+            val h = height.toFloat()
+            val valSize = minOf(Theme.dp(22f), h * 0.42f)
+            v.textSize = valSize
+            lab.textSize = minOf(Theme.dp(12f), h * 0.22f)
+            for ((i, cell) in cells.withIndex()) {
+                val x0 = cellX(i)
+                val x1 = cellX(i + 1)
+                val pad = Theme.dp(6f)
+                if (cell.selected) {
+                    r.set(x0 + Theme.dp(2f), Theme.dp(2f), x1 - Theme.dp(2f), h - Theme.dp(2f))
+                    c.drawRoundRect(r, Theme.dp(6f), Theme.dp(6f), sel)
+                }
+                v.color = when {
+                    cell.selected -> Theme.ACCENT_INK
+                    !cell.enabled -> Theme.TEXT_OFF
+                    cell.warn -> Theme.WARN
+                    else -> Theme.TEXT
+                }
+                lab.color = if (cell.selected) Theme.ACCENT_INK else if (cell.enabled) Theme.TEXT_DIM else Theme.TEXT_OFF
+                val lx = x0 + pad
+                val ly = h * 0.36f
+                c.drawText(cell.label, lx, ly, lab)
+                val bx = lx + lab.measureText(cell.label) + Theme.dp(4f)
+                if (cell.locked) {
+                    lockP.color = if (cell.selected) Theme.ACCENT_INK else Theme.TEXT
+                    Icons.draw(c, Icons.LOCK, bx + Theme.dp(6f), ly - lab.textSize * 0.35f, Theme.dp(12f), lockP)
+                } else if (cell.auto) {
+                    val bs = lab.textSize * 1.05f
+                    r.set(bx, ly - bs * 0.92f, bx + bs, ly + bs * 0.08f)
+                    badge.color = if (cell.selected) Theme.ACCENT_INK else Theme.ACCENT
+                    badgeTxt.color = if (cell.selected) Theme.ACCENT else Theme.ACCENT_INK
+                    badgeTxt.textSize = bs * 0.8f
+                    c.drawRoundRect(r, Theme.dp(2f), Theme.dp(2f), badge)
+                    c.drawText("A", r.centerX(), baseline(badgeTxt, r.centerY()), badgeTxt)
+                }
+                val maxW = x1 - x0 - pad * 1.5f
+                val vw = v.measureText(cell.value)
+                if (vw > maxW)
+                    v.textSize = valSize * maxW / vw
+                c.drawText(cell.value, lx, h * 0.80f, v)
+                v.textSize = valSize
+            }
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            val l = onItem
+            if (e.actionMasked == MotionEvent.ACTION_UP && l != null) {
+                val i = cells.indices.firstOrNull { e.x >= cellX(it) && e.x < cellX(it + 1) }
+                if (i != null && cells[i].enabled) {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    l.onItem(this, i)
+                }
+            }
+            return true
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------
+    /** A row (or column) of icon buttons; each may show as selected and carry an "A" badge. */
+    class IconBar(c: Context) : View(c) {
+        private var icons = IntArray(0)
+        private var selected = BooleanArray(0)
+        private var auto = BooleanArray(0)
+        private var enabled = BooleanArray(0)
+        private var descriptions = emptyArray<String>()
+        private var vertical = false
+        private var onItem: OnItem? = null
+        private val icon = Theme.stroke(Theme.TEXT, 1.6f)
+        private val sel = Theme.fill(Theme.ACCENT)
+        private val a = Theme.text(11f, Theme.TEXT, Theme.BOLD)
+        private val r = RectF()
+        private var iconDp = 26f
+        private var overlay = false
+
+        fun setIcons(icons: IntArray, descriptions: Array<String>) {
+            this.icons = icons
+            this.descriptions = descriptions
+            selected = BooleanArray(icons.size)
+            auto = BooleanArray(icons.size)
+            enabled = BooleanArray(icons.size) { true }
+            invalidate()
+        }
+
+        fun setVertical(v: Boolean) {
+            vertical = v
+            invalidate()
+        }
+
+        fun setIconSize(dp: Float) {
+            iconDp = dp
+            invalidate()
+        }
+
+        fun setOverlay(o: Boolean) {
+            overlay = o
+            invalidate()
+        }
+
+        fun setState(i: Int, isSelected: Boolean, isAuto: Boolean) {
+            if (selected[i] != isSelected || auto[i] != isAuto) {
+                selected[i] = isSelected
+                auto[i] = isAuto
+                invalidate()
+            }
+        }
+
+        fun setItemEnabled(i: Int, e: Boolean) {
+            if (enabled[i] != e) {
+                enabled[i] = e
+                invalidate()
+            }
+        }
+
+        fun setOnItem(l: OnItem?) {
+            onItem = l
+        }
+
+        private fun slot() = (if (vertical) height else width) / maxOf(1, icons.size).toFloat()
+
+        override fun onDraw(c: Canvas) {
+            val s = slot()
+            val size = minOf(Theme.dp(iconDp), minOf(s, (if (vertical) width else height).toFloat()) * 0.62f)
+            for (i in icons.indices) {
+                val cx = if (vertical) width / 2f else s * (i + 0.5f)
+                val cy = if (vertical) s * (i + 0.5f) else height / 2f
+                if (selected[i]) {
+                    val half = size * 0.8f
+                    r.set(cx - half, cy - half, cx + half, cy + half)
+                    c.drawRoundRect(r, Theme.dp(8f), Theme.dp(8f), sel)
+                }
+                val col = if (selected[i]) Theme.ACCENT_INK else if (enabled[i]) Theme.TEXT else Theme.TEXT_OFF
+                icon.color = col
+                if (overlay && !selected[i]) icon.setShadowLayer(Theme.dp(3f), 0f, 0f, 0xCC000000.toInt()) else icon.clearShadowLayer()
+                Icons.draw(c, icons[i], cx - if (auto[i]) size * 0.22f else 0f, cy, size, icon)
+                if (auto[i]) {
+                    a.color = col
+                    a.textSize = size * 0.42f
+                    c.drawText("A", cx + size * 0.38f, cy + size * 0.16f, a)
+                }
+            }
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            val l = onItem
+            if (e.actionMasked == MotionEvent.ACTION_UP && l != null && icons.isNotEmpty()) {
+                val i = ((if (vertical) e.y else e.x) / slot()).toInt().coerceIn(0, icons.size - 1)
+                if (enabled[i]) {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    l.onItem(this, i)
+                }
+            }
+            return true
+        }
+
+        fun description(i: Int) = descriptions[i]
+    }
+
+    // ------------------------------------------------------------------------------------------
+    /** Option chips: text (optionally with an icon above), one or several highlighted. */
+    class ChipRow(c: Context) : View(c) {
+        private var labels = emptyArray<String>()
+        private var icons: IntArray? = null
+        private var on = BooleanArray(0)
+        private var enabled = BooleanArray(0)
+        private var onItem: OnItem? = null
+        private var vertical = false
+        private val txt = Theme.text(13f, Theme.TEXT, Theme.BOLD).apply { textAlign = Paint.Align.CENTER }
+        private val sel = Theme.fill(Theme.ACCENT)
+        private val icon = Theme.stroke(Theme.TEXT, 1.5f)
+        private val r = RectF()
+
+        fun setChips(labels: Array<String>, icons: IntArray?) {
+            this.labels = labels
+            this.icons = icons
+            on = BooleanArray(labels.size)
+            enabled = BooleanArray(labels.size) { true }
+            invalidate()
+        }
+
+        fun setOn(i: Int, v: Boolean) {
+            if (i in on.indices && on[i] != v) {
+                on[i] = v
+                invalidate()
+            }
+        }
+
+        fun setOnlyOn(index: Int) {
+            for (i in on.indices)
+                on[i] = i == index
+            invalidate()
+        }
+
+        fun setChipEnabled(i: Int, v: Boolean) {
+            if (i in enabled.indices) {
+                enabled[i] = v
+                invalidate()
+            }
+        }
+
+        fun count() = labels.size
+
+        /** Stack the chips top to bottom, first chip at the bottom (as the vertical ruler). */
+        fun setVertical(v: Boolean) {
+            vertical = v
+            invalidate()
+        }
+
+        fun setOnItem(l: OnItem?) {
+            onItem = l
+        }
+
+        private fun iconAt(i: Int) = icons?.getOrNull(i) ?: 0
+
+        private fun colour(i: Int) = if (on[i]) Theme.ACCENT_INK else if (enabled[i]) Theme.TEXT else Theme.TEXT_OFF
+
+        override fun onDraw(c: Canvas) {
+            val n = labels.size
+            if (n == 0)
+                return
+            if (vertical) {
+                drawVertical(c, n)
+                return
+            }
+            val slot = width / n.toFloat()
+            val h = height.toFloat()
+            for (i in 0 until n) {
+                val cx = slot * (i + 0.5f)
+                val hasIcon = iconAt(i) != 0
+                val chipW = minOf(slot - Theme.dp(6f), maxOf(txt.measureText(labels[i]) + Theme.dp(20f), Theme.dp(if (hasIcon) 52f else 44f)))
+                if (on[i]) {
+                    r.set(cx - chipW / 2, h * 0.12f, cx + chipW / 2, h * 0.88f)
+                    c.drawRoundRect(r, Theme.dp(8f), Theme.dp(8f), sel)
+                }
+                txt.color = colour(i)
+                icon.color = colour(i)
+                txt.textSize = minOf(Theme.dp(13f), h * 0.26f)
+                if (hasIcon) {
+                    Icons.draw(c, iconAt(i), cx, h * 0.38f, minOf(h * 0.38f, Theme.dp(24f)), icon)
+                    if (labels[i].isNotEmpty())
+                        c.drawText(labels[i], cx, h * 0.80f, txt)
+                } else {
+                    c.drawText(labels[i], cx, baseline(txt, h / 2), txt)
+                }
+            }
+        }
+
+        private fun drawVertical(c: Canvas, n: Int) {
+            val w = width.toFloat()
+            val slot = minOf(height / n.toFloat(), Theme.dp(64f))
+            val top = (height - slot * n) / 2
+            for (i in 0 until n) {
+                val cy = top + slot * (n - 1 - i + 0.5f)
+                val hasIcon = iconAt(i) != 0
+                if (on[i]) {
+                    r.set(Theme.dp(3f), cy - slot * 0.42f, w - Theme.dp(3f), cy + slot * 0.42f)
+                    c.drawRoundRect(r, Theme.dp(8f), Theme.dp(8f), sel)
+                }
+                txt.color = colour(i)
+                icon.color = colour(i)
+                txt.textSize = minOf(Theme.dp(12.5f), slot * 0.3f)
+                when {
+                    hasIcon && labels[i].isEmpty() -> Icons.draw(c, iconAt(i), w / 2, cy, minOf(slot * 0.6f, Theme.dp(24f)), icon)
+                    hasIcon -> {
+                        Icons.draw(c, iconAt(i), w / 2, cy - slot * 0.14f, minOf(slot * 0.42f, Theme.dp(20f)), icon)
+                        c.drawText(fit(labels[i], w - Theme.dp(6f)), w / 2, cy + slot * 0.32f, txt)
+                    }
+                    else -> c.drawText(fit(labels[i], w - Theme.dp(6f)), w / 2, baseline(txt, cy), txt)
+                }
+            }
+        }
+
+        private fun fit(s: String, max: Float): String {
+            var t = s
+            while (txt.measureText(t) > max && t.length > 3) t = t.dropLast(1)
+            return t
+        }
+
+        private fun hit(e: MotionEvent): Int {
+            val n = labels.size
+            if (!vertical)
+                return (e.x / (width / n.toFloat())).toInt().coerceIn(0, n - 1)
+            val slot = minOf(height / n.toFloat(), Theme.dp(64f))
+            val top = (height - slot * n) / 2
+            val k = floor((e.y - top) / slot).toInt()
+            return if (k < 0 || k >= n) -1 else n - 1 - k
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            val l = onItem
+            if (e.actionMasked == MotionEvent.ACTION_UP && l != null && labels.isNotEmpty()) {
+                val i = hit(e)
+                if (i >= 0 && enabled[i]) {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    l.onItem(this, i)
+                }
+            }
+            return true
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------
+    /** Bottom tab bar in portrait, a side rail in landscape. */
+    class TabBar(c: Context) : View(c) {
+        private val labels = arrayOf("Camera", "Media", "Settings")
+        private val icons = intArrayOf(Icons.CAMERA, Icons.MEDIA, Icons.SETTINGS)
+        private var current = 0
+        private var vertical = false
+        private var onItem: OnItem? = null
+        private val bg = Theme.fill(0xFF0E0D0C.toInt())
+        private val icon = Theme.stroke(Theme.TEXT_DIM, 1.6f)
+        private val txt = Theme.text(11.5f, Theme.TEXT_DIM, Theme.BOLD).apply { textAlign = Paint.Align.CENTER }
+        private val sel = Theme.fill(0x33FFB43A)
+        private val r = RectF()
+
+        fun setVertical(v: Boolean) {
+            vertical = v
+            invalidate()
+        }
+
+        fun setCurrent(i: Int) {
+            current = i
+            invalidate()
+        }
+
+        fun setOnItem(l: OnItem?) {
+            onItem = l
+        }
+
+        override fun onDraw(c: Canvas) {
+            c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bg)
+            val n = labels.size
+            val slot = (if (vertical) height else width) / n.toFloat()
+            val cell = (if (vertical) width else height).toFloat()
+            for (i in 0 until n) {
+                val cx = if (vertical) width / 2f else slot * (i + 0.5f)
+                val cy = if (vertical) slot * (i + 0.5f) else height / 2f
+                if (i == current) {
+                    val hw = minOf(slot, cell) * 0.42f
+                    r.set(cx - hw, cy - cell * 0.42f, cx + hw, cy + cell * 0.42f)
+                    c.drawRoundRect(r, Theme.dp(10f), Theme.dp(10f), sel)
+                }
+                val col = if (i == current) Theme.ACCENT else Theme.TEXT_DIM
+                icon.color = col
+                txt.color = col
+                Icons.draw(c, icons[i], cx, cy - cell * 0.12f, minOf(Theme.dp(26f), cell * 0.4f), icon)
+                txt.textSize = minOf(Theme.dp(11.5f), cell * 0.18f)
+                c.drawText(labels[i], cx, cy + cell * 0.30f, txt)
+            }
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            val l = onItem
+            if (e.actionMasked == MotionEvent.ACTION_UP && l != null) {
+                val slot = (if (vertical) height else width) / labels.size.toFloat()
+                l.onItem(this, ((if (vertical) e.y else e.x) / slot).toInt().coerceIn(0, labels.size - 1))
+            }
+            return true
+        }
+    }
+}

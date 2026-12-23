@@ -1,0 +1,13 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+shots/
+*.apk
+__pycache__/
+# signing keys never go in the repository (GitHub Actions gets the release key as a secret)
+*.jks
+*.keystore
+keystore.env
+# results pulled from a phone by tools/phone-test.sh
+phone-results/

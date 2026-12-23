@@ -1,0 +1,215 @@
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+/** Desktop launcher for Reelmark (an Android app): runs the real app on a connected phone or
+ *  emulator through adb. Nothing is drawn on the desktop, so it never takes focus.
+ *
+ *  java -jar build/libs/reelmark-launcher.jar                    install (if built) and start the app
+ *  java -jar build/libs/reelmark-launcher.jar --screenshot x.png start it, wait ~120 frames after the
+ *                                                                camera is up, save the phone's screen
+ *  java -jar build/libs/reelmark-launcher.jar --self-test x.json run the in-app self-test, save its result
+ *
+ *  adb: $ADB, $ANDROID_HOME/platform-tools, F:/Android/Sdk/platform-tools, or PATH.
+ *  Device: $EMU_SERIAL, else the first attached device in the "device" state (emulator-5562 is
+ *  never used). With none connected, the launcher starts the "Blackmagic" emulator ($REELMARK_AVD
+ *  to choose another) with a hidden window, so it never takes focus, and waits for its cameras.
+ */
+public final class ReelmarkLauncher {
+    static final String PKG = "app.reelmark.camera";
+    static final String ACT = PKG + "/.CineActivity";
+    static String adb;
+    static String serial;
+
+    public static void main(String[] args) throws Exception {
+        adb = findAdb();
+        serial = findDevice();
+        if (serial == null)
+            serial = startEmulator();   // nothing connected: start the test phone, hidden
+        if (serial == null) {
+            System.err.println("No Android device or emulator is connected (adb devices), and none could be started.");
+            System.exit(2);
+        }
+        installIfBuilt();
+        if (args.length >= 2 && args[0].equals("--screenshot")) {
+            screenshot(new File(args[1]));
+        } else if (args.length >= 2 && args[0].equals("--self-test")) {
+            selfTest(new File(args[1]));
+        } else {
+            run("shell", "am", "start", "-W", "-n", ACT);
+        }
+    }
+
+    static void screenshot(File out) throws Exception {
+        run("shell", "am", "force-stop", PKG);
+        run("shell", "am", "start", "-W", "-n", ACT);
+        Thread.sleep(3000);   // camera up (~0.5 s) plus about 120 frames
+        byte[] png = runBytes("exec-out", "screencap", "-p");
+        if (png.length < 1000)
+            throw new IOException("screen capture failed");
+        if (out.getAbsoluteFile().getParentFile() != null)
+            out.getAbsoluteFile().getParentFile().mkdirs();
+        Files.write(out.toPath(), png);
+        System.out.println("saved " + out + " (" + png.length + " bytes)");
+    }
+
+    static void selfTest(File out) throws Exception {
+        // each run has its own result name, so an old result can never be read as new
+        String name = "selftest_" + System.currentTimeMillis() + ".json";
+        String remote = "/sdcard/Android/data/" + PKG + "/files/" + name;
+        run("shell", "am", "force-stop", PKG);
+        run("shell", "am", "start", "-n", ACT, "--es", "self_test", name);
+        for (int i = 0; i < 60; i++) {
+            Thread.sleep(1000);
+            byte[] data = runBytes("exec-out", "cat", remote);
+            String s = new String(data, "UTF-8").trim();
+            if (s.startsWith("{") && s.endsWith("}")) {
+                if (out.getAbsoluteFile().getParentFile() != null)
+                    out.getAbsoluteFile().getParentFile().mkdirs();
+                Files.write(out.toPath(), data);
+                System.out.println(s);
+                return;
+            }
+        }
+        throw new IOException("the self-test did not finish within 60 s");
+    }
+
+    static void installIfBuilt() throws Exception {
+        File apk = new File("build/outputs/apk/debug/reelmark-debug.apk");
+        if (!apk.exists())
+            apk = new File(new File(ReelmarkLauncher.class.getProtectionDomain().getCodeSource().getLocation().toURI())
+                    .getParentFile().getParentFile(), "outputs/apk/debug/reelmark-debug.apk");
+        if (apk.exists()) {
+            // a failed install must not go unnoticed: the old build would run instead (#74)
+            List<String> cmd = new ArrayList<>(Arrays.asList(adb, "-s", serial, "install", "-r", apk.getAbsolutePath()));
+            Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+            String out = new String(p.getInputStream().readAllBytes(), "UTF-8");
+            int code = p.waitFor();
+            System.out.print(out);
+            if (code != 0 || !out.contains("Success")) {
+                System.err.println("Installing " + apk + " failed (adb exit " + code + ").");
+                System.exit(3);
+            }
+        }
+    }
+
+    static String findAdb() {
+        List<String> c = new ArrayList<>();
+        if (System.getenv("ADB") != null) c.add(System.getenv("ADB"));
+        if (System.getenv("ANDROID_HOME") != null) c.add(System.getenv("ANDROID_HOME") + "/platform-tools/adb.exe");
+        if (System.getenv("ANDROID_HOME") != null) c.add(System.getenv("ANDROID_HOME") + "/platform-tools/adb");
+        if (System.getenv("ANDROID_SDK_ROOT") != null) c.add(System.getenv("ANDROID_SDK_ROOT") + "/platform-tools/adb.exe");
+        if (System.getenv("ANDROID_SDK_ROOT") != null) c.add(System.getenv("ANDROID_SDK_ROOT") + "/platform-tools/adb");
+        c.add("F:/Android/Sdk/platform-tools/adb.exe");
+        for (String p : c)
+            if (new File(p).exists()) return p;
+        return "adb";
+    }
+
+    /** A device left over from other work that is never used (see docs/EMULATOR.md). */
+    static final String IGNORED = "emulator-5562";
+
+    static String findDevice() throws Exception {
+        if (System.getenv("EMU_SERIAL") != null) return System.getenv("EMU_SERIAL");
+        String list = new String(exec(Arrays.asList(adb, "devices")), "UTF-8");
+        for (String line : list.split("\\R")) {
+            String[] p = line.trim().split("\\s+");
+            if (p.length == 2 && p[1].equals("device") && !p[0].equals(IGNORED)) return p[0];
+        }
+        return null;
+    }
+
+    /** The Android SDK folder: $ANDROID_HOME / $ANDROID_SDK_ROOT if it has an emulator, else
+     *  F:/Android/Sdk (the user-level ANDROID_HOME may point at an old SDK). */
+    static File sdk() {
+        for (String v : new String[]{System.getenv("ANDROID_HOME"), System.getenv("ANDROID_SDK_ROOT"), "F:/Android/Sdk"})
+            if (v != null && new File(v, "emulator/emulator.exe").exists() || v != null && new File(v, "emulator/emulator").exists())
+                return new File(v);
+        return null;
+    }
+
+    /** Starts the test emulator when nothing is connected, without a visible window (it never
+     *  takes focus or covers anything; -qt-hide-window keeps the GPU drawing, unlike
+     *  -no-window), and waits until it has booted and its cameras are up. The emulator keeps
+     *  running afterwards, so the next check is quick. Returns its serial, or null. */
+    static String startEmulator() throws Exception {
+        File sdk = sdk();
+        if (sdk == null)
+            return null;
+        File exe = new File(sdk, "emulator/emulator.exe");
+        if (!exe.exists())
+            exe = new File(sdk, "emulator/emulator");
+        String avd = System.getenv("REELMARK_AVD");
+        if (avd == null) {
+            ProcessBuilder lb = new ProcessBuilder(exe.getPath(), "-list-avds");
+            lb.environment().put("ANDROID_HOME", sdk.getPath());
+            String list = new String(lb.start().getInputStream().readAllBytes(), "UTF-8");
+            for (String a : list.split("\\R"))
+                if (a.trim().equals("Blackmagic")) avd = "Blackmagic";
+            if (avd == null) {
+                for (String a : list.split("\\R"))
+                    if (!a.isBlank() && !a.contains(" ")) { avd = a.trim(); break; }
+            }
+        }
+        if (avd == null)
+            return null;
+        System.out.println("No device connected: starting the emulator " + avd + " (hidden window)...");
+        // -writable-system: the extra front lenses live in a system overlay (docs/EMULATOR.md)
+        ProcessBuilder pb = new ProcessBuilder(exe.getPath(), "-avd", avd, "-writable-system",
+                "-qt-hide-window", "-no-boot-anim");
+        pb.environment().put("ANDROID_HOME", sdk.getPath());   // in this process only
+        pb.environment().put("ANDROID_SDK_ROOT", sdk.getPath());
+        File log = new File(System.getProperty("java.io.tmpdir"), "reelmark-emulator.log");
+        pb.redirectErrorStream(true).redirectOutput(log);
+        pb.start();
+        long until = System.currentTimeMillis() + 300_000;
+        String found = null;
+        while (System.currentTimeMillis() < until) {
+            Thread.sleep(3000);
+            found = findDevice();
+            if (found == null)
+                continue;
+            serial = found;
+            String booted = new String(runBytes("shell", "getprop", "sys.boot_completed"), "UTF-8").trim();
+            if (!booted.equals("1"))
+                continue;
+            // the boot rule restarts the camera service after boot; wait for the cameras
+            String cams = new String(runBytes("shell", "dumpsys", "media.camera"), "UTF-8");
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("Number of camera devices: (\\d+)").matcher(cams);
+            if (m.find() && Integer.parseInt(m.group(1)) > 0) {
+                Thread.sleep(2000);   // let the home screen settle
+                System.out.println("Emulator " + found + " is ready.");
+                return found;
+            }
+        }
+        System.err.println("The emulator did not become ready within 5 minutes (log: " + log + ").");
+        return null;
+    }
+
+    static void run(String... a) throws Exception {
+        System.out.print(new String(runBytes(a), "UTF-8"));
+    }
+
+    static byte[] runBytes(String... a) throws Exception {
+        List<String> cmd = new ArrayList<>(Arrays.asList(adb, "-s", serial));
+        cmd.addAll(Arrays.asList(a));
+        return exec(cmd);
+    }
+
+    static byte[] exec(List<String> cmd) throws Exception {
+        Process p = new ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        try (InputStream in = p.getInputStream()) {
+            byte[] buf = new byte[1 << 16];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+        }
+        p.waitFor();
+        return bo.toByteArray();
+    }
+}

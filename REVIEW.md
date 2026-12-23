@@ -1,0 +1,72 @@
+# Reelmark code review
+
+How Reelmark's code is reviewed, and how far each part has got. The findings themselves are in
+`ISSUES(N).md` (open, fixed in part, or fixed and not yet verified) and [FIXED.md](FIXED.md)
+(fixed and verified). Keep this file short: write-ups go in the issue list, never here.
+
+## A cycle
+
+1. **Review.** Each part below is read in full by its own medium-depth review (a subagent),
+   in parallel. Reviews only read; they change no file. Each review skips findings already in
+   the two lists, and says for each item marked Fixed in its part whether the fix is really in
+   the code.
+2. **List.** Every new finding gets the next number (numbers are never reused), a row in the
+   issue list's work list, and a section at the end in this form:
+
+   ```
+   ### - [ ] N. What goes wrong, in a few words (Priority)
+
+   - **Status:** Open
+   - **Found:** YYYY-MM-DD, review cycle C
+
+   `file:line`: what happens and when, with a concrete case.
+
+   **Fix:** what to change. **Test:** the test or emulator step that proves it.
+   ```
+
+   The issue list is renamed whenever its count changes; README and FIXED.md links follow.
+3. **Fix.** The builder (a Craft Anything follow-up job) fixes the list, High first. It ticks the
+   box, marks the item **Fixed** (date) with a **To verify** line naming the test, and does not
+   move it to FIXED.md itself.
+4. **Verify.** The next cycle's reviews check each Fixed item: the fix is in the code and its
+   test or emulator step proves it. Verified items move to FIXED.md with how they were verified;
+   a fix that left part of the problem stays as "Fixed in part, see #N" with a new finding N.
+
+Priority: **High** a crash, data loss or a lost recording in normal use; **Medium** wrong results,
+freezes or a likely failure; **Low** rare cases, small costs, hardening.
+
+## What is reviewed
+
+Reelmark's own code (Kotlin since 2026-12-22: `src/main/kotlin/app/reelmark/camera/`, tests in
+`src/test/kotlin/`), every change it makes to Open
+Camera's engine (compared with the pristine `reference/opencamera/`), the launcher, `tools/`,
+the build files and the manifest. Open Camera's untouched code is not reviewed, except to check
+what Reelmark relies on.
+
+## The parts
+
+| # | Part | Files | Cycle 1 (2026-12-22) | Cycle 2 (2026-12-22) | Cycle 3 (2026-12-22) | Cycle 4 (2026-12-22) | Cycle 5 (2026-12-23) | Cycle 6 (2026-12-23) | Cycle 7 (2026-12-23) | Cycle 8 (2026-12-23) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | Main screen | `CineActivity.kt` (with `RecState.kt`, `FrameWatch.kt`, `OrientationMath.kt`, `LensLimits.kt`) | Read in full: #27, #31-#34, #57-#59 | Read in full (plus FrameWatch): #76-#78, #85-#88 | Read in full (plus FrameWatch, OrientationMath, LensLimits): #106, #114-#116 | Read in full: #135-#137 | Read in full (Kotlin, compared with the retired Java): #160-#162, #170, #179-#181 | Read in full: #184, #189, #193, #194 | Read in full: #197 | Read in full: #207, #208, #210 |
+| 2 | App logic | `CineAppInterface.kt`, `ControlPanel.kt`, `LensCatalog.kt`, `MediaScreen.kt`, `Microphones.kt`, `OnboardingScreen.kt`, `Prefs.kt`, `Presets.kt`, `ClipNotes.kt`, `SelfTest.kt`, `SettingsScreen.kt`, `SlateScreen.kt`, `Theme.kt`, `AudioMeter.kt`; since 2026-12-23 `LensCaps.kt`, `ColourController.kt`, `Stills.kt`, `colour/*.kt` (RM Log, LUTs, .cube reader, looks, plan) | Read in full: #29, #30, #39-#46, #50-#56 | Read in full (plus ClipNotes, Presets, unit tests): #79, #80, #84, #89-#94 | Read in full (plus ClipNotes, Presets, tests): #120-#127 | Read in full (plus tests): #132, #138-#144 | Read in full (plus colour tests): #160, #161, #167, #168, #173-#175 | Read in full (plus colour tests): #186, #195, #196 | Read in full: #200 | Read in full: #204, #205 |
+| 3 | Recording and on-screen controls | `rec/ClipRecorder.kt`, `rec/FramePipeline.kt`, `ui/*.kt` (`Hud`, `Icons`, `OverlayDrawer`, `PreviewHost`, `RulerView`); since 2026-12-23 `rec/ColourShader.kt`, `rec/Formats.kt`, `rec/StillWriter.kt`, `src/main/cpp/` (JNI to libjxl) | Read in full: #28, #35-#38, #60-#65 | Read in full (plus ClipRecorderTest): #75, #81, #82, #95-#98 | Read in full: #107, #108, #110, #111, #128-#131 | Read in full: #134, #147-#149 | Read in full (plus cpp/ JNI): #160, #164, #169, #176-#178, #180 | Read in full: #187-#192 | Read in full: #198, #199 | Read in full: #204, #206 |
+| 4 | Engine changes and tooling | "Reelmark" changes in `Camera2Settings.java`, `CameraController2.java`, `Preview.java`, `TakePhoto.java` (the engine stays Java); `launcher/` (Java), `tools/` (incl. `vendor_libjxl.py`), Gradle files, manifest; the 2026-12-23 engine hooks (`custom_tonemap_curve`, `extra_request_keys`, `dynamic_range_profile`, `reapplyReelmarkSettings`, `preview_bitmap_filter`); `third_party/libjxl/` is vendored as is (not reviewed) | Read in full: #47-#49, #66-#74 | Diffed in full against upstream: #83, #99-#105 | Diffed in full; tools run: #109, #112, #113, #117-#119 | Diffed in full; tools run: #133, #145, #146 | Diffed in full; APK, R8 seeds and tools checked: #162, #163, #165, #166, #171, #172, #182, #183 | Diffed in full; APK licence files and ABIs checked: #184, #185 | Diffed in full; APK (ABIs, 16 KB alignment, licences) checked: #201-#203 | Diffed in full; lint and APK checked: #208, #209 |
+
+Cycle 1 verified #15 and #21 (moved to FIXED.md). The other Fixed items were found present in
+the code but still need their emulator step; notes are on their rows.
+
+Cycle 2 verified 46 fixes (moved to FIXED.md), found 10 fixed only in part (each with a new finding), and left 13 Fixed items unverified because their emulator step was never run or recorded. Before a later cycle, run and record those steps.
+
+Cycle 3 verified 42 fixes (90 in FIXED.md in all), found #82, #83 and #87 fixed only in part, and added #106-#131 (7 Medium, 19 Low; no High). 8 Fixed items still lack their check (3 needs a real phone).
+
+Cycle 4 verified 31 fixes (121 in FIXED.md in all), found #128 fixed only in part, and added #132-#149 (3 Medium, 15 Low; no High). #3, #25, #99 and the 4K detail of #113 need a real phone.
+
+Before cycle 5 (2026-12-22) Reelmark's own code and its unit tests moved from Java to Kotlin, the person's request; the engine and the launcher stay Java. File names in the table are the Kotlin ones; earlier cycles' findings name the `.java` files they were found in (their line numbers in ISSUES rows that are still open were moved to the `.kt` files). The cycle 1-4 Java sources are kept, outside the build, in `build/retired-java/` until cycle 5 is done.
+
+Cycle 5 (2026-12-23), the first on the Kotlin code and the LUT, format and capability features, verified 24 fixes (145 in FIXED.md in all), found #150-#153 and #157 fixed only in part, and added #160-#183 (13 Medium, 11 Low; no High). Several findings were reported by two or three reviews and were merged. The Kotlin conversion itself showed no behaviour change. #3, #25, #99, #113, #133, #154 and #155 still need a real phone (4K, HLG, 10-bit, DNG, lens correction).
+
+Cycle 6 (2026-12-23) verified 18 fixes (163 in FIXED.md in all), found #160, #163, #176, #178, #181 and #182 fixed only in part, and added #184-#196 (5 Medium, 8 Low; no High). #184 is a regression from #182's fix: the app's camera settings were cleared on more than lens switches.
+
+Cycle 7 (2026-12-23) verified 17 fixes (180 in FIXED.md in all), found #178 still fixed only in part, and added #197-#203 (1 Medium, 6 Low; no High). What remains open is mostly what only a real phone can show (4K, HLG, 10-bit, DNG, torch and AE lock, lens correction).
+
+Cycle 8 (2026-12-23) verified 4 fixes (184 in FIXED.md in all), found #187 and #199 fixed only in part, and added #204-#210 (1 Medium, 6 Low; no High). Ten Fixed items now wait only on a real phone (4K, HLG, 10-bit, DNG, AE lock and torch, lens correction).

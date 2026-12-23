@@ -225,7 +225,7 @@ public class CameraController2 extends CameraController {
 
     private BurstType burst_type = BurstType.BURSTTYPE_NONE;
     // for BURSTTYPE_EXPO:
-    private final static int max_expo_bracketing_n_images = 5; // could be more, but limit to 5 for now
+    private final static int max_expo_bracketing_n_images = 7; // Reelmark change (#273): up to 7 (was 5), for brackets and HDR
     private int expo_bracketing_n_images = 3;
     private double expo_bracketing_stops = 2.0;
     private boolean use_expo_fast_burst = true;
@@ -489,6 +489,51 @@ public class CameraController2 extends CameraController {
         }
         catch(CameraAccessException | IllegalStateException e) {
             MyDebug.logStackTrace(TAG, "failed to apply Reelmark settings", e);
+        }
+    }
+
+    /** Reelmark addition (#261): whether the repeating request sends frames to the extra surface.
+     *  Always for the recording pipeline; for a direct take (the encoder's own surface as the
+     *  extra output) only while it records, so an encoder that hasn't started is never fed. */
+    public static volatile boolean extra_surface_live = true;
+
+    /** Reelmark addition (#162, #261): the extra surface is a direct take's encoder surface, not
+     *  the recording pipeline's (it may then also go into a constrained high-speed session). */
+    public static volatile boolean extra_is_direct = false;
+
+    /** Reelmark addition (#261): starts or stops sending frames to the extra surface at once (one
+     *  repeating-request change, no new session). False when there is no session to change. */
+    public boolean setExtraSurfaceLive(boolean live) {
+        extra_surface_live = live;
+        synchronized( background_camera_lock ) {
+            if( camera == null || !hasCaptureSession() || previewBuilder == null || session_extra_surface == null )
+                return false;
+            try {
+                if( live )
+                    previewBuilder.addTarget(session_extra_surface);
+                else
+                    previewBuilder.removeTarget(session_extra_surface);
+                setRepeatingRequest();
+                Log.i("Reelmark", "extra surface " + (live ? "fed" : "not fed") + " from now");
+                return true;
+            }
+            catch(CameraAccessException | IllegalStateException | IllegalArgumentException e) {
+                MyDebug.logStackTrace(TAG, "failed to change the extra surface's feed", e);
+                return false;
+            }
+        }
+    }
+
+    /** Reelmark addition (#261): builds the session again with the extra surface as it is now (a
+     *  direct take's encoder surface, or the pipeline's), without reopening the camera. */
+    public boolean rebuildSessionForReelmark() {
+        try {
+            createCaptureSession(false, null, null, null, false);
+            return true;
+        }
+        catch(CameraControllerException | RuntimeException e) {
+            MyDebug.logStackTrace(TAG, "session rebuild failed", e);
+            return false;
         }
     }
 
@@ -1017,7 +1062,7 @@ public class CameraController2 extends CameraController {
 
             List<RawImage> single_burst_complete_images = null;
             boolean call_takePhotoCompleted = false;
-            DngCreator dngCreator;
+            RawImage raw_meta; // Reelmark change (#273): was a DngCreator
             CaptureResult capture_result;
             Image image;
 
@@ -1038,12 +1083,9 @@ public class CameraController2 extends CameraController {
                     Log.d(TAG, "now have all info to process raw image");
                     Log.d(TAG, "image timestamp: " + image.getTimestamp());
                 }
-                dngCreator = new DngCreator(characteristics, capture_result);
-                // set fields
-                dngCreator.setOrientation(camera_settings.getExifOrientation());
-                if( camera_settings.location != null ) {
-                    dngCreator.setLocation(camera_settings.location);
-                }
+                // Reelmark change (#273): no DngCreator here; RawImage keeps what the app's own DNG
+                // writer needs and makes a DngCreator only if asked to write with it
+                raw_meta = new RawImage(characteristics, capture_result, image, camera_settings.getExifOrientation(), camera_settings.location);
 
                 if( n_burst_total == 1 && burst_type != BurstType.BURSTTYPE_CONTINUOUS ) {
                     // Rather than call onRawPictureTaken straight away, we set pending_raw_image so that
@@ -1051,10 +1093,10 @@ public class CameraController2 extends CameraController {
                     // This isn't required, but can give an appearance of better performance to the user, as the thumbnail
                     // animation for a photo having been taken comes from the JPEG.
                     // We don't do this for burst mode, as it would get too complicated trying to enforce an ordering...
-                    pending_raw_image = new RawImage(dngCreator, image);
+                    pending_raw_image = raw_meta;
                 }
                 else if( burst_single_request ) {
-                    pending_burst_images_raw.add(new RawImage(dngCreator, image));
+                    pending_burst_images_raw.add(raw_meta);
                     if( MyDebug.LOG ) {
                         Log.d(TAG, "pending_burst_images_raw size is now: " + pending_burst_images_raw.size());
                     }
@@ -1088,7 +1130,7 @@ public class CameraController2 extends CameraController {
                     picture_cb.onRawBurstPictureTaken(single_burst_complete_images);
                 }
                 else if( !burst_single_request ) {
-                    picture_cb.onRawPictureTaken(new RawImage(dngCreator, image));
+                    picture_cb.onRawPictureTaken(raw_meta);
                 }
 
                 synchronized( background_camera_lock ) {
@@ -4014,10 +4056,10 @@ public class CameraController2 extends CameraController {
     public void setExpoBracketingNImages(int n_images) {
         if( MyDebug.LOG )
             Log.d(TAG, "setExpoBracketingNImages: " + n_images);
-        if( n_images <= 1 || (n_images % 2) == 0 ) {
+        if( n_images <= 2 ) { // Reelmark change (#273): even counts of 4 and 6 are allowed (see takePictureBurstBracketing)
             if( MyDebug.LOG )
-                Log.e(TAG, "n_images should be an odd number greater than 1");
-            throw new RuntimeException("n_images should be an odd number greater than 1"); // throw as RuntimeException, as this is a programming error
+                Log.e(TAG, "n_images should be at least 3");
+            throw new RuntimeException("n_images should be at least 3"); // throw as RuntimeException, as this is a programming error
         }
         if( n_images > max_expo_bracketing_n_images ) {
             n_images = max_expo_bracketing_n_images;
@@ -5561,8 +5603,8 @@ public class CameraController2 extends CameraController {
                         extensionSession = eSession;
                         has_session = true;
                         previewBuilder.addTarget(surface_texture);
-                        if( session_extra_surface != null ) {
-                            previewBuilder.addTarget(session_extra_surface); // Reelmark addition
+                        if( session_extra_surface != null && extra_surface_live ) {
+                            previewBuilder.addTarget(session_extra_surface); // Reelmark addition (#261: only while live)
                         }
                         // Reelmark addition: which request feeds the clips, and which surface (#77, #83)
                         Integer intent = previewBuilder.get(CaptureRequest.CONTROL_CAPTURE_INTENT);
@@ -5684,7 +5726,9 @@ public class CameraController2 extends CameraController {
                 if( previewBuilder != null && session_extra_surface != null ) {
                     previewBuilder.removeTarget(session_extra_surface);
                 }
-                session_extra_surface = video_recorder == null && !want_video_high_speed && imageReaderRaw == null
+                // Reelmark change (#162, #261): a direct take's encoder surface also rides a
+                // constrained high-speed session (it allows the preview and one recording surface)
+                session_extra_surface = video_recorder == null && (!want_video_high_speed || extra_is_direct) && imageReaderRaw == null
                         && sessionType != SessionType.SESSIONTYPE_EXTENSION && !test_no_extra
                         && extra_video_surface != null && extra_video_surface.isValid() ? extra_video_surface : null;
                 last_session_had_extra = session_extra_surface != null;
@@ -5715,7 +5759,9 @@ public class CameraController2 extends CameraController {
                 else if( want_video_high_speed ) {
                     // future proofing - at the time of writing want_video_high_speed is only set when recording video,
                     // but if ever this is changed, can only support the preview_surface as a target
-                    surfaces = Collections.singletonList(preview_surface);
+                    // Reelmark change (#162): with a direct take's encoder surface, both
+                    surfaces = session_extra_surface != null ? Arrays.asList(preview_surface, session_extra_surface)
+                            : Collections.singletonList(preview_surface);
                 }
                 else if( imageReaderRaw != null ) {
                     surfaces = Arrays.asList(preview_surface, imageReader.getSurface(), imageReaderRaw.getSurface());
@@ -5820,7 +5866,8 @@ public class CameraController2 extends CameraController {
                 }
                 is_video_high_speed = false;
             }
-            else if( video_recorder != null && want_video_high_speed /*&& Build.VERSION.SDK_INT >= Build.VERSION_CODES.M*/ ) {
+            // Reelmark change (#162): also for a direct take's encoder surface (slow motion)
+            else if( (video_recorder != null || session_extra_surface != null) && want_video_high_speed /*&& Build.VERSION.SDK_INT >= Build.VERSION_CODES.M*/ ) {
             //if( want_video_high_speed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ) {
                 if( MyDebug.LOG )
                     Log.d(TAG, "create high speed capture session");
@@ -6821,6 +6868,10 @@ public class CameraController2 extends CameraController {
                     base_exposure_time = capture_result_exposure_time;
 
                 int n_half_images = expo_bracketing_n_images/2;
+                // Reelmark change (#273): an even count (4 or 6 for HDR) takes one more darker frame
+                // than lighter ones (darker frames keep the highlights), instead of one frame more
+                // than asked for; odd counts are as before
+                int n_light_images = expo_bracketing_n_images - 1 - n_half_images;
                 final double scale = Math.pow(2.0, expo_bracketing_stops/(double)n_half_images);
 
                 if( MyDebug.LOG ) {
@@ -6881,7 +6932,7 @@ public class CameraController2 extends CameraController {
                 requests.add( stillBuilder.build() );
 
                 // lighter images
-                for(int i=0;i<n_half_images;i++) {
+                for(int i=0;i<n_light_images;i++) { // Reelmark change (#273): n_light_images
                     long exposure_time = base_exposure_time;
                     if( supports_exposure_time ) {
                         double this_scale = scale;
@@ -6901,7 +6952,7 @@ public class CameraController2 extends CameraController {
                             Log.d(TAG, "    exposure_time: " + exposure_time);
                         }
                         stillBuilder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure_time);
-                        if( i == n_half_images - 1 ) {
+                        if( i == n_light_images - 1 ) { // Reelmark change (#273)
                             // RequestTagType.CAPTURE should only be set for the last request, otherwise we'll may do things like turning
                             // off torch (for fake flash) before all images are received
                             // More generally, doesn't seem a good idea to be doing the post-capture commands (resetting ae state etc)

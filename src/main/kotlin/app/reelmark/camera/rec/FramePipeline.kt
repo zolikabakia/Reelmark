@@ -54,7 +54,27 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
             internal set
         @Volatile internal var onFirstFrame: (() -> Unit)? = null
         internal var eglErrorLogged = false   // GL thread only
+        /** During a long exposure this target shows the stack instead of the live picture (#273). */
+        @Volatile var showStack = false
     }
+
+    // ---- long exposure (#273): frames stacked on the GPU (GL thread, except the flags) ----
+    private var stackFb = 0
+    private var stackTex = 0
+    private var stackW = 0
+    private var stackH = 0
+    private var stackKind = STACK_LIGHT
+    private var stackMap = FloatArray(8)
+    private var stackProg: Prog? = null
+    /** Frames added to the stack so far. */
+    @Volatile var stackFrames = 0
+        private set
+    /** Frames are being stacked now. */
+    @Volatile var stacking = false
+        private set
+    /** The stack is kept in half floats (else 8 bits: averages over many frames round off). */
+    @Volatile var stackHalfFloat = false
+        private set
 
     private enum class State { STARTING, READY, FAILED }
 
@@ -777,6 +797,7 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
         }
         frameCount++
         s.getTransformMatrix(stMatrix)
+        if (stacking) addToStack()
         var ts = s.timestamp
         // camera timestamps may count time asleep (boot time); recorders expect the monotonic clock
         val mono = System.nanoTime()
@@ -791,7 +812,8 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
                 continue   // not counted: the encoder got nothing (#131)
             }
             val d0 = if (t.frames == 0L) System.nanoTime() else 0L
-            draw(t.width, t.height, t.tex, t.colour, t.applyLut)
+            if (t.showStack && stacking) drawStack(t.width, t.height, stackView(t.width, t.height), false)
+            else draw(t.width, t.height, t.tex, t.colour, t.applyLut)
             timedDraws++
             if (d0 != 0L && net.sourceforge.opencamera.BuildConfig.DEBUG)
                 Log.i(TAG, String.format(java.util.Locale.US, "first draw of a %dx%d target (LUT %b): %.1f ms",
@@ -813,6 +835,188 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
         if (!t.eglErrorLogged) {
             t.eglErrorLogged = true
             Log.w(TAG, "$call failed for a ${t.width}x${t.height} target: EGL error 0x" + Integer.toHexString(EGL14.eglGetError()))
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // long exposure (#273)
+
+    /** Starts stacking frames of [w] x [h] drawn with [tex] (upright, as the screen shows them):
+     *  [kind] STACK_LIGHT keeps each pixel's brightest value (light trails, stars), STACK_WATER
+     *  their average (smooth water, crowds gone), STACK_BULB adds the light up (a dim scene gets
+     *  brighter, as with a long shutter). False when the GPU can't (OpenGL ES 2). */
+    fun startStack(kind: Int, w: Int, h: Int, tex: FloatArray): Boolean {
+        if (!isOk || !es3 || w <= 0 || h <= 0) return false
+        var ok = false
+        val done = CountDownLatch(1)
+        val posted = this.h.post {
+            try {
+                ok = setUpStack(w, h)
+                if (ok) {
+                    stackKind = kind
+                    stackMap = tex
+                    stackFrames = 0
+                    stacking = true
+                    Log.i(TAG, "stacking ${w}x$h frames (${STACK_NAMES.getOrElse(kind) { "?" }}), " +
+                            if (stackHalfFloat) "half-float" else "8-bit")
+                }
+            } catch (e: Throwable) {
+                Log.e(TAG, "stack set-up failed", e)
+            } finally {
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+                done.countDown()
+            }
+        }
+        return posted && await(done) && ok
+    }
+
+    /** Stops adding frames (the stack stays until the next start). */
+    fun stopStack() {
+        stacking = false
+    }
+
+    private fun setUpStack(w: Int, h: Int): Boolean {
+        EGL14.eglMakeCurrent(dpy, pbuffer, pbuffer, ctx)
+        val ids = IntArray(1)
+        if (stackFb == 0) {
+            GLES20.glGenFramebuffers(1, ids, 0)
+            stackFb = ids[0]
+            GLES20.glGenTextures(1, ids, 0)
+            stackTex = ids[0]
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, stackTex)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        // half floats where the GPU can draw into them, so an average over hundreds of frames
+        // doesn't round every step to 1/255
+        val ext = GLES20.glGetString(GLES20.GL_EXTENSIONS) ?: ""
+        var half = ext.contains("GL_EXT_color_buffer_half_float") || ext.contains("GL_EXT_color_buffer_float")
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, stackFb)
+        if (half) {
+            GLES30.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16F, w, h, 0, GLES20.GL_RGBA, GLES30.GL_HALF_FLOAT, null)
+            GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, stackTex, 0)
+            if (GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) != GLES20.GL_FRAMEBUFFER_COMPLETE) half = false
+        }
+        if (!half) {
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, w, h, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+            GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, stackTex, 0)
+            if (GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) != GLES20.GL_FRAMEBUFFER_COMPLETE) return false
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+        stackHalfFloat = half
+        stackW = w
+        stackH = h
+        GLES20.glViewport(0, 0, w, h)
+        GLES20.glClearColor(0f, 0f, 0f, 0f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        if (stackProg == null)
+            stackProg = prog(link(compile(GLES20.GL_VERTEX_SHADER, STACK_VERTEX), compile(GLES20.GL_FRAGMENT_SHADER, STACK_FRAGMENT)))
+        return true
+    }
+
+    /** Adds the frame just received to the stack (GL thread, in [frame]). */
+    private fun addToStack() {
+        if (stackFb == 0) return
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, stackFb)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        val n = stackFrames + 1
+        when (stackKind) {
+            STACK_WATER -> {
+                // a running average: the new frame weighs 1/n
+                GLES20.glBlendEquation(GLES20.GL_FUNC_ADD)
+                GLES20.glBlendColor(0f, 0f, 0f, 1f / n)
+                GLES20.glBlendFunc(GLES20.GL_CONSTANT_ALPHA, GLES20.GL_ONE_MINUS_CONSTANT_ALPHA)
+            }
+            STACK_BULB -> {
+                GLES20.glBlendEquation(GLES20.GL_FUNC_ADD)
+                GLES20.glBlendColor(0f, 0f, 0f, BULB_WEIGHT)
+                GLES20.glBlendFunc(GLES20.GL_CONSTANT_ALPHA, GLES20.GL_ONE)
+            }
+            else -> {
+                GLES20.glBlendEquation(GLES30.GL_MAX)
+                GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE)
+            }
+        }
+        draw(stackW, stackH, stackMap, false, false)
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glBlendEquation(GLES20.GL_FUNC_ADD)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        stackFrames = n
+    }
+
+    /** The stack's texture coordinates to fill a [w] x [h] target, its middle cropped to fit. */
+    private fun stackView(w: Int, h: Int): FloatArray = mapping(stackW, stackH, 0, false, w, h)
+
+    /** Draws the stack into the bound surface or framebuffer. */
+    private fun drawStack(w: Int, h: Int, tex: FloatArray, flip: Boolean) {
+        val p = stackProg ?: return
+        GLES20.glViewport(0, 0, w, h)
+        GLES20.glUseProgram(p.id)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, stackTex)
+        val pos = if (flip) posFlipBuf else posBuf
+        pos.position(0)
+        GLES20.glVertexAttribPointer(p.aPos, 2, GLES20.GL_FLOAT, false, 0, pos)
+        GLES20.glEnableVertexAttribArray(p.aPos)
+        texBuf.position(0)
+        texBuf.put(tex).position(0)
+        GLES20.glVertexAttribPointer(p.aTex, 2, GLES20.GL_FLOAT, false, 0, texBuf)
+        GLES20.glEnableVertexAttribArray(p.aTex)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+    }
+
+    /** The stack as a picture (any thread but the GL thread); null if there is none. */
+    fun grabStack(): Bitmap? {
+        if (!isOk || stackFb == 0 || stackW <= 0) return null
+        val w = stackW
+        val hgt = stackH
+        val out = try {
+            ByteBuffer.allocateDirect(w * hgt * 4).order(ByteOrder.nativeOrder())
+        } catch (e: OutOfMemoryError) {
+            return null
+        }
+        var ok = false
+        val done = CountDownLatch(1)
+        val posted = h.post {
+            try {
+                EGL14.eglMakeCurrent(dpy, pbuffer, pbuffer, ctx)
+                // drawn into the stills' framebuffer upside down, so rows come out top first
+                if (grabFb == 0) {
+                    val ids = IntArray(1)
+                    GLES20.glGenTextures(1, ids, 0)
+                    grabTex = ids[0]
+                    GLES20.glGenFramebuffers(1, ids, 0)
+                    grabFb = ids[0]
+                }
+                if (w != grabW || hgt != grabH) {
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, grabTex)
+                    GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, w, hgt, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+                    grabW = w
+                    grabH = hgt
+                }
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, grabFb)
+                GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, grabTex, 0)
+                if (GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) == GLES20.GL_FRAMEBUFFER_COMPLETE) {
+                    drawStack(w, hgt, floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f), true)
+                    GLES20.glReadPixels(0, 0, w, hgt, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, out)
+                    ok = true
+                }
+            } catch (e: Throwable) {
+                Log.e(TAG, "stack read-back failed", e)
+            } finally {
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+                done.countDown()
+            }
+        }
+        if (!posted || !await(done, 4) || !ok) return null
+        return try {
+            Bitmap.createBitmap(w, hgt, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(out.rewind()) }
+        } catch (e: OutOfMemoryError) {
+            null
         }
     }
 
@@ -870,6 +1074,20 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
         /** The LUT texture is 10 bits a channel (RGB10_A2): only on OpenGL ES 3 with 10-bit
          *  surfaces; 8-bit clips and OpenGL ES 2 keep RGBA8 (pure; unit-tested, #177, #196). */
         fun lutTenBit(es3: Boolean, surfaces10: Boolean) = es3 && surfaces10
+
+        /** Long exposure kinds (#273): brightest pixel, average, light added up. */
+        const val STACK_LIGHT = 0
+        const val STACK_WATER = 1
+        const val STACK_BULB = 2
+        private val STACK_NAMES = arrayOf("brightest pixel", "average", "light added up")
+        /** Each frame's share in a bulb stack: a still scene reaches its metered brightness after
+         *  8 frames (a third of a second at 24 fps); dim scenes keep getting brighter. */
+        const val BULB_WEIGHT = 1f / 8
+
+        private const val STACK_VERTEX = "attribute vec4 aPos; attribute vec2 aTex; varying vec2 v;" +
+                "void main(){ gl_Position = aPos; v = aTex; }"
+        private const val STACK_FRAGMENT = "precision mediump float; uniform sampler2D s; varying vec2 v;" +
+                "void main(){ gl_FragColor = vec4(min(texture2D(s, v).rgb, vec3(1.0)), 1.0); }"
 
         private const val EGL_RECORDABLE_ANDROID = 0x3142
         private const val EGL_OPENGL_ES3_BIT = 0x40

@@ -31,7 +31,8 @@ object Theme {
     var SCRIM = 0xB0141312.toInt()
         private set
 
-    /** The accents offered, by key: Reelmark's amber first. */
+    /** The accents offered, by key: Reelmark's amber first, then 0.5.0's swatches (the colours
+     *  of the person's other camera app), and "system" for the phone's own accent colour. */
     val ACCENTS = linkedMapOf(
             "amber" to ("Amber" to 0xFFFFB43A.toInt()),
             "coral" to ("Coral" to 0xFFFF7A59.toInt()),
@@ -39,11 +40,31 @@ object Theme {
             "cyan" to ("Cyan" to 0xFF4FD3E8.toInt()),
             "blue" to ("Blue" to 0xFF5B8CFF.toInt()),
             "violet" to ("Violet" to 0xFFB58CFF.toInt()),
-            "white" to ("White" to 0xFFF4F1EC.toInt()))
+            "white" to ("White" to 0xFFF4F1EC.toInt()),
+            "green" to ("Green" to 0xFF1DB954.toInt()),
+            "mint" to ("Mint" to 0xFF3BE877.toInt()),
+            "sky" to ("Sky" to 0xFF7FD8EA.toInt()),
+            "azure" to ("Azure" to 0xFF45A8F0.toInt()),
+            "royal" to ("Royal blue" to 0xFF3A86FF.toInt()),
+            "lilac" to ("Lilac" to 0xFFE89BF7.toInt()),
+            "blush" to ("Blush" to 0xFFEFD0F5.toInt()),
+            "red" to ("Red" to 0xFFFF5964.toInt()),
+            "vermilion" to ("Vermilion" to 0xFFFF3B1F.toInt()),
+            "yellow" to ("Yellow" to 0xFFFFEE58.toInt()),
+            "orange" to ("Orange" to 0xFFFFA62B.toInt()),
+            "gold" to ("Gold" to 0xFFEFCB4C.toInt()),
+            "sand" to ("Sand" to 0xFFFFD580.toInt()),
+            "peach" to ("Peach" to 0xFFF4C7A1.toInt()),
+            "rose" to ("Rose" to 0xFFEBA9AA.toInt()),
+            "silver" to ("Silver" to 0xFFBDBDBD.toInt()),
+            "system" to ("The phone's own colour" to 0xFFFFB43A.toInt()))
+
+    /** The phone's own accent (Android 12+ wallpaper colours), set by [init]; amber before. */
+    private var systemAccent = 0xFFFFB43A.toInt()
 
     /** Applies the chosen accent and overlay opacity (percent); before any view is made. */
     fun applyLook(accentKey: String, opacityPct: Int) {
-        ACCENT = ACCENTS[accentKey]?.second ?: ACCENTS.getValue("amber").second
+        ACCENT = if (accentKey == "system") systemAccent else ACCENTS[accentKey]?.second ?: ACCENTS.getValue("amber").second
         ACCENT_INK = inkOn(ACCENT)
         SCRIM = scrim(opacityPct)
     }
@@ -60,6 +81,13 @@ object Theme {
 
     fun init(c: Context) {
         density = c.resources.displayMetrics.density
+        // the phone's own accent: a light tone of its wallpaper colours (Android 12+)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S)
+            systemAccent = try {
+                c.getColor(android.R.color.system_accent1_200)
+            } catch (_: Exception) {
+                systemAccent
+            }
     }
 
     fun dp(v: Float): Float = v * density

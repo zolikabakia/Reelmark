@@ -48,6 +48,10 @@ object Icons {
     const val SLATE_CLIP = 34
     const val LUT = 35
     const val STILL = 36
+    // the Photo mode's tools (#273)
+    const val DRIVE = 37
+    const val FORMAT = 38
+    const val TIMER = 39
 
     private val P = Path()
     private val R = RectF()
@@ -101,6 +105,25 @@ object Icons {
                 c.drawCircle(12f, 12f, 2.5f, stroke)
             }
             TOOLS -> corners(c, 3.5f, 5f, 20.5f, 19f, 4f, stroke)
+            DRIVE -> {
+                // three stacked frames: one press, several pictures
+                rr(c, 3f, 9f, 15f, 19f, 1.5f, stroke)
+                path(c, stroke) { moveTo(6f, 9f); lineTo(6f, 6.5f); lineTo(18f, 6.5f); lineTo(18f, 16f); lineTo(15f, 16f) }
+                path(c, stroke) { moveTo(9f, 6.5f); lineTo(9f, 4f); lineTo(21f, 4f); lineTo(21f, 13.5f); lineTo(18f, 13.5f) }
+            }
+            FORMAT -> {
+                // a frame with RAW's corner cut and a shape marker
+                path(c, stroke) { moveTo(3f, 6f); lineTo(16f, 6f); lineTo(21f, 11f); lineTo(21f, 18f); lineTo(3f, 18f); close() }
+                path(c, stroke) { moveTo(16f, 6f); lineTo(16f, 11f); lineTo(21f, 11f) }
+                c.drawLine(6.5f, 14.5f, 12.5f, 14.5f, stroke)
+            }
+            TIMER -> {
+                c.drawCircle(12f, 13.5f, 7.5f, stroke)
+                c.drawLine(12f, 13.5f, 12f, 9f, stroke)
+                c.drawLine(12f, 13.5f, 15f, 15f, stroke)
+                c.drawLine(10f, 3.5f, 14f, 3.5f, stroke)
+                c.drawLine(12f, 3.5f, 12f, 6f, stroke)
+            }
             FALSE_COLOR -> {
                 rr(c, 3f, 5f, 21f, 19f, 2f, stroke)
                 path(c, stroke) { moveTo(3f, 14f); cubicTo(7f, 8f, 10f, 18f, 14f, 11f); cubicTo(16f, 8f, 18f, 10f, 21f, 9f) }

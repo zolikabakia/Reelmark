@@ -61,7 +61,12 @@ bash tools/phone-test.sh
   every codec, the LUT modes, a take with the look in the proxy only (the clip stays RM Log, the
   proxy carries RM Rich; both files are pulled), stills in every format during takes, a 4K take,
   a take kept landscape while the phone is upright (`clip_shape landscape`), a 60 s take, and
-  five cold starts. Since 0.4.0 the takes follow how the phone is held: on a table (flat) they
+  five cold starts. Since 0.5.0 also: slow motion at 120 and 240 fps where the main lens lists
+  them, a timelapse (a frame every 0.5 s), and the Photo mode: JPEG, RAW (DNG), RAW + JPEG, a
+  burst of 5, a bracket of 3, an HDR of 4, the 2 s self-timer, a 5 s long exposure and a 16:9
+  HEIC (`photo-*.json`; the newest DNG, HDR and long exposure are copied into `photos/`). On a
+  phone whose GPU has no 10-bit surfaces the `hevc10` and `hlg` takes now go straight from the
+  camera to the encoder (#261). Since 0.4.0 the takes follow how the phone is held: on a table (flat) they
   use the screen's orientation, and every take's JSON carries `clip_shape`, `level_roll` and
   `level_tilt`.
 - Near the end it asks you to work three controls by hand, because no script can judge them:
@@ -86,6 +91,7 @@ Send that `.tar.gz` file (or paste where it is if this chat can read it). It hol
 | `camera-dump.txt`, `codecs.txt` | What the phone's cameras and encoders report |
 | `selftest.json` | The self-test's ten steps |
 | `rec-*.json`, `rec-*.png` | Each take's summary (start time, frames, codec, LUT, stills) and a still from it |
+| `photo-*.json`, `photos/` | Each Photo-mode press's summary (drive, format, pictures saved, shutter lag, picture size) and the newest DNG, HDR and long exposure (0.5.0) |
 | `clips/*.ffprobe.txt` | Codec, profile, bit depth, frame rate and colour tags of each clip |
 | `clips/rec-proxy-look.proxy.ffprobe.txt`, `clips/rec-proxy-look*.frame.png` | The look-in-proxy take: the proxy's tags, and one frame of the clip (flat log) and of its proxy (with the look), with ffmpeg installed |
 | `coldstart.txt`, `gfxinfo.txt` | Start-up times and frame timing |

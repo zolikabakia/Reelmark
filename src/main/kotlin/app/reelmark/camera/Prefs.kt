@@ -58,12 +58,32 @@ object Prefs {
     const val COLOR = "color"                  // rec709 | flat
     const val DROP_ACTION = "drop_action"      // warn | stop
     const val PROXY = "proxy"                  // also record a small proxy copy
+    const val DIRECT_OK = "direct_ok"          // 10-bit / HLG straight from the camera where the GPU can't (#261)
+    const val SLOWMO_PLAY = "slowmo_play"      // int: slow motion plays at this rate (30), 0 = its own rate (#162)
+    const val LAPSE_S = "lapse_s"              // seconds between timelapse frames, "0" = off
     const val LENS_CORR = "lens_corr"          // lens-distortion correction
     const val MIC = "mic"                      // "" = automatic, else a device id
     const val MIC_ADDR = "mic_addr"            // its address (ids change on reboot)
 
+    // photo mode (#273)
+    const val CAPTURE_MODE = "capture_mode"    // photo | video (ModeSettings.Mode)
+    const val PHOTO_FORMAT = "photo_format"    // PhotoRules.Format
+    const val PHOTO_DRIVE = "photo_drive"      // PhotoRules.Drive
+    const val PHOTO_ASPECT = "photo_aspect"    // PhotoRules.Aspect
+    const val PHOTO_TIMER = "photo_timer"      // seconds, 0 = off
+    const val JPEG_QUALITY = "jpeg_quality"    // 80 .. 100
+    const val BURST_N = "burst_n"
+    const val BRACKET_N = "bracket_n"
+    const val BRACKET_STEP = "bracket_step"    // EV between frames, as text ("1.0")
+    const val HDR_N = "hdr_n"
+    const val HDR_KEEP = "hdr_keep"            // also save the frames an HDR is fused from
+    const val INTERVAL_S = "interval_s"
+    const val INTERVAL_N = "interval_n"        // 0 = until stopped
+    const val LONG_KIND = "long_kind"          // light | water | bulb (LongExposure.Kind)
+    const val LONG_S = "long_s"                // seconds, 0 = until the shutter is pressed again
+
     // camera behaviour
-    const val VERTICAL = "vertical"              // before 0.4.0: always vertical clips (now CLIP_SHAPE)
+    const val VERTICAL = "vertical"             // before 0.4.0: always vertical clips (now CLIP_SHAPE)
     const val CLIP_SHAPE = "clip_shape"          // auto | landscape | vertical (ClipShape.Mode)
     const val LEVEL_STYLE = "level_style"        // Level.Style (B12)
     // the look of the screen (B13)
@@ -77,6 +97,12 @@ object Prefs {
     const val TOUCH_ON = "touch_on"              // touch on the picture does anything at all (B11)
     const val TAP_ACTION = "tap_action"          // TouchRules.Tap
     const val HOLD_ACTION = "hold_action"        // TouchRules.Hold
+    const val VOLUME_ACTION = "volume_action"  // ControlRules.Volume (0.5.0; was VOLUME_RECORD)
+    const val HOLD_MS = "hold_ms"              // int: how long a long press on the picture takes
+    const val BACK_TWICE = "back_twice"        // the back gesture leaves only when given twice
+    const val CAM_SLOT = "cam_slot"            // "" | c1 | c2: the custom slot in use
+    const val SLOT_C1 = "slot_c1"              // JSON of ControlRules.SLOT_KEYS
+    const val SLOT_C2 = "slot_c2"
     const val INDICATOR = "indicator"          // none | beep | beep_flash
     const val VOLUME_RECORD = "volume_record"
     const val LOCK_WB_REC = "lock_wb_rec"
@@ -147,15 +173,21 @@ object Prefs {
      *  Clip shape 'Always vertical'; off becomes the new default, following the phone (0.4.0). */
     internal fun migrate() {
         // the shipped presets, once (0.4.0); deleted ones stay deleted until restored in Settings
-        if (sp.getInt(SHIPPED_PRESETS, 0) < 1) {
+        // ...and the photo presets once more for 0.5.0 (#273): only the sets not added before
+        val added = sp.getInt(SHIPPED_PRESETS, 0)
+        if (added < ShippedPresets.LATEST) {
             val all = try {
                 org.json.JSONObject(sp.getString(PRESETS, "{}") ?: "{}")
             } catch (_: Exception) {
                 org.json.JSONObject()
             }
-            ShippedPresets.addMissing(all)
-            sp.edit().putString(PRESETS, all.toString()).putInt(SHIPPED_PRESETS, 1).apply()
+            ShippedPresets.addMissing(all, added)
+            sp.edit().putString(PRESETS, all.toString()).putInt(SHIPPED_PRESETS, ShippedPresets.LATEST).apply()
         }
+        ModeSettings.repairTypes()
+        // 'Volume keys start and stop recording' became a choice of what the keys do (0.5.0)
+        if (sp.contains(VOLUME_RECORD) && !sp.contains(VOLUME_ACTION))
+            sp.edit().putString(VOLUME_ACTION, ControlRules.volumeFromOld(sp.getBoolean(VOLUME_RECORD, false)).key).apply()
         if (sp.contains(VERTICAL) && !sp.contains(CLIP_SHAPE))
             sp.edit().putString(CLIP_SHAPE, if (sp.getBoolean(VERTICAL, false)) "vertical" else "auto").apply()
     }
@@ -169,7 +201,7 @@ object Prefs {
 
     fun boolDefault(k: String): Boolean = when (k) {
         SHUTTER_AUTO, ISO_AUTO, WB_AUTO, FOCUS_AUTO, LOCK_WB_REC, MIRROR_FRONT, LENS_CORR,
-        SHOW_METERS, SHOW_HISTOGRAM, SHOW_STORAGE, SAVE_LOCATION, S_INTERIOR, S_DAY, LOOK_IN_PROXY, TOUCH_ON -> true
+        SHOW_METERS, SHOW_HISTOGRAM, SHOW_STORAGE, SAVE_LOCATION, S_INTERIOR, S_DAY, LOOK_IN_PROXY, TOUCH_ON, DIRECT_OK, BACK_TWICE -> true
         else -> false
     }
 
@@ -177,6 +209,14 @@ object Prefs {
 
     fun strDefault(k: String): String = when (k) {
         CODEC -> "hevc"
+        CAPTURE_MODE -> "video"
+        PHOTO_FORMAT -> "jpeg"
+        PHOTO_DRIVE -> "single"
+        PHOTO_ASPECT -> "4:3"
+        BRACKET_STEP -> "1.0"
+        LONG_KIND -> "light"
+        LAPSE_S -> "0"
+        VOLUME_ACTION -> "system"
         CLIP_SHAPE -> "auto"
         TAP_ACTION -> "focus_exposure"
         LEVEL_STYLE -> "horizon"
@@ -220,6 +260,15 @@ object Prefs {
         ISO -> 400
         WB_K -> 5600
         GUIDE_OPACITY -> 50
+        JPEG_QUALITY -> 95
+        SLOWMO_PLAY -> 30
+        HOLD_MS -> 500
+        BURST_N -> 10
+        BRACKET_N -> 3
+        HDR_N -> 3
+        INTERVAL_S -> 5
+        INTERVAL_N -> 10
+        LONG_S -> 10
         T_SAFE_PCT -> 90
         T_ZEBRA_PCT -> 95
         S_REEL, S_SCENE, S_TAKE -> 1

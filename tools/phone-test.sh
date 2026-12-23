@@ -161,7 +161,7 @@ rec() {  # name lens hold_ms [extras...]: one take with the given settings
 say "Lens list (one short take per lens)"
 # A lens that gives no result is noted and the list goes on (#232); the list ends at a lens name
 # seen before (an index past the last lens records on the current one) or after two misses in a row.
-seen=""; failed=""; misses=0
+seen=""; failed=""; misses=0; declare -a names
 for i in 0 1 2 3 4 5 6 7; do
   rec "lens$i" "$i" 2500
   l=$(grep -o '"lens": *"[^"]*"' "$OUT/rec-lens$i.json" 2>/dev/null | cut -d'"' -f4)
@@ -172,40 +172,54 @@ for i in 0 1 2 3 4 5 6 7; do
     continue
   fi
   misses=0
+  case "$seen" in *"|$l|"*) ;; *) names[$i]="$l";; esac
   case "$seen" in *"|$l|"*) rm -f "$OUT/rec-lens$i".*; rm -f "$OUT/clips/rec-lens$i".*; break;; esac
   seen="$seen|$l|"
 done
 LENSES=$(echo "$seen" | tr -s '|' '\n' | grep -c .)
+# The main lens (#240): lenses are listed widest first, so index 0 is often the ultra-wide. Take
+# the back lens named as the wide (W) one, otherwise the back lens nearest 26 mm, otherwise 0.
+MAIN=0; best=999
+for i in "${!names[@]}"; do
+  n="${names[$i]}"
+  case "$n" in Back*) ;; *) continue;; esac
+  case "$n" in *" W "*) MAIN=$i; best=-1; break;; esac
+  mm=$(echo "$n" | grep -o '[0-9]\+mm' | head -1 | tr -d m)
+  [ -n "$mm" ] || continue
+  d=$(( mm > 26 ? mm - 26 : 26 - mm ))
+  if [ "$d" -lt "$best" ]; then best=$d; MAIN=$i; fi
+done
+echo "   main lens: index $MAIN (${names[$MAIN]:-unknown})" | tee -a "$LOG"
 echo "   $LENSES lenses${failed:+ (no result for lens index$failed)}" | tee -a "$LOG"
 
-say "Codecs and colour on lens 0 (each 4 s)"
-rec h264        0 4000 --es codec h264 --es colour_mode none
-rec hevc        0 4000 --es codec hevc --es colour_mode none
-rec hevc10      0 4000 --es codec hevc10 --es colour_mode none
-rec hlg         0 4000 --es codec hlg --es colour_mode none
-rec av1         0 4000 --es codec av1 --es colour_mode none
-rec log-look    0 4000 --es codec hevc --es colour_mode log --es lut b:rm709
-rec look        0 4000 --es codec hevc --es colour_mode look --es lut b:rm709
-rec look-hevc10 0 4000 --es codec hevc10 --es colour_mode look --es lut b:rm709
-rec proxy       0 4000 --es codec hevc --es colour_mode none --ez proxy true
+say "Codecs and colour on the main lens (each 4 s)"
+rec h264        "$MAIN" 4000 --es codec h264 --es colour_mode none
+rec hevc        "$MAIN" 4000 --es codec hevc --es colour_mode none
+rec hevc10      "$MAIN" 4000 --es codec hevc10 --es colour_mode none
+rec hlg         "$MAIN" 4000 --es codec hlg --es colour_mode none
+rec av1         "$MAIN" 4000 --es codec av1 --es colour_mode none
+rec log-look    "$MAIN" 4000 --es codec hevc --es colour_mode log --es lut b:rm709
+rec look        "$MAIN" 4000 --es codec hevc --es colour_mode look --es lut b:rm709
+rec look-hevc10 "$MAIN" 4000 --es codec hevc10 --es colour_mode look --es lut b:rm709
+rec proxy       "$MAIN" 4000 --es codec hevc --es colour_mode none --ez proxy true
 # the look in the proxy only (#212): the clip stays RM Log, the proxy carries RM Rich
-rec proxy-look  0 6000 --es codec hevc --es colour_mode log --es lut b:rmrich --ez proxy true --ez look_in_proxy true
+rec proxy-look  "$MAIN" 6000 --es codec hevc --es colour_mode log --es lut b:rmrich --ez proxy true --ez look_in_proxy true
 pull_proxy rec-proxy-look
-rec fps60       0 4000 --es codec hevc --es colour_mode none --ei fps 60
-rec vertical    0 4000 --es codec hevc --es colour_mode none --ez vertical true
+rec fps60       "$MAIN" 4000 --es codec hevc --es colour_mode none --ei fps 60
+rec vertical    "$MAIN" 4000 --es codec hevc --es colour_mode none --ez vertical true
 
 say "Stills during a take (10 s, 3 stills each)"
 for f in jpeg heic avif png webp jxl dng; do
-  rec "stills-$f" 0 10000 --es codec hevc --es colour_mode none --es still_format "$f" --ei stills 3
+  rec "stills-$f" "$MAIN" 10000 --es codec hevc --es colour_mode none --es still_format "$f" --ei stills 3
 done
 
 say "Long take (60 s, checks dropped frames and file splitting)"
-rec long60 0 60000 --es codec hevc --es colour_mode none --ez proxy false
+rec long60 "$MAIN" 60000 --es codec hevc --es colour_mode none --ez proxy false
 
 # ---- 6. controls only a person can work (#221) -------------------------------------------------
 say "Torch, AE lock and lens correction (by hand, about 1 minute)"
 adb shell am force-stop $PKG
-adb shell am start -n $PKG/.CineActivity --es record_test "manual_$(date +%s)" --ei lens 0 --el hold_ms 500 "${BASE[@]}" >/dev/null
+adb shell am start -n $PKG/.CineActivity --es record_test "manual_$(date +%s)" --ei lens "$MAIN" --el hold_ms 500 "${BASE[@]}" >/dev/null
 sleep 12
 adb shell am force-stop $PKG
 adb shell am start -n $PKG/.CineActivity >/dev/null
@@ -222,7 +236,7 @@ echo "by hand: $seen_by_hand" | tee "$OUT/by-hand.txt"
 
 # put Reelmark's settings back to its defaults
 adb shell am force-stop $PKG
-adb shell am start -n $PKG/.CineActivity --es record_test "reset_$(date +%s)" --ei lens 0 --el hold_ms 500 "${BASE[@]}" >/dev/null
+adb shell am start -n $PKG/.CineActivity --es record_test "reset_$(date +%s)" --ei lens "$MAIN" --el hold_ms 500 "${BASE[@]}" >/dev/null
 sleep 15
 
 # ---- 7. speed -----------------------------------------------------------------------------------

@@ -38,6 +38,13 @@ internal class SelfTest(private val a: CineActivity, private val path: String) {
         val stillsBefore = a.stills.saved
         val failedBefore = a.stills.failed
         later(1500) {
+            if (a.testProxyOnAtPress) {
+                // test hook (#230): Proxy turned on (as Settings does: the take is prepared again)
+                // and the press made at once, while that prepare is still running
+                Prefs.put(Prefs.PROXY, true)
+                a.prepareRecorder()
+                Log.i(TAG, "Proxy turned on just before the press (test, #230)")
+            }
             a.toggleRecording()
             if (a.testDoublePress)
                 later(20) { a.toggleRecording() }   // start, then stop while starting (#78)

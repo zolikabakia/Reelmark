@@ -92,6 +92,11 @@ object Formats {
      *  H.264; null if nothing takes the clip. The pipeline's 8/10-bit choice and the camera's
      *  HLG10 request follow this, so a rate or size the 10-bit encoder can't take gives an 8-bit
      *  pipeline and an H.264 clip with the reason, never no recorder (#204, #205). */
+    /** Whether a clip with [codec] can be prepared now (#226): a 10-bit or HLG codec needs the
+     *  encoder list to decide what is really recorded (bit depth, HLG10 from the camera), so until
+     *  the list is built ([encoderListReady]) nothing is prepared; an 8-bit codec never waits. */
+    fun prepareNow(codec: VideoCodec, encoderListReady: Boolean): Boolean = !codec.tenBit || encoderListReady
+
     fun recorded(wanted: VideoCodec, enc: List<Encoder>, sdk: Int, w: Int, h: Int, fps: Int, hlgLens: Boolean, hlgSurface: Boolean,
                  tenBitAvailable: Boolean): VideoCodec? {
         val opts = videoCodecs(enc, sdk, w, h, fps, hlgLens, hlgSurface, tenBitAvailable).associateBy { it.key }

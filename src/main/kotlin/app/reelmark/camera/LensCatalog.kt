@@ -322,6 +322,16 @@ class LensCatalog(context: Context) {
             else -> CameraMetadata.DISTORTION_CORRECTION_MODE_OFF
         }
 
+        /** The requested correction mode in words, for the log (#231): what a phone run reads to
+         *  see whether lens correction was asked for. */
+        fun correctionName(mode: Int) = when (mode) {
+            -1 -> "not offered by this lens (left unset)"
+            CameraMetadata.DISTORTION_CORRECTION_MODE_OFF -> "off"
+            CameraMetadata.DISTORTION_CORRECTION_MODE_FAST -> "fast"
+            CameraMetadata.DISTORTION_CORRECTION_MODE_HIGH_QUALITY -> "high quality"
+            else -> "mode $mode"
+        }
+
         private fun listsHlg10(cc: CameraCharacteristics?): Boolean =
                 cc != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && try {
                     cc.get(CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES)?.supportedProfiles?.contains(LensCaps.HLG10) == true

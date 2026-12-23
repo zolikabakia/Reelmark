@@ -11,6 +11,7 @@ import android.graphics.RectF
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.util.Log
 import android.view.TextureView
 import app.reelmark.camera.Prefs
 import app.reelmark.camera.Theme
@@ -38,6 +39,11 @@ class OverlayDrawer {
     private val full = RectF()
     private val frame = RectF()
     private var peakFilter: PorterDuffColorFilter? = null
+    // a face's rects and its box on the canvas, reused (#225)
+    private val faceRects = FaceBoxes.FaceRects(IntArray(4), IntArray(4))
+    private val faceBox = FloatArray(4)
+    private var facesLogged = -1
+    private val testRect = RectF()
     private var peakFilterColor = 0
 
     private var thread: HandlerThread? = null
@@ -137,12 +143,42 @@ class OverlayDrawer {
                 }
             }
         }
-        // detected faces (Settings > Face detection, where the lens offers it)
+        // detected faces (Settings > Face detection, where the lens offers it): the engine maps
+        // each face into the view (face.temp) when they are asked for; drawn from that, not from
+        // the camera's -1000..1000 rect (#225)
         if (Prefs.bool(Prefs.FACES)) {
-            p.facesDetected?.forEach { f ->
-                val r = f.rect ?: return@forEach
+            val faces = p.facesDetected   // maps each face into the view (face.temp)
+            var n = 0
+            fun drawFace() {
+                val b = FaceBoxes.onCanvas(faceRects, offX, offY, faceBox)
                 focusP.color = Theme.TEXT
-                c.drawRect(r.left - offX, r.top - offY, r.right - offX, r.bottom - offY, focusP)
+                c.drawRect(b[0], b[1], b[2], b[3], focusP)
+                n++
+            }
+            faces?.forEach { f ->
+                val r = f.rect ?: return@forEach
+                val t = f.temp
+                faceRects.camera[0] = r.left; faceRects.camera[1] = r.top; faceRects.camera[2] = r.right; faceRects.camera[3] = r.bottom
+                faceRects.view[0] = t.left; faceRects.view[1] = t.top; faceRects.view[2] = t.right; faceRects.view[3] = t.bottom
+                drawFace()
+            }
+            // debug test hook (test_faces): a face in the middle of the picture and one at the
+            // camera's right edge, mapped by the engine's own camera-to-preview matrix as
+            // getFacesDetected() maps real ones; the emulator's scene has no faces (#225)
+            if (testFacesForTest) for (cam in TEST_FACES) {
+                testRect.set(cam[0].toFloat(), cam[1].toFloat(), cam[2].toFloat(), cam[3].toFloat())
+                p.cameraToPreviewMatrix.mapRect(testRect)
+                cam.copyInto(faceRects.camera)
+                faceRects.view[0] = testRect.left.toInt(); faceRects.view[1] = testRect.top.toInt()
+                faceRects.view[2] = testRect.right.toInt(); faceRects.view[3] = testRect.bottom.toInt()
+                drawFace()
+            }
+            // said in the log when the number of faces changes (the emulator check of #225)
+            if (n != facesLogged && p.cameraController != null) {   // mapped once the camera is open
+                facesLogged = n
+                if (n > 0)
+                    Log.i("Reelmark", "faces: $n, first camera ${faceRects.camera.joinToString(",")} drawn at " +
+                            faceBox.joinToString(",") { it.toInt().toString() } + " on a ${w}x$h canvas")
             }
         }
         if (p.hasFocusArea()) {
@@ -231,6 +267,12 @@ class OverlayDrawer {
     }
 
     companion object {
+        /** Debug test hook (test_faces): two test faces drawn as detected ones (#225). */
+        @Volatile var testFacesForTest = false
+
+        /** The test faces in the camera's -1000..1000 coordinates: the middle, and the right edge. */
+        private val TEST_FACES = arrayOf(intArrayOf(-150, -200, 150, 200), intArrayOf(700, -100, 1000, 100))
+
         fun colorOf(name: String): Int = when (name) {
             "black" -> Color.BLACK
             "red" -> 0xFFFF3B30.toInt()

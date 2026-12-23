@@ -335,9 +335,16 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
                             val signalled = fence == null || GLES30.glClientWaitSync(fence, 0, 0).let {
                                 it == GLES30.GL_ALREADY_SIGNALED || it == GLES30.GL_CONDITION_SATISFIED || it == GLES30.GL_WAIT_FAILED
                             }
+                            // the pipeline was released meanwhile: its buffer is gone (#229)
+                            if (glReleased) {
+                                Log.w(TAG, "still read-back stopped: the pipeline was released (#229)")
+                                done.countDown()
+                                return
+                            }
                             if (!signalled && SystemClock.uptimeMillis() - t0 < 2000) {
                                 polls++
-                                h.postDelayed({ poll() }, 2)
+                                if (!h.postDelayed({ poll() }, 2))
+                                    done.countDown()   // the thread is quitting (#229)
                                 return
                             }
                             if (fence != null) GLES30.glDeleteSync(fence)
@@ -415,8 +422,23 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
             mapped = null
         }
+        // release()'s GL task unmaps a buffer left mapped between slices, while the context is
+        // still there (#229)
+        copyOutUnmap = { unmap() }
+        fun finish(ok: Boolean) {
+            copyOutUnmap = null
+            done(ok)
+        }
         fun slice() {
             val c0 = SystemClock.uptimeMillis()
+            // a slice queued behind the release: the buffer was unmapped and freed with the
+            // context, so nothing is read from it (#229)
+            if (glReleased) {
+                Log.w(TAG, "still copy-out stopped: the pipeline was released (#229)")
+                copyOutUnmap = null
+                done(false)
+                return
+            }
             try {
                 if (mapped == null) {
                     EGL14.eglMakeCurrent(dpy, pbuffer, pbuffer, ctx)
@@ -425,7 +447,7 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
                     GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
                     if (mapped == null) {
                         Log.e(TAG, "still read-back: the pixel buffer can't be mapped")
-                        done(false)
+                        finish(false)
                         return
                     }
                     if (pboOomOnceForTest) {
@@ -444,14 +466,27 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
                 slices++
                 worst = maxOf(worst, SystemClock.uptimeMillis() - c0)
                 if (off < size) {
-                    h.post { slice() }
+                    // test hook (#229): release() called between two slices, its task landing
+                    // ahead of the next slice, which is posted before the thread is told to quit
+                    val releaseNow = releaseMidCopyForTest
+                    if (releaseNow) {
+                        releaseMidCopyForTest = false
+                        Log.i(TAG, "release between two slices requested for a test")
+                        h.post { releaseOnGl() }
+                    }
+                    if (!h.post { slice() }) {
+                        // the thread is quitting (release): unmapped now, while the context is still there
+                        unmap()
+                        finish(false)
+                    }
+                    if (releaseNow) thread.quitSafely()
                     return
                 }
                 unmap()
                 out.rewind()
                 Log.i(TAG, "still ${w}x$hgt copied out in $slices slices of up to ${SLICE / (1024 * 1024)} MB, the longest " +
                         "$worst ms on the GL thread, ${SystemClock.uptimeMillis() - t0} ms after the read ($polls checks)")
-                done(true)
+                finish(true)
             } catch (e: Throwable) {
                 // out of memory included: the buffer is never left mapped (#190)
                 Log.e(TAG, "still read-back failed", e)
@@ -460,11 +495,17 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
                 } catch (_: Throwable) {
                     // nothing more to undo
                 }
-                done(false)
+                finish(false)
             }
         }
         slice()
     }
+
+    /** Set by the release task; read on the GL thread only (#229). */
+    private var glReleased = false
+
+    /** Unmaps the still's pixel buffer while a copy-out keeps it mapped between slices (#229). */
+    private var copyOutUnmap: (() -> Unit)? = null
 
     // the stills' framebuffer, kept for the pipeline's life and remade only for a new size: a GPU
     // (the emulator's) gave a blank LUT when the table's texture took the name of a framebuffer
@@ -745,7 +786,25 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
     }
 
     fun release() {
-        h.post {
+        h.post { releaseOnGl() }
+        thread.quitSafely()
+    }
+
+    /** The release itself, on the GL thread. A still being copied out loses its buffer here: it
+     *  is unmapped first, and every later slice or check finds [glReleased] and stops (#229). */
+    private fun releaseOnGl() {
+        if (glReleased) return
+        glReleased = true
+        copyOutUnmap?.let {
+            try {
+                it()
+            } catch (_: Throwable) {
+                // the context is going anyway
+            }
+            copyOutUnmap = null
+            Log.i(TAG, "a still's pixel buffer was unmapped at the release (#229)")
+        }
+        run {
             for (t in targets)
                 if (t.egl != EGL14.EGL_NO_SURFACE)
                     EGL14.eglDestroySurface(dpy, t.egl)
@@ -759,7 +818,6 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
             EGL14.eglDestroyContext(dpy, ctx)
             EGL14.eglTerminate(dpy)
         }
-        thread.quitSafely()
     }
 
     companion object {
@@ -796,6 +854,8 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
         /** Debug test hook (pbo_oom): the next still's copy-out runs out of memory once, with the
          *  pixel buffer mapped (#190). */
         @Volatile var pboOomOnceForTest = false
+        /** Test hook (#229): the next still's copy-out has the pipeline released between two slices. */
+        @Volatile var releaseMidCopyForTest = false
 
         /** A still is copied out of the pixel buffer this much per GL task, so frames are drawn
          *  between the slices (a 4K still: 17 slices of 2 MB; 4 MB took up to 22 ms on the

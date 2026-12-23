@@ -53,6 +53,52 @@ object ClipShape {
         return evenDown(wantW * scale) to evenDown(wantH * scale)
     }
 
+    /** How much of the picture's width and height, as the phone is held, the clip shows (1 = all
+     *  of it), whatever its pixel size (0.5.1: run 2's log said '25% of the stream' for a 1080p
+     *  clip of the whole 4K frame, scaled down, which read as a crop). */
+    fun fieldOfView(clipW: Int, clipH: Int, streamW: Int, streamH: Int, upright: Boolean): Pair<Float, Float> {
+        if (streamW <= 0 || streamH <= 0 || clipW <= 0 || clipH <= 0) return 1f to 1f
+        val long = maxOf(streamW, streamH).toFloat()
+        val short = minOf(streamW, streamH).toFloat()
+        val pw = if (upright) short else long
+        val ph = if (upright) long else short
+        val ca = clipW / clipH.toFloat()
+        val pa = pw / ph
+        return if (ca >= pa) 1f to (pa / ca).coerceAtMost(1f) else (ca / pa).coerceAtMost(1f) to 1f
+    }
+
+    /** The log's words for a clip: the field of view, then the scale. */
+    fun describe(clipW: Int, clipH: Int, streamW: Int, streamH: Int, upright: Boolean): String {
+        val (fw, fh) = fieldOfView(clipW, clipH, streamW, streamH, upright)
+        fun pct(f: Float) = "${(f * 100).roundToInt()}%"
+        val view = if (fw >= 0.995f && fh >= 0.995f) "the whole picture" else "${pct(fw)} of the width and ${pct(fh)} of the height"
+        // the clip's pixels over the region of the picture it shows
+        val pw = if (upright) minOf(streamW, streamH) else maxOf(streamW, streamH)
+        val scale = clipW / maxOf(1f, pw * fw)
+        return "$view of the ${streamW}x$streamH stream" + if (scale < 0.995f) ", scaled to ${pct(scale)}" else ""
+    }
+
+    /** The device's turn (clockwise degrees, as the motion sensor gives it) a display rotation
+     *  (0-3) stands for. */
+    fun deviceDegFor(rotation: Int): Int = (360 - 90 * (rotation and 3)) % 360
+
+    /** How the phone counts as held for the clip (0.5.1): the rotate button's choice first
+     *  ([rotateTo] 0-3, -1 = follow the phone), then a test's ([testDeg]), then the motion sensor. */
+    fun effectiveDeg(rotateTo: Int, testDeg: Int, sensorDeg: Int): Int = when {
+        rotateTo in 0..3 -> deviceDegFor(rotateTo)
+        testDeg >= 0 -> testDeg
+        else -> sensorDeg
+    }
+
+    /** The rotate button's next choice: follow the phone (-1), upright (0), landscape (1),
+     *  landscape the other way (3), and back to following the phone. */
+    fun nextRotate(now: Int): Int = when (now) {
+        -1 -> 0
+        0 -> 1
+        1 -> 3
+        else -> -1
+    }
+
     /** The share of the picture's area the clip keeps (1 = the whole picture), for the log. */
     fun share(clipW: Int, clipH: Int, streamW: Int, streamH: Int): Float =
             if (streamW <= 0 || streamH <= 0) 1f else clipW.toFloat() * clipH / (streamW.toFloat() * streamH)

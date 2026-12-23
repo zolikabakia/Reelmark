@@ -19,7 +19,7 @@ object ModeSettings {
             Prefs.SHUTTER_AUTO, Prefs.EXPOSURE_NS, Prefs.SHUTTER_LOCK, Prefs.ISO_AUTO, Prefs.ISO, Prefs.ISO_LOCK,
             Prefs.WB_AUTO, Prefs.WB_K, Prefs.WB_LOCK, Prefs.TINT, Prefs.EV, Prefs.FOCUS_AUTO, Prefs.FOCUS_DIST,
             Prefs.AE_LOCK, Prefs.T_FALSE, Prefs.T_SAFE, Prefs.T_GUIDES, Prefs.T_GRID, Prefs.T_PEAK, Prefs.T_ZEBRA,
-            Prefs.SHOW_HISTOGRAM, Prefs.LEVEL_STYLE)
+            Prefs.SHOW_HISTOGRAM, Prefs.LEVEL_STYLE, Prefs.LEVEL_ON)
 
     fun stateKey(m: Mode) = "mode_state_" + m.key
 

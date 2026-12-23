@@ -1133,26 +1133,21 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
                 put(lock, w - 52 * d, 4 * d, w - 4 * d, keysH, m)
                 put(auto, w - 64 * d, 4 * d, w - 4 * d, keysH, m)
             }
+            // every part shown gets its own column (0.5.1: with a ruler, chips and a second row, the
+            // second row was left out sideways: the timelapse and A/P/M rows never showed)
             val hasRuler = ruler.visibility == VISIBLE
-            val hasChips = chips.visibility == VISIBLE
-            val hasSub = sub.visibility == VISIBLE
-            if (hasRuler && hasChips) {
-                val chipW = minOf(w * 0.42f, 80 * d)
-                put(ruler, 0f, top, w - chipW, h, m)
-                put(chips, w - chipW, top, w, h, m)
-            } else if (hasRuler) {
-                put(ruler, 0f, top, w, h, m)
-                put(chips, 0f, 0f, 0f, 0f, m)
-            } else if (hasSub) {
-                put(chips, 0f, top, w / 2, h, m)
-                put(sub, w / 2, top, w, h, m)
-            } else {
-                put(chips, 0f, top, w, h, m)
+            val cols = listOf(chips, sub).filter { it.visibility == VISIBLE }
+            val chipW = if (hasRuler) minOf(w * (if (cols.size > 1) 0.3f else 0.42f), 80 * d) else w / maxOf(1, cols.size)
+            var x = if (hasRuler) w - chipW * cols.size else 0f
+            if (hasRuler) put(ruler, 0f, top, x, h, m) else put(ruler, 0f, 0f, 0f, 0f, m)
+            for (c in listOf(chips, sub)) {
+                if (c.visibility != VISIBLE) {
+                    put(c, 0f, 0f, 0f, 0f, m)
+                    continue
+                }
+                put(c, x, top, x + chipW, h, m)
+                x += chipW
             }
-            if (!hasSub)
-                put(sub, 0f, 0f, 0f, 0f, m)
-            if (!hasRuler)
-                put(ruler, 0f, 0f, 0f, 0f, m)
         }
 
         override fun onDraw(c: Canvas) {
@@ -1209,9 +1204,10 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         val ISO_PRESETS = intArrayOf(100, 200, 400, 800, 1600, 3200, 6400)
         val WB_PRESETS = intArrayOf(3200, 4000, 5600, 6500, 7500)
         val WB_PRESET_NAMES = arrayOf("Tungsten", "Fluoro", "Daylight", "Cloudy", "Shade")
-        val TOOL_KEYS = arrayOf(Prefs.T_FALSE, Prefs.T_SAFE, Prefs.T_GUIDES, Prefs.T_GRID, Prefs.T_PEAK, Prefs.T_ZEBRA)
-        val TOOL_ICONS = intArrayOf(Icons.FALSE_COLOR, Icons.SAFE, Icons.GUIDES, Icons.GRID, Icons.PEAK, Icons.ZEBRA)
-        val TOOL_DESCRIPTIONS = arrayOf("False colour", "Safe area", "Frame guides", "Grid", "Focus assist", "Zebra")
+        // the level (0.5.1): a quick on/off here, its style in the second row
+        val TOOL_KEYS = arrayOf(Prefs.T_FALSE, Prefs.T_SAFE, Prefs.T_GUIDES, Prefs.T_GRID, Prefs.T_PEAK, Prefs.T_ZEBRA, Prefs.LEVEL_ON)
+        val TOOL_ICONS = intArrayOf(Icons.FALSE_COLOR, Icons.SAFE, Icons.GUIDES, Icons.GRID, Icons.PEAK, Icons.ZEBRA, Icons.LEVEL)
+        val TOOL_DESCRIPTIONS = arrayOf("False colour", "Safe area", "Frame guides", "Grid", "Focus assist", "Zebra", "Level")
 
         /** The ruler's name for TalkBack (#242). */
         private fun rulerName(m: Mode) = when (m) {
@@ -1246,6 +1242,7 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
                 ToolOptions(Prefs.PEAK_COLOR, arrayOf("White", "Red", "Green", "Blue", "Yellow", "Cyan", "Magenta", "Orange", "Accent", "Black"),
                         arrayOf("white", "red", "green", "blue", "yellow", "cyan", "magenta", "orange", "amber", "black")),
                 ToolOptions(Prefs.T_ZEBRA_PCT, arrayOf("75%", "80%", "85%", "90%", "95%", "100%"), arrayOf("75", "80", "85", "90", "95", "100")),
+                ToolOptions(Prefs.LEVEL_STYLE, Level.Style.entries.drop(1).map { it.title }.toTypedArray(), Level.Style.entries.drop(1).map { it.key }.toTypedArray()),
         )
     }
 }

@@ -66,7 +66,12 @@ bash tools/phone-test.sh
   burst of 5, a bracket of 3, an HDR of 4, the 2 s self-timer, a 5 s long exposure and a 16:9
   HEIC (`photo-*.json`; the newest DNG, HDR and long exposure are copied into `photos/`). On a
   phone whose GPU has no 10-bit surfaces the `hevc10` and `hlg` takes now go straight from the
-  camera to the encoder (#261). Since 0.4.0 the takes follow how the phone is held: on a table (flat) they
+  camera to the encoder (#261). Since 0.5.1: your own Reelmark settings are kept in the archive
+  (`settings-before.xml`) and put back at the end; every take starts with automatic exposure, white
+  balance and focus and no lock; two takes are recorded as if the phone were held sideways
+  (`landscape-sideways`, `-4k`: their JSON gives `held`, `view_w`, `view_h`); and a screen step
+  forces the screen upright and both landscape ways (given back after) and saves Reelmark's screens
+  with the main panels open into `screens/` in the archive. Since 0.4.0 the takes follow how the phone is held: on a table (flat) they
   use the screen's orientation, and every take's JSON carries `clip_shape`, `level_roll` and
   `level_tilt`.
 - Near the end it asks you to work three controls by hand, because no script can judge them:

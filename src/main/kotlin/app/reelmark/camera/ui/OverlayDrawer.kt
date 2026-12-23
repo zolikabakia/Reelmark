@@ -76,7 +76,8 @@ class OverlayDrawer {
     /** The level (B12), centred on the visible picture, in the style chosen. */
     private fun drawLevel(c: Canvas, w: Int, h: Int) {
         val style = app.reelmark.camera.Level.Style.of(Prefs.str(Prefs.LEVEL_STYLE))
-        if (style == app.reelmark.camera.Level.Style.OFF || !levelKnown) return
+        // the Monitoring tools' quick toggle turns it off without losing the style (0.5.1)
+        if (style == app.reelmark.camera.Level.Style.OFF || !Prefs.bool(Prefs.LEVEL_ON) || !levelKnown) return
         val cx = w / 2f
         val cy = h / 2f
         val roll = levelRoll

@@ -32,6 +32,15 @@ import org.json.JSONObject
  */
 internal class SettingsScreen(private val a: CineActivity) {
     private val frame = FrameLayout(a).apply { setBackgroundColor(Theme.BG) }
+    /** The list's scroller: where it was is kept through a rebuild of the screen (0.5.1). */
+    private val scroll = ScrollView(a)
+
+    /** How far the list is scrolled (kept when the screen is rebuilt for a new accent). */
+    var scrollY: Int
+        get() = scroll.scrollY
+        set(v) {
+            scroll.post { scroll.scrollTo(0, v) }
+        }
     private val list = LinearLayout(a).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(Theme.dpi(18f), Theme.dpi(8f), Theme.dpi(18f), Theme.dpi(40f))
@@ -59,8 +68,24 @@ internal class SettingsScreen(private val a: CineActivity) {
 
     private val items = ArrayList<Item>()
 
+    /** Which panel the list shows (0.5.1: a Video panel and a Photo panel, each mode's settings in
+     *  its own, and what both share in a third). */
+    enum class Panel(val title: String) { VIDEO("Video"), PHOTO("Photo"), SHARED("Camera and screen") }
+
+    private var panel = Panel.VIDEO
+
+    /** The panel shown (kept through a rebuild of the screen). */
+    var panelShown: Panel
+        get() = panel
+        set(v) {
+            if (v != panel) {
+                panel = v
+                build()
+            }
+        }
+
     init {
-        frame.addView(ScrollView(a).apply { addView(list) })
+        frame.addView(scroll.apply { addView(list) })
         define()
         build()
     }
@@ -118,6 +143,7 @@ internal class SettingsScreen(private val a: CineActivity) {
         choice("CAMERA", "Long press takes", Prefs.HOLD_MS, TouchRules.HOLD_MS.map { "$it ms" }.toTypedArray(),
                 TouchRules.HOLD_MS.map { it.toString() }.toTypedArray(), intValue = true)
         toggle("CAMERA", "Back twice to leave Reelmark", Prefs.BACK_TWICE)
+        toggle("SCREEN", "Hide the phone's navigation bar (back then takes two swipes)", Prefs.HIDE_NAV)
         choice("SCREEN", "Accent colour", Prefs.ACCENT_COLOR, Theme.ACCENTS.values.map { it.first }.toTypedArray(),
                 Theme.ACCENTS.keys.toTypedArray())
         choice("SCREEN", "Overlay opacity", Prefs.OVERLAY_OPACITY, arrayOf("40%", "55%", "70%", "85%", "100%"),
@@ -133,6 +159,9 @@ internal class SettingsScreen(private val a: CineActivity) {
                 TouchRules.Tap.entries.map { it.key }.toTypedArray())
         choice("CAMERA", "A long press on the picture", Prefs.HOLD_ACTION, TouchRules.Hold.entries.map { it.title }.toTypedArray(),
                 TouchRules.Hold.entries.map { it.key }.toTypedArray())
+        choice("CAMERA", "A double tap on the picture", Prefs.DOUBLE_TAP, TouchRules.DoubleTap.entries.map { it.title }.toTypedArray(),
+                TouchRules.DoubleTap.entries.map { it.key }.toTypedArray())
+        toggle("CAMERA", "Hide the controls while recording (the eye button shows them)", Prefs.HIDE_WHILE_REC)
         toggle("CAMERA", "Hold white balance while recording", Prefs.LOCK_WB_REC)
         choice("CAMERA", "Show shutter as", Prefs.SHUTTER_ANGLE, arrayOf("Speed (1/50)", "Angle (180°)"), arrayOf("false", "true"))
         choice("CAMERA", "Anti-flicker", Prefs.ANTIFLICKER, arrayOf("Auto", "Off", "50 Hz", "60 Hz"), arrayOf("auto", "off", "50", "60"))
@@ -250,6 +279,15 @@ internal class SettingsScreen(private val a: CineActivity) {
         ""
     }
 
+    /** Settings opens on the panel of the mode in use. */
+    fun openFor(photoMode: Boolean) {
+        val want = if (photoMode) Panel.PHOTO else Panel.VIDEO
+        if (want != panel) {
+            panel = want
+            build()
+        }
+    }
+
     private fun build() {
         list.removeAllViews()
         list.addView(TextView(a).apply {
@@ -259,8 +297,34 @@ internal class SettingsScreen(private val a: CineActivity) {
             typeface = Theme.BOLD
             setPadding(0, Theme.dpi(14f), 0, Theme.dpi(6f))
         })
+        // the three panels, side by side; the one shown is lit
+        val bar = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
+        for (p in Panel.entries) {
+            bar.addView(TextView(a).apply {
+                text = p.title
+                textSize = 14.5f
+                typeface = Theme.BOLD
+                gravity = android.view.Gravity.CENTER
+                setTextColor(if (p == panel) Theme.ACCENT_INK else Theme.TEXT)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = Theme.dp(10f)
+                    setColor(if (p == panel) Theme.ACCENT else Theme.PANEL_HI)
+                }
+                isSelected = p == panel
+                contentDescription = "${p.title} settings" + if (p == panel) ", shown" else ""
+                setOnClickListener {
+                    if (panel != p) {
+                        panel = p
+                        build()
+                        scroll.scrollTo(0, 0)
+                    }
+                }
+            }, LinearLayout.LayoutParams(0, Theme.dpi(44f), 1f).apply { setMargins(Theme.dpi(3f), Theme.dpi(6f), Theme.dpi(3f), Theme.dpi(2f)) })
+        }
+        list.addView(bar)
         var section: String? = null
         for (item in items) {
+            if (panelOf(item.section) != panel) continue
             if (item.section != section) {
                 section = item.section
                 list.addView(TextView(a).apply {
@@ -275,6 +339,7 @@ internal class SettingsScreen(private val a: CineActivity) {
             list.addView(Row(a, item), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dpi(56f)))
         }
     }
+
 
     fun refresh() {
         for (item in items) item.cachedLabel = null
@@ -512,6 +577,7 @@ internal class SettingsScreen(private val a: CineActivity) {
                 if (Prefs.str(Prefs.CODEC) != codecBefore) a.codecChanged() else a.preview.reopenCamera()
             }
             Prefs.ACCENT_COLOR, Prefs.OVERLAY_OPACITY -> a.recreate()   // every view takes the new look
+            Prefs.HIDE_NAV -> a.applySystemBars()
             Prefs.HISTO_STYLE, Prefs.READOUTS, Prefs.LEFT_HANDED -> {
                 a.refreshAll()
                 a.relayout()
@@ -1048,10 +1114,27 @@ internal class SettingsScreen(private val a: CineActivity) {
 
         /** The lock keeps the orientation the screen had when it was turned on, also after a
          *  restart (B8: 'locked' alone took whatever orientation the app happened to start in). */
+        /** The panel a section belongs to (0.5.1). Pure; unit-tested. */
+        fun panelOf(section: String): Panel = when (section) {
+            "RECORDING", "AUDIO", "COLOUR", "STILLS" -> Panel.VIDEO
+            "PHOTO" -> Panel.PHOTO
+            else -> Panel.SHARED
+        }
+
         fun applyOrientationLock(a: CineActivity) {
-            a.requestedOrientation = if (Prefs.bool(Prefs.LOCK_ORIENT)) lockedOrientation(Prefs.integer(Prefs.LOCK_ORIENT_ROT))
-            else ActivityInfo.SCREEN_ORIENTATION_FULL_USER
-            Log.i("Reelmark", "orientation lock " + if (Prefs.bool(Prefs.LOCK_ORIENT)) "on: rotation ${Prefs.integer(Prefs.LOCK_ORIENT_ROT) * 90}" else "off")
+            // the camera screen's rotate button first (0.5.1): it turns Reelmark without the
+            // system's auto-rotate, and the clips follow it
+            val rotateTo = Prefs.integer(Prefs.ROTATE_TO)
+            a.requestedOrientation = when {
+                rotateTo in 0..3 -> lockedOrientation(rotateTo)
+                Prefs.bool(Prefs.LOCK_ORIENT) -> lockedOrientation(Prefs.integer(Prefs.LOCK_ORIENT_ROT))
+                else -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+            }
+            Log.i("Reelmark", "orientation " + when {
+                rotateTo in 0..3 -> "turned by the rotate button: rotation ${rotateTo * 90}"
+                Prefs.bool(Prefs.LOCK_ORIENT) -> "lock on: rotation ${Prefs.integer(Prefs.LOCK_ORIENT_ROT) * 90}"
+                else -> "lock off"
+            })
         }
 
         /** The screen orientation that keeps display rotation [rotation] (0-3). Pure. */

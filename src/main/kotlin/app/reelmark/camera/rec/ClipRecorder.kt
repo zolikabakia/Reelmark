@@ -120,6 +120,9 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         /** A direct take is prepared: the camera's session must carry [surface] (the encoder's
          *  own) before the press (#261). */
         fun onDirectSurface(surface: android.view.Surface) {}
+
+        /** The take was paused or goes on (0.5.1). */
+        fun onPaused(paused: Boolean) {}
     }
 
     /** One prepared recording: file + recorder + pipeline target. */
@@ -187,7 +190,52 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         }
     }
 
-    fun elapsedMs(): Long = if (isRecording) SystemClock.uptimeMillis() - startUptime else 0
+    /** The take is paused (0.5.1): one clip, its recorders paused together, the time left out. */
+    @Volatile var isPaused = false
+        private set
+    @Volatile private var pausedAt = 0L
+    @Volatile private var pausedTotal = 0L
+
+    /** The take's recorded time: the pauses are left out, so the timecode runs on from where it stopped. */
+    fun elapsedMs(): Long = if (isRecording) recordedMs(startUptime, SystemClock.uptimeMillis(), pausedTotal, if (isPaused) pausedAt else -1) else 0
+
+    /** Pauses the take: the clip and its proxy together (MediaRecorder.pause). */
+    fun pause() {
+        h.post {
+            val s = recording ?: return@post
+            if (isPaused) return@post
+            try {
+                s.mr?.pause()
+                s.pmr?.pause()
+                pausedAt = SystemClock.uptimeMillis()
+                isPaused = true
+                Log.i(TAG, "take paused at ${pausedAt - startUptime - pausedTotal} ms")
+                ui.post { listener.onPaused(true) }
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "pause failed", e)
+                ui.post { listener.onWarning("The take couldn't be paused") }
+            }
+        }
+    }
+
+    /** Goes on with the paused take in the same clip. */
+    fun resume() {
+        h.post {
+            val s = recording ?: return@post
+            if (!isPaused) return@post
+            try {
+                s.mr?.resume()
+                s.pmr?.resume()
+                pausedTotal += SystemClock.uptimeMillis() - pausedAt
+                isPaused = false
+                Log.i(TAG, "take resumed (paused ${pausedTotal} ms in all)")
+                ui.post { listener.onPaused(false) }
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "resume failed", e)
+                ui.post { listener.onWarning("The take couldn't go on: stop and record again") }
+            }
+        }
+    }
 
     /** Peak microphone level since the last call (0..32767) while recording. */
     fun maxAmplitude(): Int {
@@ -311,6 +359,8 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             recording = s
             isRecording = true
             startUptime = SystemClock.uptimeMillis()
+            isPaused = false
+            pausedTotal = 0
             pendingName = clipName
             val ms = startUptime - pressUptime
             ui.post { listener.onStarted(ms) }
@@ -342,6 +392,8 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         recording = s
         isRecording = true
         startUptime = SystemClock.uptimeMillis()
+        isPaused = false
+        pausedTotal = 0
         pendingName = clipName
         val ms = startUptime - pressUptime
         Log.i(TAG, "direct take started ${s.spec}")
@@ -362,7 +414,9 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             ui.post { listener.onIdle() }
             return
         }
-        val dur = SystemClock.uptimeMillis() - startUptime
+        // the take's recorded time, its pauses left out (0.5.1)
+        val dur = elapsedMs()
+        isPaused = false
         s.target?.active = false
         s.ptarget?.active = false
         // a direct take: the camera stops feeding the encoder first; its frames aren't counted
@@ -1217,6 +1271,11 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         /** What a spec really records: its codec if this phone can (size, frame rate, profile, and
          *  for HLG the session, the camera's HLG profile and the GPU's HLG tagging), else H.264.
          *  The same rules as the Settings list (Formats.choose, #169). */
+        /** A take's recorded time: from [start] to [now] (or to [pausedAt] while paused, -1 when not)
+         *  less [pausedTotal] (0.5.1). Pure; unit-tested. */
+        fun recordedMs(start: Long, now: Long, pausedTotal: Long, pausedAt: Long): Long =
+                ((if (pausedAt >= 0) pausedAt else now) - start - pausedTotal).coerceAtLeast(0)
+
         internal fun codecFor(s: Spec, hlgSurface: Boolean, tenBitSurfaces: Boolean): Formats.VideoCodec? =
                 Formats.choose(s.codec, encoderList(), Build.VERSION.SDK_INT, s.width, s.height, s.fps, hlgLens(s), hlgSurface,
                         tenBitSurfaces, pipelineTenBit = tenBitSurfaces)   // 10-bit surfaces: 10-bit codecs only (#199)

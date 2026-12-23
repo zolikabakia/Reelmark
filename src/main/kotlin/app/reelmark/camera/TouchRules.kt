@@ -32,7 +32,21 @@ object TouchRules {
         }
     }
 
-    enum class Act { NOTHING, FOCUS, LOCK, UNLOCK, SHUTTER, HIDE_UI, EV_UP, EV_DOWN, RESET }
+    /** A double tap on the picture (0.5.1). */
+    enum class DoubleTap(val key: String, val title: String) {
+        OFF("off", "Nothing"),
+        AUTOFOCUS("autofocus", "Back to continuous autofocus (ends an AE/AF lock)");
+
+        companion object {
+            fun of(k: String?) = entries.firstOrNull { it.key == k } ?: AUTOFOCUS
+        }
+    }
+
+    enum class Act { NOTHING, FOCUS, LOCK, UNLOCK, SHUTTER, HIDE_UI, EV_UP, EV_DOWN, RESET, AUTOFOCUS }
+
+    /** A double tap on the picture: back to continuous autofocus, also from an AE/AF lock. */
+    fun doubleTap(touchOn: Boolean, d: DoubleTap): Act =
+            if (touchOn && d == DoubleTap.AUTOFOCUS) Act.AUTOFOCUS else Act.NOTHING
 
     /** A tap on the picture; [upperHalf]: it was in the picture's upper half. */
     fun tap(touchOn: Boolean, tap: Tap, locked: Boolean, upperHalf: Boolean = true): Act = when {

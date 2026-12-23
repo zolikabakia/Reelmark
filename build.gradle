@@ -23,8 +23,8 @@ android {
         // throughout (#27); Android 8-10 would need a second code path for each.
         minSdk 30
         targetSdk 35
-        versionCode 9
-        versionName '0.5.0'   // the Photo mode (#273), 10-bit straight from the camera (#261), slow motion and timelapse, controls from the person's other apps
+        versionCode 10
+        versionName '0.5.1'   // the person's feedback and real-phone run 2 (#304-#317): locks don't survive a restart, sideways clips named, pause, rotate, hide, panels
         // JPEG XL stills: libjxl (vendored in third_party/libjxl) built by ndk-build for phones
         // (arm64, 32-bit armeabi-v7a) and the emulator (x86_64); no CMake and no download needed
         externalNativeBuild {

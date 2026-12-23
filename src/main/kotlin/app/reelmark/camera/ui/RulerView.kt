@@ -4,10 +4,13 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.Bundle
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.OverScroller
 import app.reelmark.camera.Theme
 import kotlin.math.abs
@@ -62,6 +65,54 @@ class RulerView(c: Context) : View(c) {
         listener = l
     }
 
+    /** What the ruler sets, for TalkBack ("ISO", "Shutter", ...): read with the value (#242). */
+    var accessibilityName = ""
+        set(v) {
+            field = v
+            describe()
+        }
+
+    init {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+    }
+
+    private fun describe() {
+        contentDescription = if (labels.isEmpty()) accessibilityName else (accessibilityName + " " + labels[index]).trim()
+    }
+
+    // TalkBack: a slider with its value; scrolling forward or backward moves one tick and reports
+    // it as a settled change, as a tap at the side does (#242)
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.className = "android.widget.SeekBar"
+        if (labels.isEmpty()) return
+        info.rangeInfo = AccessibilityNodeInfo.RangeInfo(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT, lo.toFloat(), hi.toFloat(), index.toFloat())
+        info.isScrollable = enabledRuler
+        info.isEnabled = enabledRuler
+        if (enabledRuler && index < hi) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+        if (enabledRuler && index > lo) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+        val step = when (action) {
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> 1
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> -1
+            else -> return super.performAccessibilityAction(action, arguments)
+        }
+        return stepForAccessibility(step)
+    }
+
+    /** One tick forward (+1) or back (-1), reported as settled; false at the end or disabled. */
+    fun stepForAccessibility(step: Int): Boolean {
+        if (!enabledRuler || labels.isEmpty() || stepWithin(index, step, lo, hi) == 0) return false
+        scroller.forceFinished(true)
+        offset = clampIndex(index + step) * spacing
+        report(true)
+        invalidate()
+        sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SELECTED)
+        return true
+    }
+
     fun setVertical(v: Boolean) {
         if (vertical != v) {
             vertical = v
@@ -87,6 +138,7 @@ class RulerView(c: Context) : View(c) {
         offset = clampIndex(index) * spacing
         lastReported = clampIndex(index)
         invalidate()
+        describe()
     }
 
     fun setIndex(i: Int) {
@@ -95,6 +147,7 @@ class RulerView(c: Context) : View(c) {
         offset = clampIndex(i) * spacing
         lastReported = clampIndex(i)
         invalidate()
+        describe()
     }
 
     val index: Int get() = clampIndex((offset / spacing).roundToInt())
@@ -298,6 +351,7 @@ class RulerView(c: Context) : View(c) {
         val idx = index
         if (idx != lastReported || settled) {
             lastReported = idx
+            describe()
             listener?.onRulerChanged(this, idx, settled)
         }
     }

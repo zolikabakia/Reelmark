@@ -37,6 +37,9 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
     private val chips = Hud.ChipRow(a)
     private val sub = Hud.ChipRow(a)       // tool options (second row for monitoring tools)
     private val ruler = RulerView(a)
+
+    /** The ruler, for the accessibility test hook (#242). */
+    internal fun rulerForTest(): RulerView = ruler
     private val lock = SideKey(a, Icons.LOCK, null)
     private val auto = SideKey(a, 0, "AUTO")
     private var mode = Mode.NONE
@@ -138,6 +141,7 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
     }
 
     private fun showRuler(labels: Array<String>, major: BooleanArray, lo: Int, hi: Int, index: Int, enabled: Boolean = true) {
+        ruler.accessibilityName = rulerName(mode)   // read by TalkBack with the value (#242)
         ruler.setItems(labels, major, lo, hi, index)
         ruler.setRulerEnabled(enabled)
         ruler.visibility = View.VISIBLE
@@ -439,6 +443,7 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
 
     private fun buildTools() {
         chips.setChips(Array(TOOL_KEYS.size) { "" }, TOOL_ICONS)
+        chips.setDescriptions(TOOL_DESCRIPTIONS)   // icon-only chips, named for TalkBack (#242)
         TOOL_KEYS.forEachIndexed { i, k -> chips.setOn(i, Prefs.bool(k)) }
         chips.visibility = View.VISIBLE
         buildToolOptions()
@@ -867,6 +872,25 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         val WB_PRESET_NAMES = arrayOf("Tungsten", "Fluoro", "Daylight", "Cloudy", "Shade")
         val TOOL_KEYS = arrayOf(Prefs.T_FALSE, Prefs.T_SAFE, Prefs.T_GUIDES, Prefs.T_GRID, Prefs.T_PEAK, Prefs.T_ZEBRA)
         val TOOL_ICONS = intArrayOf(Icons.FALSE_COLOR, Icons.SAFE, Icons.GUIDES, Icons.GRID, Icons.PEAK, Icons.ZEBRA)
+        val TOOL_DESCRIPTIONS = arrayOf("False colour", "Safe area", "Frame guides", "Grid", "Focus assist", "Zebra")
+
+        /** The ruler's name for TalkBack (#242). */
+        private fun rulerName(m: Mode) = when (m) {
+            Mode.LENS -> "Lens"
+            Mode.FPS -> "Frame rate"
+            Mode.SHUTTER -> "Shutter"
+            Mode.IRIS -> "Iris"
+            Mode.ISO -> "ISO"
+            Mode.WB -> "White balance"
+            Mode.TINT -> "Tint"
+            Mode.ZOOM -> "Zoom"
+            Mode.STAB -> "Stabilisation"
+            Mode.EV -> "Exposure"
+            Mode.FOCUS -> "Focus"
+            Mode.TOOLS -> "Tools"
+            Mode.LUT -> "LUT"
+            Mode.NONE -> ""
+        }
 
         /** By tool, in TOOL_KEYS order; false colour has no options. */
         private val TOOL_OPTIONS = arrayOf(

@@ -197,7 +197,8 @@ class FormatsCapsTest {
     fun timeLeftUsesTheChosenBitrateAndTheProxy() {   // #170
         val free = 100L * 1000 * 1000 * 1000   // 100 GB
         assertEquals(free * 8 / 200_192_000L, Formats.secondsLeft(free, 200_000_000, 192_000, false))
-        assertEquals(free * 8 / (200_192_000L + 25_000_000L), Formats.secondsLeft(free, 200_000_000, 192_000, true))
+        // the proxy counted twice: pieces, then the file written out after the stop (#241)
+        assertEquals(free * 8 / (200_192_000L + 2 * 25_000_000L), Formats.secondsLeft(free, 200_000_000, 192_000, true))
         // a 200 Mbit/s take on a 17 Mbit/s profile: about 12x less time than the profile says
         assertTrue(Formats.secondsLeft(free, 17_000_000, 0, false) / Formats.secondsLeft(free, 200_000_000, 0, false) >= 11)
         assertEquals(1_000_000, Formats.proxyBitrate(2_000_000))

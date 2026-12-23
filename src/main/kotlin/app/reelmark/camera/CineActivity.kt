@@ -174,11 +174,15 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     internal var testDoublePress = false
     internal var testProxyOnAtPress = false
     internal var testProxyRace = false
+    private var a11yClickMediaForTest = false
+    private var a11yRulerStepForTest = false
+    private var reopenOnceForTest = false
     /** Record test: also take a still half way through (the still_format extra). */
     internal var testStills = 0
     /** The reason the last press was refused (record test, #160). */
     internal var lastPressRefusal = ""
     private var testLens = -1
+    private var testMainLens = false
 
     internal val cells = Array(CELL_LABELS.size) { Hud.ReadoutStrip.Cell(CELL_LABELS[it]) }
 
@@ -309,7 +313,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
      *  it any more (TestGate, #227, #235); otherwise it waits, and is started from the call that
      *  ends the wait (encoder list ready, pipeline ready, or the next camera set-up). */
     private fun startTestsIfDue() {
-        if (TestGate.canStart(rebuilding, codecDecisionWaiting, pipeline.isOk, pipeline.isFailed)) {
+        if (TestGate.canStart(rebuilding, codecDecisionWaiting, pipeline.isOk, pipeline.isFailed, cameraOpen())) {
             startTests()
             return
         }
@@ -317,6 +321,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             Log.i(TAG, "test waits: " + when {
                 rebuilding -> "the screen is being rebuilt (#204)"
                 codecDecisionWaiting -> "the codec decision (#227)"
+                !cameraOpen() -> "the camera is being reopened (#243)"
                 else -> "the recording pipeline is still starting (#235)"
             })
     }
@@ -376,6 +381,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private fun matchRecordedCodec(): Boolean {
         if (rebuildIfBitDepthChanged())
             return true
+        if (reopenOnceForTest) {
+            // test hook (#243): the first prepare reopens the camera, as HLG10 asked for does
+            reopenOnceForTest = false
+            Log.i(TAG, "the camera is reopened for the codec (test, #243)")
+            recorder.unprepare()
+            preview.reopenCamera()
+            return true
+        }
         // a 10-bit or HLG codec is decided from the encoder list, built on rm-codecs (#217): until
         // it is, nothing is prepared (a clip prepared now could have the wrong bit depth or dynamic
         // range, #226); a press is refused meanwhile, and the rm-codecs post prepares
@@ -478,6 +491,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         selfTestPath = plainName(intent.getStringExtra("self_test"))
         recordTestPath = plainName(intent.getStringExtra("record_test"))
         testLens = intent.getIntExtra("lens", -1)
+        // the main back lens, whatever its index on this phone (#240): resolved once the lenses are read
+        testMainLens = intent.getBooleanExtra("main_lens", false)
         // any test: the tiled 2D LUT texture even where 3D textures work (checks the other path)
         FramePipeline.tiledLutForTest = intent.getBooleanExtra("lut_tiled", false)
         // any test: every LUT load takes this much longer (an early press must be refused, #160)
@@ -493,6 +508,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         encoderDelayForTestMs = intent.getLongExtra("encoder_delay_ms", 0)
         // any test: the next still's copy-out has the pipeline released between two slices (#229)
         FramePipeline.releaseMidCopyForTest = intent.getBooleanExtra("release_mid_copy", false)
+        // any launch: the Media tab's accessibility node clicked 2 s after camera-ready (#242)
+        a11yClickMediaForTest = intent.getBooleanExtra("a11y_click_media", false)
+        // any launch: the ISO readout's node clicked and its ruler scrolled one tick (#242)
+        a11yRulerStepForTest = intent.getBooleanExtra("a11y_ruler_step", false)
+        // any test: the first prepare reopens the camera, as an HLG10 decision does (#243)
+        reopenOnceForTest = intent.getBooleanExtra("reopen_once", false)
         // any test: two test faces drawn as detected ones, with Show detected faces on (#225)
         OverlayDrawer.testFacesForTest = intent.getBooleanExtra("test_faces", false)
         if (recordTestPath != null) with(intent) {
@@ -502,6 +523,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             ClipRecorder.testFailProxyStart = getBooleanExtra("fail_proxy_start", false)
             ClipRecorder.testProxyMaxBytes = getLongExtra("proxy_max_bytes", 0)
             ClipRecorder.testFailNextPart = getBooleanExtra("fail_next_part", false)
+            ClipRecorder.testProxyDelayMs = getLongExtra("proxy_delay_ms", 0)   // #244
             FramePipeline.failForTest = getBooleanExtra("fail_gl", false)
             FramePipeline.badShaderForTest = getBooleanExtra("bad_shader", false)
             FramePipeline.delayForTestMs = getLongExtra("gl_delay_ms", 0)
@@ -1569,8 +1591,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** Stop cleanly before the storage is full, rather than leave a broken clip (#28). */
     private fun guardStorage() {
         try {
-            if (ClipRecorder.freeBytes() < ClipRecorder.STORAGE_RESERVE)   // (honours the free_bytes test hook)
+            // the reserve, and room to write the proxy out after the stop (#241); honours the
+            // free_bytes test hook
+            val pending = recorder.pendingProxyBytes()
+            if (ClipRecorder.storageFull(ClipRecorder.freeBytes(), pending)) {
+                if (pending > 0) Log.i(TAG, "storage guard: ${ClipRecorder.freeBytes() / 1_000_000} MB free, " +
+                        "${pending / 1_000_000} MB of proxy pieces to write out (#241)")
                 autoStop("Recording stopped: the storage is full")
+            }
         } catch (e: Exception) {
             Log.w(TAG, "storage check failed", e)
         }
@@ -1667,6 +1695,30 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         if (!firstFrameLogged) {
             firstFrameLogged = true
             Log.i(TAG, "camera ready " + (SystemClock.uptimeMillis() - startUptime) + " ms after onCreate")
+            if (a11yRulerStepForTest) {
+                // test hook (#242): the ISO readout's node clicked, then its ruler scrolled forward
+                // one tick, as TalkBack does
+                a11yRulerStepForTest = false
+                ui.postDelayed({
+                    val opened = readouts.accessibilityNodeProvider?.performAction(C_ISO,
+                            android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null) == true
+                    ui.postDelayed({
+                        val r = panel.rulerForTest()
+                        val before = r.contentDescription
+                        val ok = r.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null)
+                        Log.i(TAG, "accessibility: ISO readout clicked $opened; ruler '$before' scrolled forward $ok -> " +
+                                "'${r.contentDescription}', ISO setting ${Prefs.integer(Prefs.ISO)} (#242)")
+                    }, 800)
+                }, 2000)
+            }
+            if (a11yClickMediaForTest) {
+                // test hook (#242): the click TalkBack makes on the Media tab's node, 2 s after start
+                a11yClickMediaForTest = false
+                ui.postDelayed({
+                    val ok = tabs.clickNodeForTest(TAB_MEDIA)
+                    Log.i(TAG, "accessibility click on the Media tab's node: $ok, tab now $tab (#242)")
+                }, 2000)
+            }
             // the clip notes are parsed now, off the UI thread, not in onCreate (#124)
             Thread({ ClipNotes.preload() }, "rm-notes-load").apply {
                 priority = Thread.MIN_PRIORITY
@@ -1754,6 +1806,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }
         recordTestPath?.let {
             val all = lenses.all()
+            if (testMainLens) {   // --ez main_lens true (#240)
+                testMainLens = false
+                testLens = all.indexOf(lenses.firstBack())
+                Log.i(TAG, "main lens for the test: index $testLens (${lenses.firstBack()?.describe()})")
+            }
             if (testLens in all.indices && currentLens !== all[testLens]) {
                 // posted: below Android 14 the engine counts the camera as opening until this
                 // set-up has returned, and a lens chosen now would only wait (#210)
@@ -2140,6 +2197,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             ClipRecorder.hlgPrepareFailOnceForTest = false
             // the fix round after cycle 10
             encoderDelayForTestMs = 0
+            ClipRecorder.testProxyDelayMs = 0
             FramePipeline.releaseMidCopyForTest = false
             OverlayDrawer.testFacesForTest = false
         }

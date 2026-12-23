@@ -1,6 +1,6 @@
 package app.reelmark.camera.rec
 
-import app.reelmark.camera.TakeProxy
+import app.reelmark.camera.ProxyFlag
 
 import android.content.ContentValues
 import android.content.Context
@@ -118,7 +118,8 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         var nextPartProblem: String? = null   // why the next part couldn't be opened, for the message
         // proxy
         var pmr: MediaRecorder? = null
-        val proxyPieces = ArrayList<File>()   // every piece, in order (#108)
+        // every piece, in order (#108); read by the UI thread's storage guard too (#241)
+        val proxyPieces = java.util.concurrent.CopyOnWriteArrayList<File>()
         var nextProxy: File? = null           // the piece the proxy recorder will move into
         var proxyCut = false                  // the proxy stopped before the take ended
         var ptarget: FramePipeline.Target? = null
@@ -133,14 +134,14 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             field = v
             // only for a slot built for the newest request: an older build finishing on rm-rec
             // never overwrites what the UI cleared for a pending prepare (#230, #236)
-            preparedProxy = v?.let { TakeProxy.published(it.spec.proxy, it.ptarget != null, wanted?.proxy) }
+            proxyFlag.publish(v?.spec?.proxy, v?.ptarget != null)   // atomically with the newest request (#246)
         }
 
     /** Whether the prepared take really has a proxy (null: none prepared yet): the press rule,
      *  the notes and the proxy's look go by this, not by the Proxy setting, since the recorder
      *  drops a proxy it can't prepare (#215). */
-    @Volatile var preparedProxy: Boolean? = null
-        private set
+    val preparedProxy: Boolean? get() = proxyFlag.current
+    private val proxyFlag = ProxyFlag()
 
     /** Whether the take now recording really has a proxy: one that failed to start was dropped (#215). */
     @Volatile var startedWithProxy = false
@@ -180,6 +181,10 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
 
     fun framesRecorded(): Long = recording?.target?.frames ?: 0   // read once (#97)
 
+    /** The bytes of the take's proxy pieces so far, which the proxy needs again when it is
+     *  written out after the stop (#241); 0 without a take or a proxy. */
+    fun pendingProxyBytes(): Long = recording?.let { pendingProxyBytes(it) } ?: 0
+
     fun setLocation(l: Location?) {
         location = l
     }
@@ -193,14 +198,14 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         wanted = spec
         // a take with the other proxy choice is being prepared: until it is, the press goes by the
         // setting, which start() builds from (#230)
-        preparedProxy = TakeProxy.whilePreparing(preparedProxy, spec.proxy)
+        proxyFlag.request(spec.proxy)   // the newest request and the flag change together (#246)
         h.post {
             if (isRecording)
                 return@post   // prepared again when the recording ends
             val r = ready
             if (r != null && r.spec.sameAs(spec) && !moved(r.location, location) && !limitChanged(r.limit, maxFileBytes())) {
                 // nothing new: what is prepared stands, if it is what is wanted now (#230, #236)
-                preparedProxy = TakeProxy.published(r.spec.proxy, r.ptarget != null, wanted?.proxy)
+                proxyFlag.publish(r.spec.proxy, r.ptarget != null)
                 return@post
             }
             discard(r)
@@ -411,7 +416,8 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         val s = recording ?: return
         if (s.nextUri != null)
             return
-        if (freeBytes() < STORAGE_RESERVE + s.limit / 4) {
+        // the proxy pieces are written out again after the stop: their bytes stay free too (#241)
+        if (storageFull(freeBytes(), pendingProxyBytes(s), STORAGE_RESERVE + s.limit / 4)) {
             Log.w(TAG, "not enough space for another part; the take will end at the limit")
             s.nextPartProblem = null   // the usual 'storage is nearly full' message is right
             return
@@ -898,6 +904,16 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             if (aOut >= 0)
                 withExtractor(part) { a -> track(a, "audio/").takeIf { it >= 0 }?.let { copy(a, it, m, aOut, audioShiftUs) } }
             m.stop()
+            if (testProxyDelayMs > 0) {   // test hook (#244): time to delete the clip in Media meanwhile
+                Log.i(TAG, "proxy $proxyName held ${testProxyDelayMs} ms before it is published (test)")
+                SystemClock.sleep(testProxyDelayMs)
+            }
+            // the clip may have been deleted in Media while its proxy was made (Media can't see a
+            // pending proxy): then the proxy goes too, never published without its clip (#244)
+            if (!stillThere(part)) {
+                Log.i(TAG, "proxy $proxyName dropped: its clip was deleted while it was made (#244)")
+                return false   // (finally deletes the pending entry)
+            }
             cr.update(d, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
             ok = true
             Log.i(TAG, "proxy $proxyName: $frames frames, sound moved ${audioShiftUs / 1000} ms")
@@ -919,6 +935,13 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             }
         }
         return ok
+    }
+
+    /** Whether the clip (part) [uri] is still in MediaStore (#244); true if that can't be told. */
+    private fun stillThere(uri: Uri): Boolean = try {
+        context.contentResolver.query(uri, arrayOf(MediaStore.Video.Media._ID), null, null, null)?.use { it.moveToFirst() } ?: true
+    } catch (e: Exception) {
+        true
     }
 
     /** Runs [use] on an extractor opened on [part], always released afterwards. */
@@ -987,6 +1010,18 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         @Volatile var testFailProxyStart = false
         @Volatile var testProxyMaxBytes = 0L
         @Volatile var testFailNextPart = false
+        /** Test hook (proxy_delay_ms, #244): each proxy file waits this long before it is published. */
+        @Volatile var testProxyDelayMs = 0L
+
+        /** Whether a take must stop (or get no next part) for want of space (#241): the [reserve]
+         *  must stay free, and so must the bytes of the proxy pieces recorded so far
+         *  ([pendingProxyBytes]), since the proxy is written out as new files after the stop.
+         *  Pure; unit-tested. */
+        fun storageFull(freeBytes: Long, pendingProxyBytes: Long, reserve: Long = STORAGE_RESERVE): Boolean =
+                freeBytes < reserve + pendingProxyBytes
+
+        /** The bytes of [s]'s proxy pieces so far (the one being recorded included). */
+        private fun pendingProxyBytes(s: Slot): Long = s.proxyPieces.sumOf { it.length() }
 
         /** Free bytes where clips are saved (or the debug test value). */
         fun freeBytes(): Long {

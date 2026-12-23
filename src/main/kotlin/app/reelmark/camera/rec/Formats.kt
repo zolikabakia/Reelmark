@@ -133,7 +133,8 @@ object Formats {
     /** Seconds of recording that [freeBytes] holds at [videoBitrate] plus [audioBitrate], and
      *  the proxy's own bitrate when one is recorded too (#170). */
     fun secondsLeft(freeBytes: Long, videoBitrate: Int, audioBitrate: Int, proxy: Boolean): Long {
-        val bits = videoBitrate.toLong() + audioBitrate + if (proxy) proxyBitrate(videoBitrate) else 0
+        // a proxy takes its size twice: recorded into pieces, then written out after the stop (#241)
+        val bits = videoBitrate.toLong() + audioBitrate + if (proxy) 2L * proxyBitrate(videoBitrate) else 0
         return freeBytes * 8 / maxOf(1L, bits)
     }
 

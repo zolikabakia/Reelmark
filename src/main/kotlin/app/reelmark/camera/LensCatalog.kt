@@ -218,7 +218,8 @@ class LensCatalog(context: Context) {
                     ?: lenses.firstOrNull { it.cameraIndex == cameraIndex }
                     ?: lenses.firstOrNull()
 
-    fun firstBack(): Lens? = lenses.firstOrNull { !it.front } ?: lenses.firstOrNull()
+    /** The lens a fresh install opens on: the main back lens (#240), not the widest. */
+    fun firstBack(): Lens? = mainBack(lenses)
 
     /** Reads one camera's details (the camera service, or a fake in tests). */
     interface Source<T> {
@@ -227,6 +228,20 @@ class LensCatalog(context: Context) {
     }
 
     companion object {
+        /** The 35 mm-equivalent focal length a main camera has (24-28 mm on most phones). */
+        const val MAIN_MM = 26
+
+        /** The main back lens (#240): the back lens in the W role nearest [MAIN_MM], else the
+         *  back lens nearest it (a lone lens, or roles not set); a phone with no back lens opens
+         *  its first. Back lenses are listed widest first, so the first one is often the
+         *  ultra-wide, which must not be the default. Pure; unit-tested. */
+        fun mainBack(lenses: List<Lens>): Lens? {
+            val back = lenses.filter { !it.front }
+            val pool = back.filter { it.role == "W" }.ifEmpty { back }
+            return pool.minWithOrNull(compareBy<Lens> { kotlin.math.abs(it.equivMm - MAIN_MM) }.thenBy { it.equivMm })
+                    ?: lenses.firstOrNull()
+        }
+
         private const val TAG = "LensCatalog"
 
         /** The frame rates Reelmark offers, where a lens can run them. High-speed rates (120/240)

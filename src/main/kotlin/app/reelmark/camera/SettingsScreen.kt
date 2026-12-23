@@ -408,18 +408,30 @@ internal class SettingsScreen(private val a: CineActivity) {
         item.whys = null
     }
 
+    /** The video codecs at the clip's size and rate: what the GPU pipeline records, and what a
+     *  direct take (straight from the camera) records where those are on (0.5.2). */
+    private fun codecList(): List<Formats.Option> {
+        val lens = a.currentLens
+        val size = a.clipSize()
+        val fps = Prefs.integer(Prefs.FPS)
+        val enc = ClipRecorder.encoderList()
+        val sdk = Build.VERSION.SDK_INT
+        val caps = lens?.caps
+        val hlg = caps?.hlg10 == true && lens != null && ClipRecorder.hlgProfile(lens.cameraId) != null
+        val pipeline = Formats.videoCodecs(enc, sdk, size[0], size[1], fps, hlg, a.pipelineOrNull()?.hlgSurfaces == true,
+                a.pipelineOrNull()?.tenBitAvailable == true)
+        val direct = if (!Prefs.bool(Prefs.DIRECT_OK) || sdk < Build.VERSION_CODES.TIRAMISU) null
+        else Formats.directCodecs(enc, sdk, size[0], size[1], fps, caps?.hlg10 == true, caps?.let { TakeKind.tenBitCamera(it.dynamicRange) } == true)
+        return Formats.withDirect(pipeline, direct)
+    }
+
     private fun resolveChoices(item: Item) {
         when (item.key) {
             Prefs.CODEC -> {
-                val lens = a.currentLens
-                val spec = a.clipSize()
-                val hlg = lens?.caps?.hlg10 == true && ClipRecorder.hlgProfile(lens.cameraId) != null
-                return options(item, Formats.videoCodecs(ClipRecorder.encoderList(), Build.VERSION.SDK_INT, spec[0], spec[1],
-                        Prefs.integer(Prefs.FPS), hlg, a.pipelineOrNull()?.hlgSurfaces == true,
-                        a.pipelineOrNull()?.tenBitAvailable == true))   // the rate and GPU too (#169, #187)
+                return options(item, codecList())   // the rate, GPU and direct route too (#169, #187, 0.5.2)
             }
             Prefs.STILL_FORMAT -> return options(item, Formats.stills(ClipRecorder.encoderList(), Build.VERSION.SDK_INT,
-                    a.currentLens?.caps?.raw == true, JxlNative.loaded))
+                    a.currentLens?.caps?.raw == true, JxlNative.loaded, StillSpeed.map()))
             Prefs.COLOUR_MODE -> {
                 // with HLG only "No LUT" can be chosen, and the others say why (#164)
                 item.enabled = null
@@ -755,12 +767,10 @@ internal class SettingsScreen(private val a: CineActivity) {
             val size = a.clipSize()
             text(col, "Video codecs", 14f, Theme.TEXT_DIM, true, 8f)
             val lens = a.currentLens
-            val hlgOk = lens?.caps?.hlg10 == true && ClipRecorder.hlgProfile(lens.cameraId) != null
-            for (o in Formats.videoCodecs(enc, Build.VERSION.SDK_INT, size[0], size[1], Prefs.integer(Prefs.FPS), hlgOk,
-                    a.pipelineOrNull()?.hlgSurfaces == true, a.pipelineOrNull()?.tenBitAvailable == true))
+            for (o in codecList())
                 text(col, (if (o.available) "✓ " else "– ") + o.title + if (o.available) "" else ": " + o.why, 13.5f, if (o.available) Theme.TEXT else Theme.TEXT_DIM)
             text(col, "Stills", 14f, Theme.TEXT_DIM, true, 8f)
-            for (o in Formats.stills(enc, Build.VERSION.SDK_INT, lens?.caps?.raw == true, JxlNative.loaded))
+            for (o in Formats.stills(enc, Build.VERSION.SDK_INT, lens?.caps?.raw == true, JxlNative.loaded, StillSpeed.map()))
                 text(col, (if (o.available) "✓ " else "– ") + o.title + if (o.available) "" else ": " + o.why, 13.5f, if (o.available) Theme.TEXT else Theme.TEXT_DIM)
             for (l in a.lenses.all()) {
                 text(col, l.describe().uppercase() + "  (camera ${l.cameraId}" + (l.physicalId?.let { ", lens $it" } ?: "") + ")", 12.5f, Theme.ACCENT, true, 18f)

@@ -403,7 +403,7 @@ internal class PhotoMode(private val a: CineActivity) {
         if (drive() == PhotoRules.Drive.INTERVAL) a.ui.postDelayed({ if (state == State.INTERVAL) shutter() }, holdMs)
         fun check() {
             val waited = SystemClock.uptimeMillis() - t0
-            if ((state != State.IDLE || pending.get() > 0 || saved + failed == before + failedBefore) && waited < 60_000) {
+            if ((state != State.IDLE || pending.get() > 0 || saved + failed == before + failedBefore) && waited < 180_000) {
                 a.ui.postDelayed({ check() }, 300)
                 return
             }

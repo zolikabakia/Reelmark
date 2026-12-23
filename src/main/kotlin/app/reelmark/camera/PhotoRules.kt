@@ -166,3 +166,15 @@ object PhotoRules {
     /** Interval pictures: whether another is due after [taken] of [count] (0 = until stopped). */
     fun intervalGoesOn(taken: Int, count: Int) = count <= 0 || taken < count
 }
+
+/** How an HDR picture is fused (0.5.2, real-phone run 3: a 16 MP 4-frame HDR hadn't finished
+ *  after 60 s). Pure; unit-tested. */
+object HdrRules {
+    /** Rows decoded at once per band: the frames' band pixels together stay near [budget] bytes
+     *  (a region decode skips down from the top each time, so fewer, larger bands cost less). */
+    fun bandRows(w: Int, frames: Int, budget: Long = 32L shl 20): Int =
+            (budget / (maxOf(1, w).toLong() * 4 * maxOf(1, frames))).toInt().coerceIn(64, 1024)
+
+    /** Threads to fuse rows on: the cores less one for the screen, 1 to 6. */
+    fun threads(cores: Int): Int = (cores - 1).coerceIn(1, 6)
+}

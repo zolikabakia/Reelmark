@@ -14,9 +14,20 @@ import kotlin.math.sqrt
  *  The single-band version (one blurred weight map for everything, as the person's other app
  *  does) left a bright halo around a high-contrast object on the emulator's test scene: the
  *  version tried offline on the same four frames (build/r16_hdrproto.py) has none.
- *  Assumes a steady camera: the frames are not aligned. Plain Kotlin, unit-tested; ARGB ints. */
+ *  Assumes a steady camera: the frames are not aligned. Plain Kotlin, unit-tested; ARGB ints.
+ *
+ *  0.5.2 (real-phone run 3: a 4-frame HDR at 4624x3472 hadn't finished after 60 s): the
+ *  well-exposedness comes from a 256-entry table (the channels are 8-bit) instead of three exp()
+ *  a pixel and frame, the grid is interpolated once per row instead of six times a pixel and frame,
+ *  and rows can be fused on several threads ([fuseRow] keeps no state between calls). */
 object ExposureFusion {
     const val STEP = 16
+
+    /** A frame's pixel at (x, y), ARGB: a plain interface, so no pixel is boxed (0.5.2: a
+     *  generic lambda took 2 s of a 16 MP HDR on the emulator just for that). */
+    fun interface PixelAt {
+        fun at(x: Int, y: Int): Int
+    }
 
     /** What the rows are blended with: the blended broad brightness and each frame's own, on
      *  the grid, and where each pixel falls between the grid's cell centres. */
@@ -24,6 +35,9 @@ object ExposureFusion {
                internal val x0: IntArray, internal val x1: IntArray, internal val tx: FloatArray, val step: Int)
 
     private fun wellExposed(c: Float): Float = exp(-((c - 0.5f) * (c - 0.5f)) / (2 * 0.2f * 0.2f))
+
+    /** [wellExposed] of each 8-bit channel value (0.5.2). */
+    private val WELL = FloatArray(256) { wellExposed(it / 255f) }
 
     private fun blur(src0: FloatArray, sw: Int, sh: Int): FloatArray {
         var src = src0
@@ -49,7 +63,7 @@ object ExposureFusion {
 
     /** Works out the grid for [frames] of [w] x [h], each read through its pixel function (x, y
      *  -> ARGB), sampled every [sample] pixels inside each cell. */
-    fun plan(w: Int, h: Int, frames: List<(Int, Int) -> Int>, step: Int = STEP, sample: Int = 4): Plan {
+    fun plan(w: Int, h: Int, frames: List<PixelAt>, step: Int = STEP, sample: Int = 4): Plan {
         val sw = maxOf(1, (w + step - 1) / step)
         val sh = maxOf(1, (h + step - 1) / step)
         val means = ArrayList<FloatArray>()
@@ -66,7 +80,7 @@ object ExposureFusion {
                 while (y < minOf(h, (cy + 1) * step)) {
                     var x = cx * step + sample / 2
                     while (x < minOf(w, (cx + 1) * step)) {
-                        val p = px(x, y)
+                        val p = px.at(x, y)
                         r += (p shr 16 and 0xFF)
                         g += (p shr 8 and 0xFF)
                         b += (p and 0xFF)
@@ -76,7 +90,7 @@ object ExposureFusion {
                     y += sample
                 }
                 if (n == 0) {
-                    val p = px(minOf(cx * step, w - 1), minOf(cy * step, h - 1))
+                    val p = px.at(minOf(cx * step, w - 1), minOf(cy * step, h - 1))
                     r = (p shr 16 and 0xFF).toFloat(); g = (p shr 8 and 0xFF).toFloat(); b = (p and 0xFF).toFloat(); n = 1
                 }
                 val i = cy * sw + cx
@@ -112,48 +126,69 @@ object ExposureFusion {
         return Plan(w, h, sw, sh, base, means, x0, x1, tx, step)
     }
 
-    /** Blends row [y] of the frames ([rows], one per frame) into [out]. */
-    fun fuseRow(y: Int, rows: List<IntArray>, p: Plan, out: IntArray) {
+    /** One grid row at image row [y]: the grid interpolated between its two nearest rows, [sw] x 3. */
+    private fun gridRow(g: FloatArray, y0: Int, y1: Int, ty: Float, sw: Int, out: FloatArray) {
+        val a = y0 * sw * 3
+        val b = y1 * sw * 3
+        for (i in 0 until sw * 3) out[i] = g[a + i] * (1 - ty) + g[b + i] * ty
+    }
+
+    /** Blends row [y] of the frames ([rows], one per frame) into [out]. Keeps no state between
+     *  calls, so rows can be fused on several threads at once. */
+    fun fuseRow(y: Int, rowList: List<IntArray>, p: Plan, out: IntArray) {
+        val rows = rowList.toTypedArray()
         val n = rows.size
         val fy = ((y + 0.5f) / p.step - 0.5f).coerceIn(0f, (p.sh - 1).toFloat())
         val y0 = fy.toInt()
         val y1 = minOf(y0 + 1, p.sh - 1)
         val ty = fy - y0
         val sw = p.sw
-        fun up(g: FloatArray, x: Int, c: Int): Float {
-            val a = g[(y0 * sw + p.x0[x]) * 3 + c] * (1 - p.tx[x]) + g[(y0 * sw + p.x1[x]) * 3 + c] * p.tx[x]
-            val b = g[(y1 * sw + p.x0[x]) * 3 + c] * (1 - p.tx[x]) + g[(y1 * sw + p.x1[x]) * 3 + c] * p.tx[x]
-            return a * (1 - ty) + b * ty
-        }
-        val px = FloatArray(3)
+        val baseRow = FloatArray(sw * 3)
+        gridRow(p.base, y0, y1, ty, sw, baseRow)
+        val meanRows = Array(n) { k -> FloatArray(sw * 3).also { gridRow(p.means[k], y0, y1, ty, sw, it) } }
+        val well = WELL
+        val x0s = p.x0
+        val x1s = p.x1
+        val txs = p.tx
         for (x in 0 until p.w) {
+            val i0 = x0s[x] * 3
+            val i1 = x1s[x] * 3
+            val t = txs[x]
+            val u = 1 - t
             var den = 0f
             var dr = 0f
             var dg = 0f
             var db = 0f
             for (k in 0 until n) {
                 val v = rows[k][x]
-                px[0] = (v shr 16 and 0xFF) / 255f
-                px[1] = (v shr 8 and 0xFF) / 255f
-                px[2] = (v and 0xFF) / 255f
-                val mu = (px[0] + px[1] + px[2]) / 3
-                val sd = sqrt(((px[0] - mu) * (px[0] - mu) + (px[1] - mu) * (px[1] - mu) + (px[2] - mu) * (px[2] - mu)) / 3)
-                val fw = wellExposed(px[0]) * wellExposed(px[1]) * wellExposed(px[2]) * (sd + 0.05f) + 1e-6f
-                val m = p.means[k]
-                dr += fw * (px[0] - up(m, x, 0))
-                dg += fw * (px[1] - up(m, x, 1))
-                db += fw * (px[2] - up(m, x, 2))
+                val ir = v shr 16 and 0xFF
+                val ig = v shr 8 and 0xFF
+                val ib = v and 0xFF
+                val r = ir / 255f
+                val g = ig / 255f
+                val b = ib / 255f
+                val mu = (r + g + b) / 3
+                val sd = sqrt(((r - mu) * (r - mu) + (g - mu) * (g - mu) + (b - mu) * (b - mu)) / 3)
+                val fw = well[ir] * well[ig] * well[ib] * (sd + 0.05f) + 1e-6f
+                val m = meanRows[k]
+                dr += fw * (r - (m[i0] * u + m[i1] * t))
+                dg += fw * (g - (m[i0 + 1] * u + m[i1 + 1] * t))
+                db += fw * (b - (m[i0 + 2] * u + m[i1 + 2] * t))
                 den += fw
             }
-            fun ch(base: Float, d: Float) = ((base + d / den) * 255f).roundToInt().coerceIn(0, 255)
-            out[x] = (0xFF shl 24) or (ch(up(p.base, x, 0), dr) shl 16) or (ch(up(p.base, x, 1), dg) shl 8) or ch(up(p.base, x, 2), db)
+            val br = baseRow[i0] * u + baseRow[i1] * t
+            val bg = baseRow[i0 + 1] * u + baseRow[i1 + 1] * t
+            val bb = baseRow[i0 + 2] * u + baseRow[i1 + 2] * t
+            out[x] = (0xFF shl 24) or (ch(br, dr / den) shl 16) or (ch(bg, dg / den) shl 8) or ch(bb, db / den)
         }
     }
+
+    private fun ch(base: Float, d: Float) = ((base + d) * 255f).roundToInt().coerceIn(0, 255)
 
     /** Fuses whole frames of [w] x [h] ARGB pixels (the same size); null when they differ. */
     fun fuse(frames: List<IntArray>, w: Int, h: Int, step: Int = STEP): IntArray? {
         if (frames.isEmpty() || frames.any { it.size != w * h }) return null
-        val p = plan(w, h, frames.map { f -> { x: Int, y: Int -> f[y * w + x] } }, step)
+        val p = plan(w, h, frames.map { f -> PixelAt { x, y -> f[y * w + x] } }, step)
         val out = IntArray(w * h)
         val row = IntArray(w)
         for (y in 0 until h) {

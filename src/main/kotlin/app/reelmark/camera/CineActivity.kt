@@ -39,6 +39,8 @@ import app.reelmark.camera.colour.LutLibrary
 import app.reelmark.camera.rec.ClipRecorder
 import app.reelmark.camera.rec.Formats
 import app.reelmark.camera.rec.FramePipeline
+import app.reelmark.camera.rec.StillWriter
+import app.reelmark.camera.rec.SurfaceTags
 import app.reelmark.camera.ui.Hud
 import app.reelmark.camera.ui.Icons
 import app.reelmark.camera.ui.OverlayDrawer
@@ -216,15 +218,28 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         startUptime = SystemClock.uptimeMillis()
+        startTrace.clear()
+        mark("process to onCreate", android.os.Process.getStartUptimeMillis())
+        // the lens list (every camera's characteristics, 60-110 ms on the emulator) is read on its
+        // own thread from the first moment, while the settings, theme and views are made; it is
+        // waited for only where the lens to open is chosen (0.5.2, real-phone run 3's cold start)
+        val lensList = java.util.concurrent.FutureTask { LensCatalog(applicationContext) }
+        Thread(lensList, "rm-lenses").start()
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
             onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback)
         Theme.init(this)
+        mark("super, theme")
         Prefs.init(this)
+        mark("settings read")
+        // how long HEIC and AVIF take here, so a format too slow on this phone is greyed out (0.5.2)
+        StillWriter.timing = StillSpeed::record
         // the look chosen in Settings (B13), before any view is made
         Theme.applyLook(Prefs.str(Prefs.ACCENT_COLOR), Prefs.str(Prefs.OVERLAY_OPACITY).toIntOrNull() ?: 70)
         ClipNotes.init(this)
+        mark("look, notes")
         readTestExtras(intent, savedInstanceState)
+        mark("test extras")
         // read the phone's encoder list in the background, not at camera-ready (#87)
         // the encoder list too, so the first prepare never builds it on the UI thread (#217); once
         // it is ready, a codec decision waiting for it is made (prepareRecorder)
@@ -236,6 +251,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             priority = Thread.MIN_PRIORITY   // never competes with opening the camera
             start()
         }
+        mark("codec thread")
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.setDecorFitsSystemWindows(false)
         window.attributes = window.attributes.apply { rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_SEAMLESS }
@@ -248,8 +264,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         val codecNow = Formats.VideoCodec.of(Prefs.str(Prefs.CODEC))
         pipelineTenBit = codecNow.tenBit && Prefs.sp.getBoolean(tenBitKey(codecNow.key), true)
         pipeline = FramePipeline(pipelineTenBit)
+        mark("window, pipeline object")
         LutLibrary.init(this)
+        mark("LUT library")
         colour = ColourController(this)
+        mark("colour controller")
         pipeline.start {
             ui.post {
                 if (!pipeline.isOk) {
@@ -277,8 +296,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         recorder = ClipRecorder(this, pipeline, recListener, ui)
         // a direct take: the camera feeds its encoder's surface only while it records (#261)
         recorder.directFeed = { on -> (cameraControllerOrNull() as? CameraController2)?.setExtraSurfaceLive(on) == true }
+        mark("pipeline start, recorder")
 
-        lenses = LensCatalog(this)
+        lenses = lensList.get()
         // the stored lens; none stored (a fresh install): the main back lens; stored but not found:
         // the main lens, never the widest (#240, #254)
         currentLens = LensCatalog.toOpen(lenses.all(), Prefs.integer(Prefs.CAMERA_ID), Prefs.str(Prefs.PHYSICAL_ID))
@@ -293,7 +313,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }, "rm-caps").apply { priority = Thread.MIN_PRIORITY }.start()
         // a new screen opens its camera afresh: no keys from an older screen's camera (#184)
         CameraController2.extra_request_keys.clear()
+        mark("lens list (waited)")
         settingsReplaced()   // saved settings may predate this lens's limits (#80)
+        mark("settings checked")
 
         landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         orientation = object : OrientationEventListener(this) {
@@ -307,11 +329,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             }
         }
         buildViews()
+        mark("views built")
         setContentView(root)
         applySystemBars()
+        mark("content view")
 
         app = CineAppInterface(this, this)
         preview = Preview(app, previewHost)
+        mark("engine preview")
         colour.attach(previewHost)   // the LUT preview, above the engine's picture, below its overlay
         overlay.attach(preview)
         audio = AudioMeter({ l, r -> meters.set(l, r) })
@@ -325,6 +350,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         StartRules.clearLocks().takeIf { it.isNotEmpty() }?.let { Log.i(TAG, "cleared at start: ${it.joinToString()}") }
         colour.refresh()
         refreshAll()
+        mark("first refresh")
         // back to the tab a rebuild left (0.5.1)
         savedInstanceState?.let { st ->
             val t = st.getInt(STATE_TAB, TAB_CAMERA)
@@ -336,6 +362,42 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 }
                 Log.i(TAG, "screen rebuilt: back to tab $t")
             }
+        }
+        logStart("onCreate")
+        // the first frame drawn: where a cold start's 'TotalTime' ends (0.5.2)
+        root.viewTreeObserver.addOnDrawListener(firstDraw)
+    }
+
+    /** Cold start phases (0.5.2, real-phone run 3: TotalTime 1.2-1.3 s): name and the uptime it ended. */
+    private val startTrace = ArrayList<Pair<String, Long>>()
+
+    private fun mark(name: String, at: Long = SystemClock.uptimeMillis()) {
+        startTrace += name to at
+    }
+
+    /** Logs the phases so far ("start: ... "), each with its own time. */
+    private fun logStart(upTo: String) {
+        if (startTrace.isEmpty()) return
+        val sb = StringBuilder("start to $upTo: ")
+        var last = startTrace[0].second
+        sb.append("${startTrace[0].first} ${startUptime - last} ms")
+        last = startUptime
+        for ((name, at) in startTrace.drop(1)) {
+            sb.append(", $name ${at - last}")
+            last = at
+        }
+        sb.append("; ${SystemClock.uptimeMillis() - startUptime} ms after onCreate began")
+        Log.i(TAG, sb.toString())
+    }
+
+    private val firstDraw = object : android.view.ViewTreeObserver.OnDrawListener {
+        var done = false
+        override fun onDraw() {
+            if (done) return
+            done = true
+            mark("layout and first draw")
+            logStart("first frame")
+            ui.post { root.viewTreeObserver.removeOnDrawListener(this) }
         }
     }
 
@@ -543,6 +605,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         photoTestPath = plainName(intent.getStringExtra("photo_test"))
         // the screen tour (0.5.1): every screen and main panel, a screenshot each
         tourTag = plainName(intent.getStringExtra("screen_tour"))
+        // timing benches at the test phone's picture sizes (0.5.2): hdr | heic | avif, logged
+        intent.getStringExtra("bench")?.let { Bench.start(it) }
+        // any test: encoder surfaces tagged with this data space instead of BT.709 (0.5.2: shows the
+        // encoder follows the tag; e.g. 281149440 = BT.601 625)
+        SurfaceTags.forTest = intent.getIntExtra("surface_dataspace", 0)
         // the rotate button's choice for the run (-1: follow the phone)
         if (intent.hasExtra("rotate_to")) Prefs.put(Prefs.ROTATE_TO, intent.getIntExtra("rotate_to", -1))
         // any test: exposure, white balance and focus automatic and no lock (phone-test's
@@ -556,6 +623,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }
         // any test: the mode to start in (photo | video), and the Photo mode's settings (#273)
         intent.getStringExtra("capture_mode")?.let { ModeSettings.switchTo(ModeSettings.Mode.of(it)) }
+        // the self-test records: always in the Video mode, whatever mode the app was left in
+        // (0.5.2: a self-test launched right after a Photo-mode test ran in Photo and couldn't record)
+            ?: run { if (selfTestPath != null && ModeSettings.switchTo(ModeSettings.Mode.VIDEO)) Log.i(TAG, "self-test: switched to the Video mode") }
         if (photoTestPath != null) with(intent) {
             ModeSettings.switchTo(ModeSettings.Mode.PHOTO)
             getStringExtra("photo_format")?.let { Prefs.put(Prefs.PHOTO_FORMAT, PhotoRules.Format.of(it).key) }
@@ -831,6 +901,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     }
 
     override fun onResume() {
+        val firstResume = !firstDraw.done
+        if (firstResume) mark("onCreate end to onResume")
         super.onResume()
         resumed = true
         recovery.reset()   // back to the app: a camera that gave up is tried afresh (#209)
@@ -841,8 +913,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // live positions for the clips while the screen is open (#62); a moment after the screen
         // shows, so the location service's binder calls never delay the camera at start
         ui.postDelayed(startLocation, 1000)
+        if (firstResume) mark("resume: surfaces, listeners")
         if (hasCameraPermission() && Prefs.bool(Prefs.ONBOARDED))
             preview.onResume()
+        if (firstResume) mark("resume: camera open asked")
         onboarding?.refresh()   // back from the system settings page (#52)
         updateTone()
         startTicker()
@@ -850,6 +924,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         ui.postDelayed(startLevelLater, 600)   // the level (B12): after the camera starts, never before it
         if (tab == TAB_MEDIA)
             media?.reload()
+        if (firstResume) mark("resume: tone, ticker, audio")
     }
 
     override fun onPause() {
@@ -1547,7 +1622,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         val codec = Formats.VideoCodec.of(Prefs.str(Prefs.CODEC))
         val highSpeed = ::preview.isInitialized && preview.isVideoHighSpeed
         return TakeKind.direct(photo.on, highSpeed, codec, colour.plan.mode == ColourPlan.Mode.NONE,
-                Prefs.bool(Prefs.DIRECT_OK), pipeline.tenBitAvailable, pipeline.hlgSurfaces && !ClipRecorder.hlgSurfaceRefused, directForTest)
+                Prefs.bool(Prefs.DIRECT_OK), pipeline.tenBitAvailable, pipeline.hlgSurfaces && !ClipRecorder.hlgSurfaceRefused, directForTest,
+                lapse = (Prefs.str(Prefs.LAPSE_S).toDoubleOrNull() ?: 0.0) > 0)
     }
 
     /** A direct take's orientation tag: the turn from the camera's own frame to upright. */
@@ -1582,7 +1658,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 direct = direct,
                 rotation = if (direct) directRotation() else 0,
                 captureRate = captureRate,
-                hlgCamera = currentLens?.hlg10 == true && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+                hlgCamera = currentLens?.hlg10 == true && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !highSpeed,
+                tenBitCamera = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !highSpeed &&
+                        currentLens?.caps?.let { TakeKind.tenBitCamera(it.dynamicRange) } == true,
                 // "auto": the camera profile's bitrate scaled to the clip; "bpp": from the picture
                 // size, rate and codec (0.5.0); else the chosen Mbit/s
                 bitrate = if (Prefs.str(Prefs.BITRATE) == "bpp") ControlRules.bppBitrate(ow, oh, fps, Formats.VideoCodec.of(Prefs.str(Prefs.CODEC)))
@@ -1647,13 +1725,24 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** A direct take: HLG10 asked of the camera for an HLG clip where the lens gives it, then the
      *  take prepared; its surface comes back in onDirectSurface and goes into the session. */
     private fun prepareDirect() {
-        val l = currentLens
         val codec = Formats.VideoCodec.of(Prefs.str(Prefs.CODEC))
-        val hlg = codec == Formats.VideoCodec.HDR_HLG && l != null && l.hlg10 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                ClipRecorder.hlgProfile(l.cameraId) != null
-        CameraController2.dynamic_range_profile = if (hlg) LensCaps.HLG10 else 0L
+        // a 10-bit codec is decided from the encoder list (#226): until it is built, nothing is
+        // prepared, and the rm-codecs post prepares
+        if (!Formats.prepareNow(codec, ClipRecorder.encoderListOrNull() != null)) {
+            if (!codecDecisionWaiting) Log.i(TAG, "direct take waits for the encoder list: nothing prepared yet (#226)")
+            codecDecisionWaiting = true
+            return
+        }
         recorder.setLocation(app.getLocation())
         val s = recordSpec()
+        // the camera is asked for the 10-bit picture the take really records (0.5.2, real-phone
+        // run 3: a "10-bit" direct take held the camera's 8-bit picture, "dynamic range 0"): its
+        // recommended 10-bit profile for HEVC 10-bit, HLG10 for HLG; none if the encoder can't
+        // take the 10-bit clip and it falls back to 8 bits
+        val caps = currentLens?.caps
+        val real = ClipRecorder.directCodec(s) ?: Formats.VideoCodec.H264
+        CameraController2.dynamic_range_profile = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && caps != null)
+            TakeKind.directRange(real, preview.isVideoHighSpeed, caps.dynamicRange, caps.recommended10Bit) else 0L
         lastSpec = s
         recorder.prepare(s)
     }
@@ -3357,6 +3446,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
         /** Every debug failure hook off (#116). */
         fun resetTestHooks() {
+            SurfaceTags.forTest = 0
             ClipRecorder.testMaxBytes = 0
             ClipRecorder.testFreeBytes = -1
             ClipRecorder.testFailStart = false

@@ -382,6 +382,9 @@ internal class SelfTest(private val a: CineActivity, private val path: String) {
             }
             // libjxl out of memory: with a 64 KB budget it must fail cleanly (null), not abort (#192)
             if (src != null && JxlNative.loaded) {
+                // real-phone run 3 read the native "rmjxl encode failed (1)" this check makes as a
+                // failed JPEG XL still (0.5.2): it is expected, and said so here
+                Log.i(TAG, "self-test: JPEG XL with a 64 KB budget next; its 'rmjxl encode failed' line is expected (#192)")
                 val starved = JxlNative.encode(src, 95, 64L * 1024)
                 val good = starved == null
                 allOk = allOk && good

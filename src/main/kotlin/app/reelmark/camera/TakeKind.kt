@@ -12,11 +12,14 @@ object TakeKind {
      *  - for HEVC 10-bit and HLG with no look or log, where the GPU can't record them (no
      *    10-bit recordable surfaces, or no HLG tag): the camera writes the encoder's surface itself
      *    (the test phone has no 10-bit EGL config, #260, #261);
-     *  - never in the Photo mode. [allowed]: Settings > Straight from the camera (on by default). */
+     *  - never in the Photo mode, nor for a timelapse ([lapse], 0.5.2): its frames are picked by
+     *    the GPU pipeline, as the test phone's recorder ignored its own frame dropping (run 3).
+     *  [allowed]: Settings > Straight from the camera (on by default). */
     fun direct(photo: Boolean, highSpeed: Boolean, codec: Formats.VideoCodec, noLook: Boolean, allowed: Boolean,
-               gpuTenBit: Boolean, gpuHlg: Boolean, forTest: Boolean = false): Boolean = when {
+               gpuTenBit: Boolean, gpuHlg: Boolean, forTest: Boolean = false, lapse: Boolean = false): Boolean = when {
         photo -> false
         highSpeed -> true
+        lapse -> false
         forTest -> true
         !allowed || !noLook -> false
         codec == Formats.VideoCodec.HDR_HLG -> !(gpuTenBit && gpuHlg)
@@ -49,4 +52,57 @@ object TakeKind {
 
     /** The high-speed rates a lens's list offers above [normalMax] (120, 240 ...). */
     fun highSpeedRates(hsFps: List<Int>, normalMax: Int): List<Int> = hsFps.filter { it > normalMax }.distinct().sorted()
+
+    /** Camera dynamic range profiles (DynamicRangeProfiles): HLG10, HDR10, HDR10+. */
+    const val RANGE_HLG10 = 2L
+    const val RANGE_HDR10 = 4L
+    const val RANGE_HDR10_PLUS = 8L
+
+    /** The 10-bit profiles a direct take may ask for: those a plain HEVC Main 10 encoder
+     *  records as they are. Dolby Vision profiles are left out: they need the maker's own
+     *  metadata in the stream, which Android's HEVC encoder doesn't write. */
+    private val DIRECT_TEN_BIT = listOf(RANGE_HLG10, RANGE_HDR10, RANGE_HDR10_PLUS)
+
+    /** The dynamic range profile a direct take asks of the camera (0.5.2, real-phone run 3: the
+     *  camera was never asked for 10 bits, so a "10-bit" take held 8-bit pictures):
+     *  - HLG: HLG10, where the lens lists it;
+     *  - HEVC 10-bit: the camera's recommended 10-bit profile ([recommended]) where it is one
+     *    of [DIRECT_TEN_BIT] and listed, else the first of those the lens lists;
+     *  - slow motion ([highSpeed]) and 8-bit codecs: none (0, the camera's 8-bit picture).
+     *  [listed]: the lens's REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES. Pure; unit-tested. */
+    fun directRange(codec: Formats.VideoCodec, highSpeed: Boolean, listed: LongArray, recommended: Long): Long = when {
+        highSpeed -> 0L
+        codec == Formats.VideoCodec.HDR_HLG -> if (RANGE_HLG10 in listed) RANGE_HLG10 else 0L
+        codec == Formats.VideoCodec.HEVC10 ->
+            if (recommended in DIRECT_TEN_BIT && recommended in listed) recommended
+            else DIRECT_TEN_BIT.firstOrNull { it in listed } ?: 0L
+        else -> 0L
+    }
+
+    /** The lens gives a 10-bit picture a direct take can record (any of [DIRECT_TEN_BIT]). */
+    fun tenBitCamera(listed: LongArray): Boolean = DIRECT_TEN_BIT.any { it in listed }
+
+    /** The capture rate given to Android's recorder (0.5.2): a timelapse's frames are picked by
+     *  the pipeline (one per interval, stamped at the play rate, [lapseKeep]), so the recorder
+     *  gets them at [fps] and drops nothing itself (the test phone's recorder kept every frame and
+     *  squeezed them, run 3); slow motion keeps its high capture rate, so the recorder stretches
+     *  the take to play at [fps]. Pure; unit-tested. */
+    fun recorderCaptureRate(captureRate: Double, fps: Int): Double =
+            if (captureRate <= 0 || captureRate < fps - 0.01) fps.toDouble() else captureRate
+
+    /** A timelapse's frame interval in ns for [captureRate] below [fps] (0 = not a timelapse). */
+    fun lapseIntervalNs(captureRate: Double, fps: Int): Long =
+            if (captureRate > 0 && captureRate < fps - 0.01) (1e9 / captureRate).toLong() else 0L
+
+    /** Timelapse pacing (0.5.2): whether the camera frame at [now] (ns) is kept, given the time
+     *  the next one is [due] (-1: none kept yet, the first is). Returns the next due time if
+     *  kept, else null. Due times step by [interval], so the pace doesn't drift with the camera's
+     *  frame times; after a gap of a whole interval or more (a pause) it starts again from [now].
+     *  Pure; unit-tested. */
+    fun lapseKeep(due: Long, now: Long, interval: Long): Long? = when {
+        due < 0 -> now + interval
+        now < due -> null
+        now - due >= interval -> now + interval
+        else -> due + interval
+    }
 }

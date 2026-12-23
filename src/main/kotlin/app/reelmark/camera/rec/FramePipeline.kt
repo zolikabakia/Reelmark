@@ -56,6 +56,33 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
         internal var eglErrorLogged = false   // GL thread only
         /** During a long exposure this target shows the stack instead of the live picture (#273). */
         @Volatile var showStack = false
+
+        /** A timelapse (0.5.2): one camera frame every [lapseNs] is drawn (0 = every frame),
+         *  stamped [stepNs] after the last, so the file plays at its own rate. */
+        @Volatile var lapseNs = 0L
+            private set
+        @Volatile private var stepNs = 0L
+        /** A paused timelapse: no frames drawn, its clock held. */
+        @Volatile var held = false
+        internal var lapseDue = -1L      // GL thread
+        internal var lapseStamp = -1L    // GL thread
+
+        fun setLapse(intervalNs: Long, fps: Int) {
+            stepNs = 1_000_000_000L / maxOf(1, fps)
+            lapseNs = intervalNs
+        }
+
+        /** The presentation time for the camera frame at [ts], or -1 when this target skips it. */
+        internal fun stamp(ts: Long): Long {
+            if (lapseNs <= 0L) return ts
+            if (held) {
+                lapseDue = -1L   // after the pause, the next frame is kept at once
+                return -1L
+            }
+            lapseDue = app.reelmark.camera.TakeKind.lapseKeep(lapseDue, ts, lapseNs) ?: return -1L
+            lapseStamp = if (lapseStamp < 0) ts else lapseStamp + stepNs
+            return lapseStamp
+        }
     }
 
     // ---- long exposure (#273): frames stacked on the GPU (GL thread, except the flags) ----
@@ -248,8 +275,9 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
     /** Make an encoder surface a target (on the GL thread; waits until done). Returns null if the
      *  pipeline isn't working or the surface can't be used (#61). [hlg]: the surface is tagged
      *  BT.2020 HLG, so the encoder takes the camera's HLG picture as HLG (#164; only where
-     *  [hlgSurfaces]). */
-    fun addTarget(s: Surface, w: Int, hgt: Int, hlg: Boolean = false): Target? {
+     *  [hlgSurfaces]). [bt709]: an encoder surface of an 8-bit or SDR clip, tagged BT.709 so the
+     *  encoder doesn't pick its own colour tags (0.5.2: a 4K clip came out tagged BT.2020). */
+    fun addTarget(s: Surface, w: Int, hgt: Int, hlg: Boolean = false, bt709: Boolean = false): Target? {
         if (!isOk)
             return null
         val t = Target(s, w, hgt)
@@ -270,6 +298,8 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
                     Log.e(TAG, "eglCreateWindowSurface failed " + EGL14.eglGetError())
                     return@post
                 }
+                // after the EGL surface: making it sets the data space to "unknown" (0.5.2)
+                if (bt709 && !hlg) SurfaceTags.bt709(s)
                 synchronized(lock) {
                     if (givenUp) {
                         // the caller stopped waiting: don't leave an orphaned surface (#98)
@@ -807,6 +837,10 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
         for (t in targets) {
             if (!t.active || t.egl == EGL14.EGL_NO_SURFACE)
                 continue
+            // a timelapse draws only its interval's frames, on its own clock (0.5.2)
+            val outTs = t.stamp(ts)
+            if (outTs < 0)
+                continue
             if (!EGL14.eglMakeCurrent(dpy, t.egl, t.egl, ctx)) {
                 eglFailed(t, "eglMakeCurrent")
                 continue   // not counted: the encoder got nothing (#131)
@@ -818,7 +852,7 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
             if (d0 != 0L && net.sourceforge.opencamera.BuildConfig.DEBUG)
                 Log.i(TAG, String.format(java.util.Locale.US, "first draw of a %dx%d target (LUT %b): %.1f ms",
                         t.width, t.height, t.colour && t.applyLut, (System.nanoTime() - d0) / 1e6))
-            EGLExt.eglPresentationTimeANDROID(dpy, t.egl, ts)
+            EGLExt.eglPresentationTimeANDROID(dpy, t.egl, outTs)
             if (!EGL14.eglSwapBuffers(dpy, t.egl)) {
                 // the encoder's surface is gone or broken: the frame didn't reach it, so it isn't
                 // counted and the dropped-frame watch can see it (#131)

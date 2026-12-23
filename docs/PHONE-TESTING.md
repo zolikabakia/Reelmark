@@ -54,6 +54,10 @@ bash tools/phone-test.sh
 
 - It downloads the newest **debug-with-test-hooks** APK from the Releases page and installs it.
   To use an APK you already have: `bash tools/phone-test.sh ~/Downloads/reelmark-<version>-debug-with-test-hooks.apk`.
+  A second argument, the release APK of the same version, is used for a cold start of the build
+  people install (0.5.2); without APK arguments it is downloaded from the same release. It must be
+  signed with the same key as the debug APK (the published ones are); the debug build is installed
+  again after it.
 - When Reelmark opens, tap the button at the bottom of the permission list if it shows, then press
   Enter on Fedora once the camera picture is on screen.
 - Then leave the phone **unlocked, screen on, still** (on a table or tripod), pointed at something
@@ -71,7 +75,12 @@ bash tools/phone-test.sh
   balance and focus and no lock; two takes are recorded as if the phone were held sideways
   (`landscape-sideways`, `-4k`: their JSON gives `held`, `view_w`, `view_h`); and a screen step
   forces the screen upright and both landscape ways (given back after) and saves Reelmark's screens
-  with the main panels open into `screens/` in the archive. Since 0.4.0 the takes follow how the phone is held: on a table (flat) they
+  with the main panels open into `screens/` in the archive. Since 0.5.2: with ffprobe installed,
+  `checks.txt` says PASS or FAIL for what run 3 found: the `hevc10` clip really 10-bit
+  (yuv420p10le), the `hlg` clip 10-bit with arib-std-b67 / bt2020, the slow-motion clips with about
+  as many frames as their rate captured in 4 s, the timelapse about 20 frames, and every 8-bit clip
+  not tagged BT.2020; an HDR photo may take up to 200 s; the cold starts are of the debug build and
+  then the release build, each with Reelmark's own start trace. Since 0.4.0 the takes follow how the phone is held: on a table (flat) they
   use the screen's orientation, and every take's JSON carries `clip_shape`, `level_roll` and
   `level_tilt`.
 - Near the end it asks you to work three controls by hand, because no script can judge them:
@@ -99,7 +108,8 @@ Send that `.tar.gz` file (or paste where it is if this chat can read it). It hol
 | `photo-*.json`, `photos/` | Each Photo-mode press's summary (drive, format, pictures saved, shutter lag, picture size) and the newest DNG, HDR and long exposure (0.5.0) |
 | `clips/*.ffprobe.txt` | Codec, profile, bit depth, frame rate and colour tags of each clip |
 | `clips/rec-proxy-look.proxy.ffprobe.txt`, `clips/rec-proxy-look*.frame.png` | The look-in-proxy take: the proxy's tags, and one frame of the clip (flat log) and of its proxy (with the look), with ffmpeg installed |
-| `coldstart.txt`, `gfxinfo.txt` | Start-up times and frame timing |
+| `checks.txt` | PASS / FAIL for the 10-bit, HLG, slow-motion, timelapse and 8-bit colour-tag checks (0.5.2, with ffprobe) |
+| `coldstart.txt`, `gfxinfo.txt` | Start-up times (debug, then release; each start with Reelmark's own trace) and frame timing |
 | `logcat-reelmark.txt`, `logcat-full.txt` | The phone's log of the run |
 | `by-hand.txt`, `controls-log.txt` | What you saw with the torch, AE lock and lens correction, and the matching log lines |
 | `run.log` | What the script did |

@@ -221,8 +221,8 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         val f = a.photo.format()
         // which still formats this phone can write (the encoder list, once read)
         val offered = app.reelmark.camera.rec.ClipRecorder.encoderListOrNull()?.let { enc ->
-            app.reelmark.camera.rec.Formats.stills(enc, android.os.Build.VERSION.SDK_INT, raw, app.reelmark.camera.rec.JxlNative.loaded)
-                    .associate { it.key to it.available }
+            app.reelmark.camera.rec.Formats.stills(enc, android.os.Build.VERSION.SDK_INT, raw, app.reelmark.camera.rec.JxlNative.loaded,
+                    StillSpeed.map()).associate { it.key to it.available }
         }
         formats.forEachIndexed { i, x ->
             chips.setOn(i, x == f)

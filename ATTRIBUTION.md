@@ -42,6 +42,10 @@ widgets, translations and artwork. Reelmark's interface is its own.
 | JUnit 4.13.2 (tests only) | JUnit team | EPL-1.0 | Unit tests |
 | `org.json:json` 20240303 (tests only) | Sean Leary and contributors | Public domain ("JSON-java" licence) | The real `org.json` classes for unit tests on the computer (Android's own copy is used on the phone) |
 
+`librmsurface.so` (0.5.2, `src/main/cpp/rmsurface.cc`) is Reelmark's own code under the app's licence, built with
+the NDK and linked only against Android's own `libandroid` and `libnativewindow`: it sets an encoder surface's
+colour data space (BT.709 for 8-bit clips), which Android's Java API can't. No third-party code is in it.
+
 libjxl and its parts were fetched once from `https://github.com/libjxl/libjxl` (tag v0.11.1, with
 its highway, brotli and skcms submodules). `tools/vendor_libjxl.py` copied only the library sources,
 headers and licences into `third_party/libjxl/`, so the build needs no network. The headers

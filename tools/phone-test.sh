@@ -2,7 +2,7 @@
 # Test Reelmark on a real phone from Linux (written for Fedora) and pack the results into one
 # archive to hand back. See docs/PHONE-TESTING.md.
 #
-#   bash tools/phone-test.sh [path/to/reelmark-*-debug-with-test-hooks.apk]
+#   bash tools/phone-test.sh [path/to/reelmark-*-debug-with-test-hooks.apk [path/to/reelmark-*-release.apk]]
 #
 # Without an APK argument the newest debug APK is downloaded from the GitHub Releases page.
 # Needs: adb (dnf install android-tools), curl; optional: ffprobe (dnf install ffmpeg-free), jq.
@@ -34,6 +34,9 @@ export ANDROID_SERIAL="${ANDROID_SERIAL:-$(adb devices | awk 'NR>1 && $2=="devic
 
 # ---- 1. the APK -------------------------------------------------------------------------------
 APK="${1:-}"
+# the release APK of the same version, for the cold start of what people install (0.5.2: the
+# debug build with its test hooks starts slower); optional second argument, else downloaded
+RELEASE_APK="${2:-}"
 if [ -z "$APK" ]; then
   say "Downloading the newest debug APK from github.com/$REPO"
   url=$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=1" |
@@ -41,6 +44,9 @@ if [ -z "$APK" ]; then
   [ -n "$url" ] || { echo "No debug APK found on the Releases page; pass one as an argument."; exit 1; }
   APK="$OUT/$(basename "$url")"
   curl -fL -o "$APK" "$url" || exit 1
+  rurl=$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=1" |
+         grep -o '"browser_download_url": *"[^"]*release\.apk"' | head -1 | sed 's/.*"\(http[^"]*\)"/\1/')
+  if [ -n "$rurl" ]; then RELEASE_APK="$OUT/$(basename "$rurl")"; curl -fsL -o "$RELEASE_APK" "$rurl" || RELEASE_APK=""; fi
 fi
 say "Installing $APK"
 # the install's own answer decides (#219): a failed install must never test an older Reelmark
@@ -242,6 +248,37 @@ rec slowmo240   "$MAIN" 4000 --es codec hevc --es colour_mode none --ei fps 240
 # a frame every 0.5 s for 10 s: about a 0.8 s clip at 24 fps, no sound
 rec timelapse   "$MAIN" 10000 --es codec hevc --es colour_mode none --es lapse_s 0.5
 
+# ---- what the clips must be (0.5.2, real-phone run 3) --------------------------------------------
+# one line each, PASS or FAIL, into checks.txt (needs ffprobe)
+probe() { grep -m1 "^$2=" "$OUT/clips/rec-$1.ffprobe.txt" 2>/dev/null | cut -d= -f2 | tr -d '\r'; }
+check() {  # name, ok (0/1), what
+  if [ "$2" = 1 ]; then echo "PASS $1: $3"; else echo "FAIL $1: $3"; fi | tee -a "$OUT/checks.txt" "$LOG"
+}
+if command -v ffprobe >/dev/null; then
+  say "Checks of the clips"
+  # 10-bit straight from the camera: really 10 bits (run 3: Main 10 holding 8-bit pictures)
+  pf=$(probe hevc10 pix_fmt); check hevc10 "$([[ "$pf" == *10le ]] && echo 1 || echo 0)" "pix_fmt $pf (want yuv420p10le)"
+  # HLG straight from the camera: 10 bits, HLG and BT.2020 tags
+  pf=$(probe hlg pix_fmt); tr=$(probe hlg color_transfer); pr=$(probe hlg color_primaries)
+  check hlg "$([[ "$pf" == *10le && "$tr" == arib-std-b67 && "$pr" == bt2020 ]] && echo 1 || echo 0)" "pix_fmt $pf, transfer $tr, primaries $pr (want 10le, arib-std-b67, bt2020)"
+  # slow motion: as many frames as the rate captured in 4 s (written to play at 30 fps, slowed)
+  for r in 120 240; do
+    nf=$(probe slowmo$r nb_frames); fr=$(probe slowmo$r avg_frame_rate)
+    check slowmo$r "$([ "${nf:-0}" -ge $(( r * 4 * 7 / 10 )) ] && echo 1 || echo 0)" "$nf frames for 4 s at $r fps (want about $(( r * 4 ))), plays at $fr"
+  done
+  # timelapse: one frame every 0.5 s for 10 s, at 24 fps (run 3: 235 frames in 0.82 s)
+  nf=$(probe timelapse nb_frames); du=$(probe timelapse duration)
+  check timelapse "$([ "${nf:-0}" -ge 15 ] && [ "${nf:-0}" -le 26 ] && echo 1 || echo 0)" "$nf frames, ${du:-?} s (want about 20 frames, 0.8 s)"
+  # 8-bit clips tagged BT.709 throughout (run 3: the 4K clip said bt2020 primaries with bt709 transfer)
+  for f in "$OUT"/clips/*.ffprobe.txt; do
+    n=$(basename "$f" .ffprobe.txt); n=${n#rec-}
+    case "$n" in *.proxy|stills-*) continue;; esac
+    pf=$(probe "$n" pix_fmt); pr=$(probe "$n" color_primaries)
+    case "$pf" in *10le|"") continue;; esac
+    check "$n" "$([[ "$pr" != bt2020 ]] && echo 1 || echo 0)" "8-bit ($pf), primaries ${pr:-unknown} (want bt709 or unknown)"
+  done
+fi
+
 # ---- the Photo mode (0.5.0, #273) ---------------------------------------------------------------
 # Every picture starts from the same settings, then adds its own; the summary names the drive, the
 # format, the pictures saved and the shutter lag. The newest DNG is pulled for a look in a RAW tool.
@@ -252,7 +289,8 @@ photo() {  # name [extras...]: one press of the shutter in the Photo mode, on th
   echo "   $name $*" | tee -a "$LOG"
   adb shell am force-stop $PKG
   adb shell am start -n $PKG/.CineActivity --es photo_test "$run.json" --ei lens "$MAIN" --ez main_lens true "${PBASE[@]}" "$@" >/dev/null
-  run_wait "$run" 90 && mv "$OUT/$run.json" "$OUT/photo-$name.json"
+  # an HDR of a large sensor's frames takes a while (run 3: no result after 60 s): up to 200 s
+  run_wait "$run" 200 && mv "$OUT/$run.json" "$OUT/photo-$name.json"
 }
 pull_newest() {  # ext name: copy the newest Pictures/Reelmark/*.<ext> as photos/<name>.<ext>
   local f
@@ -331,13 +369,30 @@ adb shell am start -n $PKG/.CineActivity --es record_test "reset_$(date +%s)" --
 sleep 15
 
 # ---- 7. speed -----------------------------------------------------------------------------------
-say "Cold start, 5 times"
-for i in 1 2 3 4 5; do
-  adb shell am force-stop $PKG; sleep 1
-  adb shell am start -W -n $PKG/.CineActivity 2>&1 | grep -E "TotalTime|WaitTime" | tr -d '\r' | tee -a "$OUT/coldstart.txt"
-  sleep 3
-done
+coldstart() {  # label: 5 cold starts, each with Reelmark's own start phases (0.5.2)
+  echo "-- $1" | tee -a "$OUT/coldstart.txt"
+  for i in 1 2 3 4 5; do
+    adb shell am force-stop $PKG; sleep 1
+    adb logcat -c
+    adb shell am start -W -n $PKG/.CineActivity 2>&1 | grep -E "TotalTime|WaitTime" | tr -d '\r' | tee -a "$OUT/coldstart.txt"
+    sleep 3
+    adb logcat -d -s Reelmark:I | grep -E "start to first frame|camera ready" | tr -d '\r' >> "$OUT/coldstart.txt"
+  done
+}
+say "Cold start, 5 times (the debug build)"
+coldstart debug
 adb shell dumpsys gfxinfo $PKG > "$OUT/gfxinfo.txt" 2>&1
+# what people install: the release build, then the debug build back (its settings are kept)
+if [ -n "$RELEASE_APK" ] && [ -s "$RELEASE_APK" ]; then
+  say "Cold start, 5 times (the release build)"
+  if adb install -r -g "$RELEASE_APK" 2>&1 | grep -q Success; then
+    adb shell am start -W -n $PKG/.CineActivity >/dev/null 2>&1; sleep 4   # its first start compiles
+    coldstart release
+    adb install -r -g "$APK" >/dev/null 2>&1 && echo "   the debug build is installed again" | tee -a "$LOG"
+  else
+    echo "   (the release APK didn't install: it may be signed with another key)" | tee -a "$LOG"
+  fi
+fi
 
 # ---- 8. logs and the archive ----------------------------------------------------------------------
 kill $LOGCAT_PID 2>/dev/null; wait $LOGCAT_PID 2>/dev/null

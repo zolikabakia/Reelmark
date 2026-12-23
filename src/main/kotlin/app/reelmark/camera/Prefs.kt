@@ -173,8 +173,17 @@ object Prefs {
     fun init(c: Context) {
         if (!::sp.isInitialized)
             sp = c.applicationContext.getSharedPreferences("reelmark", Context.MODE_PRIVATE)
-        migrate()
+        // once per version of the app: the checks found 50 ms a start on the emulator's debug
+        // build (0.5.2, real-phone run 3's cold start)
+        val version = net.sourceforge.opencamera.BuildConfig.VERSION_CODE
+        if (sp.getInt(MIGRATED, 0) != version) {
+            migrate()
+            sp.edit().putInt(MIGRATED, version).apply()
+        }
     }
+
+    /** The version of the app whose settings were last brought up to date (0.5.2). */
+    private const val MIGRATED = "migrated_version"
 
     /** Settings saved by an older version, in today's keys: 'Record vertical video' on becomes
      *  Clip shape 'Always vertical'; off becomes the new default, following the phone (0.4.0). */

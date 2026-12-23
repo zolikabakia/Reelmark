@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(103).md](ISSUES(103).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(86).md](ISSUES(86).md); the rules for
 both lists are there.
 
 
@@ -232,3 +232,45 @@ both lists are there.
 | 244 | Media | A clip deleted in Media while its proxy is still being made leaves that proxy behind (Low) | 2026-12-23 | 2026-12-23 | Cycle 13: stillThere(part) before IS_PENDING is cleared, pending proxy deleted in finally; dated run (no sound, clip deleted during a 10 s hold) logs the drop and leaves nothing. |
 | 245 | Layout | Drawn bars act wherever the finger lifts, even off the bar (Low) | 2026-12-23 | 2026-12-23 | Cycle 13: all four bars record the item on DOWN, clear on CANCEL, act on UP only via itemOnLift and inside(); pure test fails with the old rule; dated drag runs in all three orientations. |
 | 246 | Colour | The proxy flag can still be overwritten by a build finishing at the same moment (Low) | 2026-12-23 | 2026-12-23 | Cycle 13: ProxyFlag request/publish synchronized, no nesting; the stress test found 1,796 wrong flags with the lock removed and none with it. |
+| 113 | Recording | '4K' clips are upscaled from a stream of at most 1920x1440 (Medium) | 2026-12-22 | 2026-12-23 | Cycle 14: runs 2 and 3: 'recording stream 3840x2160 … clip 2160x3840 (vertical), 100% of the stream'; ffprobe 2160x3840. |
+| 165 | Camera | Turning AE lock, the torch or a processing mode off doesn't reach the camera (Medium) | 2026-12-23 | 2026-12-23 | Cycle 14: run 3: 'request keys … flash.mode=2' then 'given back … flash.mode=0', aeLock likewise; the light went out and exposure followed again after unlock (checked over adb by brightness). |
+| 242 | Accessibility | TalkBack can't reach the camera screen's drawn controls (Medium) | 2026-12-23 | 2026-12-23 | Cycle 14: completed by #250, #253, #255, #257 (all verified this cycle). |
+| 247 | Docs | README still says 'Status: early (0.1)' while the releases are at 0.2.x (Low) | 2026-12-23 | 2026-12-23 | Cycle 14: grep finds no stale version in README or PHONE-TESTING. |
+| 248 | Tools | The phone run falls back to the ultra-wide when the main lens's list take fails, and can pick a different lens than the app (Low) | 2026-12-23 | 2026-12-23 | Cycle 14: fake-adb run with the W lens's list take failing: main-lens takes carried main_lens true and recorded on the W lens. |
+| 249 | Docs | README's status line names 0.2 while the release is 0.3.0 (Low) | 2026-12-23 | 2026-12-23 | Cycle 14: README's status line names no version and links the Releases page. |
+| 250 | Accessibility | Inside Media and the Slate card, TalkBack can reach only the clip tiles, which have no names (Medium) | 2026-12-23 | 2026-12-23 | Cycle 14: tileDescription and header/sidebar ItemNodes in; Cycle13Test.mediaTilesAreNamed plus the dated TalkBack dumps. |
+| 251 | Camera | After Settings > Reset the next start opens a different lens: the lens in use is never saved (Low) | 2026-12-23 | 2026-12-23 | Cycle 14: keepCurrentLens in reapply, LensCatalog.toOpen at start; Cycle13Test.theLensToOpen plus the emulator Reset run. |
+| 252 | Monitoring | During a take with a proxy, the time-left readout runs well past the point where the storage guard stops it (Low) | 2026-12-23 | 2026-12-23 | Cycle 14: refreshStorage uses usableBytes; Cycle13Test.theTimeLeftEndsWhereTheGuardStops fails reverted; dated emulator run. |
+| 253 | Accessibility | Settings rows, choice ticks and the panel's LOCK/AUTO keys don't tell TalkBack their state (Low) | 2026-12-23 | 2026-12-23 | Cycle 14: rowDescription, clickable rows, selected choice, SideKey states; the test fails with the title alone. |
+| 254 | Camera | A stored lens that can't be found opens the widest lens, not the main one (Low) | 2026-12-23 | 2026-12-23 | Cycle 14: LensCatalog.findIn/toOpen; the test fails with the old fallbacks. |
+| 255 | Accessibility | TalkBack reads the readouts as 'Wb', 'Iso', 'Fps' (Low) | 2026-12-23 | 2026-12-23 | Cycle 14: spokenName; Cycle13Test fails with the caption; emulator dump. |
+| 256 | Recording | A take started while the last take's proxy is still being written can fill the storage and lose both proxies (Low) | 2026-12-23 | 2026-12-23 | Cycle 14: queuedProxyBytes in the guard and press; test discriminates; dated r14_256 run. |
+| 257 | Accessibility | In landscape TalkBack finds an unlabelled dead button in the tool rail, over the record button (Low) | 2026-12-23 | 2026-12-23 | Cycle 14: no node for empty slots; Cycle13Test.theRecordButtonsGapGetsNoNode; landscape dump. |
+| 258 | Camera | Held upright, the camera screen shows only a small landscape 16:9 box: no vertical view at all (High) | 2026-12-23 | 2026-12-23 | Cycle 14: runs 2 and 3 record vertical 1080x1920 by default. |
+| 259 | Recording | Every clip is a small crop of the camera picture blown up: 'clip 1920x1080 is cut from 1080x608 of the stream' on every take (High) | 2026-12-23 | 2026-12-23 | Cycle 14: run 3: '100% of the 1920x1080 stream, not scaled up' on every lens. |
+| 260 | Recording | HEVC 10-bit and HLG fell back to H.264 8-bit on a GPU with no 10-bit surfaces (Medium) | 2026-12-23 | 2026-12-23 | Cycle 14: run 2: HEVC 10-bit and HLG fell back to HEVC 8-bit Main. |
+| 262 | Recording | The clips were all 1080p: 4K was never used on a 4K phone, the choice sat only in Settings and 'Best available' meant 1080p (Medium) | 2026-12-23 | 2026-12-23 | Cycle 14: runs 2 and 3 recorded 4K 2160x3840. |
+| 264 | Tests | The self-test's colour step failed on the test phone's GPU: 65-point LUT identity off by 4.04 (Low) | 2026-12-23 | 2026-12-23 | Cycle 14: grabPairForTest; self-test 10/10 in runs 2 and 3. |
+| 265 | Camera | Changing the frame rate briefly snaps back to 24 fps (Medium) | 2026-12-23 | 2026-12-23 | Cycle 14: fpsWhileReopening wired; Release040Test. |
+| 267 | Camera | 'Keep the current orientation' doesn't hold (Medium) | 2026-12-23 | 2026-12-23 | Cycle 14: lockedOrientation saved; Release040Test. |
+| 269 | Layout | Too much empty space on the main screen: a bigger picture and denser controls wanted (Low) | 2026-12-23 | 2026-12-23 | Cycle 14: through #258's phone runs. |
+| 271 | Feature | A level: horizon and tilt, a few styles, in both modes, in the accent colour when level | 2026-12-23 | 2026-12-23 | Cycle 14: Release040Test.theLevelReadsRollAndTiltAsTheScreenIsTurned; mapping matches Android's remap. |
+| 274 | Feature | Free looks and presets: at least 12 LUTs, picture styles, shipped presets for both modes | 2026-12-23 | 2026-12-23 | Cycle 14: Release040Test looks/styles/presets tests fail without them; all curves finite. |
+| 276 | Feature | A dedicated Photo mode: a clear Photo / Video switch, each mode with its own settings, pictures from the camera's still and RAW streams (not video-frame grabs). Asked 2026-12-23. | 2026-12-23 | 2026-12-23 | Cycle 14: ModeSettings tests; run 3 JPEG 4624x3472 in 280-400 ms. |
+| 280 | Feature | Photo: self-timer with a countdown. Asked 2026-12-23. | 2026-12-23 | 2026-12-23 | Cycle 14: run 3: 2 s timer saved, waited 2645 ms. |
+| 281 | Feature | Photo: burst. Asked 2026-12-23. | 2026-12-23 | 2026-12-23 | Cycle 14: run 3: burst of 5 saved in 820 ms. |
+| 282 | Feature | Photo: long exposure (light trails and stars keep the brightest pixel; water averages; bulb adds the light up). Asked 2026-12-23. | 2026-12-23 | 2026-12-23 | Cycle 14: run 3: 120 frames stacked in half-float, saved. |
+| 283 | Feature | Photo: interval pictures. Asked 2026-12-23. | 2026-12-23 | 2026-12-23 | Cycle 14: intervalGoesOn tested; dated emulator run 2 s apart. |
+| 284 | Feature | Photo: shapes 4:3, 16:9, 1:1, 3:2, 2.39:1. Asked 2026-12-23. | 2026-12-23 | 2026-12-23 | Cycle 14: test fails with an exact-shape rule; emulator 16:9 HEIC and 2.39:1 JPEG; run 3 picked native 4032x2268. |
+| 291 | Feature | The clip's size line (Mb/s, MB/min, GB/h) and a bitrate from bits per pixel. Asked 2026-12-23. | 2026-12-23 | 2026-12-23 | Cycle 14: sizeLine and bppBitrate tested and used; emulator screenshot. |
+| 295 | Feature | Back twice to leave. Asked 2026-12-23. | 2026-12-23 | 2026-12-23 | Cycle 14: ControlRules.backLeaves tested; emulator log of the back sequence. |
+| 296 | Camera | After a switch between Photo and Video a focus distance of 0 was saved as an integer, and the next camera start crashed (High) | 2026-12-23 | 2026-12-23 | Cycle 14: typed restore; aFocusDistanceOfZeroSurvivesTheModeSwitch fails reverted. |
+| 307 | Settings | Changing the accent colour quits Settings (Low) | 2026-12-23 | 2026-12-23 | Cycle 14: dated emulator check: Settings stays open after accent changes. |
+| 308 | Monitoring | The level meter can't easily be turned off: a quick toggle (Low) | 2026-12-23 | 2026-12-23 | Cycle 14: theDefaultsTheFeedbackAskedFor fails without LEVEL_ON. |
+| 309 | Settings | A dedicated Video panel and a dedicated Photo panel, each mode's settings in its own | 2026-12-23 | 2026-12-23 | Cycle 14: panelOf tested; Settings opens on the mode's panel; tour screenshots. |
+| 314 | Camera | An AE/AF lock from a long press stays on across restarts, so every later take was recorded at a locked dark exposure; manual ISO and shutter stay too (High) | 2026-12-23 | 2026-12-23 | Cycle 14: Release051Test.aLockNeverSurvivesARestart fails reverted; emulator restart logs 'cleared at start: AE/AF lock' (the row's run-3 note is misattributed: run 3 was 0.5.0). |
+| 315 | Tests | Real-phone run 2's results (docs/phone-runs/2026-12-23-phone-run2, kept out of the repository) | 2026-12-22 | 2026-12-23 | Cycle 14: run 2 folder logged, git-ignored. |
+| 317 | Camera | A double tap on the picture puts focus (and an AE/AF lock and a tapped point) back to continuous autofocus with a short 'Auto focus' note; it can be turned off | 2026-12-23 | 2026-12-23 | Cycle 14: Release051Test.aDoubleTapGoesBackToAutofocus; emulator log. |
+| 324 | Tests | A JPEG XL failure in run 3's log: 'rmjxl encode failed (1)' (Low) | 2026-12-23 | 2026-12-23 | Cycle 14: SelfTest logs the deliberate low-memory line; run 3 saved 3/3 JPEG XL. |
+| 327 | Tests | Real-phone run 3's results (docs/phone-runs/2026-12-23-phone-run3, kept out of the repository) | 2026-12-22 | 2026-12-23 | Cycle 14: run 3 logged as #318-#326, folder git-ignored. |
+| 328 | Tests | A self-test started while the app was left in the Photo mode ran there and couldn't record: 'act' failed with 'recorded 0 ms' and the colour step read a black frame (Low) | 2026-12-23 | 2026-12-23 | Cycle 14: applyTestExtras switches to Video for a self-test; dated emulator run; phone-test passes capture_mode video. |

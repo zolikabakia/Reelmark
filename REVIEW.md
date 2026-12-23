@@ -84,3 +84,5 @@ Cycle 13 (2026-12-23), the tenth since the move to Kotlin, verified 9 fixes (225
 Cycle 14 (2026-12-23), the first full read of 0.4.0-0.5.2 (photo mode, direct takes, timelapse, slow motion, pause, rotate, panels), verified 42 fixes (267 in FIXED.md in all; many by real-phone runs 2 and 3), found 9 fixed only in part, and added #329-#353 (3 High, 10 Medium, 12 Low): a RAW burst or bracket crashes (#329), RAW on a lens without RAW saves nothing (#330), and the Photo session can keep a direct take's released encoder surface (#331).
 
 Cycle 15 (2026-12-23) verified 23 fixes, found #338, #340, #345 and #349 fixed only in part, and added #354-#365 (4 Medium, 8 Low; no High). Its tooling review also listed what 1.0 needs (real-phone run 4 on the newest build, release notes, docs brought up to date, 1.0 published as a full release).
+
+Cycle 16 (2026-12-23), on 1.0.0, verified 7 fixes, found #354, #359 and #362 fixed only in part, and added #367-#370 (1 High: a full-size RAW bracket can exhaust the Java heap since #354's copy; 3 Low).

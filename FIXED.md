@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(76).md](ISSUES(76).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(73).md](ISSUES(73).md); the rules for
 both lists are there.
 
 
@@ -297,3 +297,10 @@ both lists are there.
 | 350 | Tools | phone-test's cold-start step clears the phone's log, so logcat-full.txt holds only the last starts (Low) | 2026-12-23 | 2026-12-23 | Cycle 15: full logcat dumped before the first cold-start clear (fake adb log). |
 | 351 | Tools | An interrupted phone run leaves the phone's auto-rotate off and the screen forced (Low) | 2026-12-23 | 2026-12-23 | Cycle 15: TERM during the screen step restored rotation and settings (exit 130); cable-pull claim: #365. |
 | 352 | Privacy | Every public commit carries the person's email address (Low) | 2026-12-23 | 2026-12-23 | Cycle 15: commits since a5d546c use the noreply address; BUILDING.md note. |
+| 338 | Settings | Settings' Photo format offers formats the phone can't write, and every picture then fails (Medium) | 2026-12-23 | 2026-12-23 | Cycle 16: completed by #356 (verified) with photoFormatOptions, whose test fails reverted. |
+| 340 | Stills | One slow HEIC or AVIF encode, such as a still during a take, greys the format out for Photo too, and it's never measured again (Medium) | 2026-12-23 | 2026-12-23 | Cycle 16: completed by #360 (verified); take and photo figures kept apart, best of 3, unit-tested. |
+| 355 | Photo | Quick presses can overfill the RAW reader: the queue counts jobs, not RAW frames held (Medium) | 2026-12-23 | 2026-12-23 | Cycle 16: pressFits wired at the shutter, rawHeld counted and released in the save's finally; the rule's test fails reverted. |
+| 356 | Photo | HDR and long exposures in a format that can't be written save nothing (Medium) | 2026-12-23 | 2026-12-23 | Cycle 16: JPEG fallback in saveBitmap; the fail_encoder emulator run saved an HDR of 3 and a long exposure as JPEG (would have failed before). |
+| 358 | Photo | DNG gain maps use stored-image coordinates where DNG expects the active area's (Low) | 2026-12-23 | 2026-12-23 | Cycle 16: GainMap area in the active area's frame; the test asserts 0/1 offsets and 3000/4000, which the old code fails. |
+| 360 | Stills | A HEIC/AVIF still that is slow once during a take greys the format out for every later take, and nothing measures it again (Low) | 2026-12-23 | 2026-12-23 | Cycle 16: StillSpeed retries every 5th request; the test's fifth result would be JPEG without it. |
+| 364 | Camera | Lens taps are refused for as long as earlier photos are still being saved or fused (Low) | 2026-12-23 | 2026-12-23 | Cycle 16: capturingIn leaves out SAVING; the test fails reverted; a save needs nothing from the open camera (RAW copied out, stack FBO, HDR from JPEG bytes). |

@@ -72,7 +72,9 @@ adb shell am force-stop $PKG
 adb logcat -c
 # Reelmark's log for the whole run, written as it happens (the phone's log buffer is too small to
 # hold 15 minutes); stopped at the end
-adb logcat -v time -s Reelmark:V AndroidRuntime:E CameraService:W Camera2ClientBase:W > "$OUT/logcat-reelmark.txt" 2>&1 &
+# every Reelmark tag, plus the engine line that gives keys back (#165) and the camera service (#231)
+adb logcat -v time -s Reelmark:V CameraController2:I ClipRecorder:V FramePipeline:V StillWriter:V SelfTest:V LensCatalog:V \
+  AndroidRuntime:E CameraService:W Camera2ClientBase:W > "$OUT/logcat-reelmark.txt" 2>&1 &
 LOGCAT_PID=$!
 trap 'kill $LOGCAT_PID 2>/dev/null' EXIT
 adb shell am start -n $PKG/.CineActivity >/dev/null
@@ -156,16 +158,24 @@ rec() {  # name lens hold_ms [extras...]: one take with the given settings
 }
 
 say "Lens list (one short take per lens)"
-seen=""
+# A lens that gives no result is noted and the list goes on (#232); the list ends at a lens name
+# seen before (an index past the last lens records on the current one) or after two misses in a row.
+seen=""; failed=""; misses=0
 for i in 0 1 2 3 4 5 6 7; do
   rec "lens$i" "$i" 2500
   l=$(grep -o '"lens": *"[^"]*"' "$OUT/rec-lens$i.json" 2>/dev/null | cut -d'"' -f4)
-  [ -z "$l" ] && break
+  if [ -z "$l" ]; then
+    failed="$failed $i"; misses=$((misses + 1))
+    echo "   lens$i: no result" | tee -a "$LOG"
+    [ "$misses" -ge 2 ] && break
+    continue
+  fi
+  misses=0
   case "$seen" in *"|$l|"*) rm -f "$OUT/rec-lens$i".*; rm -f "$OUT/clips/rec-lens$i".*; break;; esac
   seen="$seen|$l|"
 done
 LENSES=$(echo "$seen" | tr -s '|' '\n' | grep -c .)
-echo "   $LENSES lenses" | tee -a "$LOG"
+echo "   $LENSES lenses${failed:+ (no result for lens index$failed)}" | tee -a "$LOG"
 
 say "Codecs and colour on lens 0 (each 4 s)"
 rec h264        0 4000 --es codec h264 --es colour_mode none
@@ -203,7 +213,8 @@ echo ">>> On the phone, in Reelmark, tap the exposure (EV) readout to show its c
 echo ">>>   1. Turn the TORCH on, wait 2 s, turn it off. Does the light go out?"
 echo ">>>   2. Turn AE LOCK on, point at a bright then a dark area, turn AE LOCK off."
 echo ">>>      Does the brightness follow the scene again after unlocking?"
-echo ">>>   3. Settings: turn 'Correct lens distortion' off and on again."
+echo ">>>   3. Switch to the widest lens, point at straight lines (a door frame, shelves), then in"
+echo ">>>      Settings turn 'Correct lens distortion' off and on: do the lines bend when it is off?"
 echo ">>> Type what you saw (for example: torch ok, ae ok) and press Enter:"
 read -r seen_by_hand
 echo "by hand: $seen_by_hand" | tee "$OUT/by-hand.txt"

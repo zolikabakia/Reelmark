@@ -5,8 +5,8 @@ real phone's speed. This page runs Reelmark on your own phone from a Fedora mach
 every result into one file to hand back for the issue list.
 
 What it does on the phone: it installs Reelmark, grants Reelmark's own permissions, and records
-about 25 short test clips and stills with Reelmark's test hooks. It changes no phone setting and
-uses no network on the phone. The clips stay in the phone's Movies/Reelmark and Pictures folders;
+about 30 short test clips and stills with Reelmark's test hooks. It changes no phone setting and
+uses no network on the phone; Reelmark's own settings are put back to its defaults at the end. The clips stay in the phone's Movies/Reelmark and Pictures folders;
 delete them afterwards if you like.
 
 ## 1. Once: set up the phone
@@ -31,7 +31,11 @@ phone's USB mode (in its notification) to **File transfer**, and if it still say
 `sudo systemctl restart systemd-udevd` and `adb kill-server`, then plug in again.
 
 `ffmpeg-free` gives `ffprobe`, which reads each test clip's codec, bit depth and colour tags (HLG
-checks). It is optional; without it the clips are still recorded and reported.
+checks). It is optional; without it the clips are still recorded and reported. Fedora's
+`ffmpeg-free` may not decode HEVC, which the frame grabs of the proxy-look take need: check with
+`ffmpeg -decoders | grep hevc`. If nothing is listed, the full `ffmpeg` from RPM Fusion does it
+(`sudo dnf swap ffmpeg-free ffmpeg --allowerasing` once RPM Fusion is enabled); the run works
+without it, only those two frames are missing.
 
 ## 3. Get the test script
 
@@ -57,6 +61,10 @@ bash tools/phone-test.sh
   every codec, the LUT modes, a take with the look in the proxy only (the clip stays RM Log, the
   proxy carries RM Rich; both files are pulled), stills in every format during takes, a 60 s
   take, and five cold starts.
+- Near the end it asks you to work three controls by hand, because no script can judge them:
+  the torch (on, then off: does the light go out?), AE lock (on, move from a bright to a dark area,
+  off: does the brightness follow again?) and Settings > Correct lens distortion (off and on).
+  Type what you saw, for example `torch ok, ae ok`, and press Enter.
 - If Android asks for anything on the phone during the run, allow it.
 
 At the end it prints something like:
@@ -79,6 +87,7 @@ Send that `.tar.gz` file (or paste where it is if this chat can read it). It hol
 | `clips/rec-proxy-look.proxy.ffprobe.txt`, `clips/rec-proxy-look*.frame.png` | The look-in-proxy take: the proxy's tags, and one frame of the clip (flat log) and of its proxy (with the look), with ffmpeg installed |
 | `coldstart.txt`, `gfxinfo.txt` | Start-up times and frame timing |
 | `logcat-reelmark.txt`, `logcat-full.txt` | The phone's log of the run |
+| `by-hand.txt`, `controls-log.txt` | What you saw with the torch, AE lock and lens correction, and the matching log lines |
 | `run.log` | What the script did |
 
 The log can contain the phone's model and app names, but no photos or files of yours; the test

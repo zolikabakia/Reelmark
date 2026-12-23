@@ -7,8 +7,9 @@
 # Without an APK argument the newest debug APK is downloaded from the GitHub Releases page.
 # Needs: adb (dnf install android-tools), curl; optional: ffprobe (dnf install ffmpeg-free), jq.
 # It only installs Reelmark, grants its permissions and drives its own test hooks; it changes no
-# phone setting. Each run writes into phone-results/<time>/ and makes phone-results/<time>.tar.gz.
-set -u
+# phone setting (Reelmark's own settings are put back to its defaults at the end). Each run writes
+# into phone-results/<time>/ and makes phone-results/<time>.tar.gz.
+set -u -o pipefail
 REPO="${REELMARK_REPO:-zolikabakia/Reelmark}"
 PKG=app.reelmark.camera
 FILES=/sdcard/Android/data/$PKG/files
@@ -27,6 +28,8 @@ if [ "$n" -ne 1 ]; then
   echo "Connect exactly one phone with USB debugging on and accept the 'Allow USB debugging' prompt (see docs/PHONE-TESTING.md)."
   exit 1
 fi
+# every adb call goes to that phone, even if adb also lists offline or unauthorised entries
+export ANDROID_SERIAL="${ANDROID_SERIAL:-$(adb devices | awk 'NR>1 && $2=="device" {print $1; exit}')}"
 
 # ---- 1. the APK -------------------------------------------------------------------------------
 APK="${1:-}"
@@ -39,8 +42,15 @@ if [ -z "$APK" ]; then
   curl -fL -o "$APK" "$url" || exit 1
 fi
 say "Installing $APK"
-adbq install -r -g "$APK" | tee -a "$LOG" || {
-  echo "Install failed. If it says the signatures don't match, uninstall the old Reelmark first: adb uninstall $PKG"; exit 1; }
+# the install's own answer decides (#219): a failed install must never test an older Reelmark
+inst=$(adb install -r -g "$APK" 2>&1); echo "$inst" >> "$LOG"
+case "$inst" in
+  *Success*) echo "   installed";;
+  *) echo "$inst"
+     echo "Install failed. If it says UPDATE_INCOMPATIBLE or signatures don't match, a Reelmark built"
+     echo "elsewhere is installed: uninstall it first with  adb uninstall $PKG  and run this again."
+     exit 1;;
+esac
 for p in CAMERA RECORD_AUDIO ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION READ_MEDIA_VIDEO READ_MEDIA_IMAGES; do
   adb shell pm grant $PKG android.permission.$p >/dev/null 2>&1
 done
@@ -60,6 +70,11 @@ adb shell dumpsys media.codec_list > "$OUT/codecs.txt" 2>&1 || true
 # ---- 3. first start ---------------------------------------------------------------------------
 adb shell am force-stop $PKG
 adb logcat -c
+# Reelmark's log for the whole run, written as it happens (the phone's log buffer is too small to
+# hold 15 minutes); stopped at the end
+adb logcat -v time -s Reelmark:V AndroidRuntime:E CameraService:W Camera2ClientBase:W > "$OUT/logcat-reelmark.txt" 2>&1 &
+LOGCAT_PID=$!
+trap 'kill $LOGCAT_PID 2>/dev/null' EXIT
 adb shell am start -n $PKG/.CineActivity >/dev/null
 echo
 echo ">>> Reelmark is open on the phone. If it shows the permission list, tap the button at the"
@@ -80,9 +95,11 @@ run_wait() {  # name, seconds: wait for $FILES/<name>.json, then pull it
 }
 
 say "Self-test (about 2 minutes: it switches lenses and records)"
+# the self-test writes exactly the name it is given, so give it a new one ending in .json each run (#218)
+st="selftest_$(date +%s)"
 adb shell am force-stop $PKG
-adb shell am start -n $PKG/.CineActivity --es self_test selftest >/dev/null
-run_wait selftest 240
+adb shell am start -n $PKG/.CineActivity --es self_test "$st.json" >/dev/null
+run_wait "$st" 300 && mv "$OUT/$st.json" "$OUT/selftest.json"
 
 # ---- 5. record tests ----------------------------------------------------------------------------
 pull_clip() {  # name: copy the clip a record test made and describe it with ffprobe
@@ -120,12 +137,17 @@ pull_proxy() {  # name: copy the proxy of the take rec-<name> made (Movies/Reelm
   fi
 }
 
+# Every take starts from the same everyday settings, then adds its own (#220): record-test settings
+# stay saved, so without this a 60 fps or vertical take would leak into the takes after it.
+BASE=(--es codec hevc --es colour_mode none --es lut b:rm709 --ez proxy false --ez look_in_proxy true
+      --ez vertical false --ei fps 24 --es still_format jpeg)
+
 rec() {  # name lens hold_ms [extras...]: one take with the given settings
   local name=$1 lens=$2 hold=$3; shift 3
   local run="${name}_$(date +%s)"
   echo "   $name (lens $lens) $*" | tee -a "$LOG"
   adb shell am force-stop $PKG
-  adb shell am start -n $PKG/.CineActivity --es record_test "$run" --ei lens "$lens" --el hold_ms "$hold" "$@" >/dev/null
+  adb shell am start -n $PKG/.CineActivity --es record_test "$run" --ei lens "$lens" --el hold_ms "$hold" "${BASE[@]}" "$@" >/dev/null
   if run_wait "$run" $(( 45 + hold / 1000 )); then
     mv "$OUT/$run.json" "$OUT/rec-$name.json"
     adb pull "$FILES/$run.png" "$OUT/rec-$name.png" >/dev/null 2>&1
@@ -169,12 +191,29 @@ done
 say "Long take (60 s, checks dropped frames and file splitting)"
 rec long60 0 60000 --es codec hevc --es colour_mode none --ez proxy false
 
-# put the settings back to everyday ones
+# ---- 6. controls only a person can work (#221) -------------------------------------------------
+say "Torch, AE lock and lens correction (by hand, about 1 minute)"
 adb shell am force-stop $PKG
-adb shell am start -n $PKG/.CineActivity --es record_test "reset_$(date +%s)" --el hold_ms 500 --es codec hevc --es colour_mode none --ez proxy false --ez vertical false --ei fps 24 --es still_format jpeg >/dev/null
+adb shell am start -n $PKG/.CineActivity --es record_test "manual_$(date +%s)" --el hold_ms 500 "${BASE[@]}" >/dev/null
+sleep 12
+adb shell am force-stop $PKG
+adb shell am start -n $PKG/.CineActivity >/dev/null
+echo
+echo ">>> On the phone, in Reelmark, tap the exposure (EV) readout to show its chips (skip any your phone lacks):"
+echo ">>>   1. Turn the TORCH on, wait 2 s, turn it off. Does the light go out?"
+echo ">>>   2. Turn AE LOCK on, point at a bright then a dark area, turn AE LOCK off."
+echo ">>>      Does the brightness follow the scene again after unlocking?"
+echo ">>>   3. Settings: turn 'Correct lens distortion' off and on again."
+echo ">>> Type what you saw (for example: torch ok, ae ok) and press Enter:"
+read -r seen_by_hand
+echo "by hand: $seen_by_hand" | tee "$OUT/by-hand.txt"
+
+# put Reelmark's settings back to its defaults
+adb shell am force-stop $PKG
+adb shell am start -n $PKG/.CineActivity --es record_test "reset_$(date +%s)" --el hold_ms 500 "${BASE[@]}" >/dev/null
 sleep 15
 
-# ---- 6. speed -----------------------------------------------------------------------------------
+# ---- 7. speed -----------------------------------------------------------------------------------
 say "Cold start, 5 times"
 for i in 1 2 3 4 5; do
   adb shell am force-stop $PKG; sleep 1
@@ -183,9 +222,11 @@ for i in 1 2 3 4 5; do
 done
 adb shell dumpsys gfxinfo $PKG > "$OUT/gfxinfo.txt" 2>&1
 
-# ---- 7. logs and the archive ----------------------------------------------------------------------
-adb logcat -d -s Reelmark:V AndroidRuntime:E CameraService:W Camera2ClientBase:W > "$OUT/logcat-reelmark.txt" 2>&1
+# ---- 8. logs and the archive ----------------------------------------------------------------------
+kill $LOGCAT_PID 2>/dev/null; wait $LOGCAT_PID 2>/dev/null
 adb logcat -d > "$OUT/logcat-full.txt" 2>&1
+# the lines the real-phone checks look for (#165 keys given back, #3 lens correction)
+grep -E "given back|request keys|distortion|aeLock|flash" "$OUT/logcat-reelmark.txt" > "$OUT/controls-log.txt" 2>/dev/null || true
 adb shell am force-stop $PKG
 # the clips can be big: keep their ffprobe text and drop the video unless REELMARK_KEEP_CLIPS=1
 if [ "${REELMARK_KEEP_CLIPS:-0}" != "1" ]; then rm -f "$OUT"/clips/*.mp4; fi

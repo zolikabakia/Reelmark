@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(28).md](ISSUES(28).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(33).md](ISSUES(33).md); the rules for
 both lists are there.
 
 
@@ -191,3 +191,8 @@ both lists are there.
 | 200 | Colour | A LUT that failed to load stays 'can't be read' after a file of that name is imported (Low) | 2026-12-23 | 2026-12-23 | Cycle 8: importStream reports the new id and onLutPicked calls colour.forget; re-tap retries; Cycle7Test.anImportedFileReplacesAFailedLoadOfItsName fails without it; dated refused-then-import-then-record run. |
 | 201 | Camera | A camera error while the app gives a dropped key back crashes the app with a NullPointerException (Low) | 2026-12-23 | 2026-12-23 | Cycle 8: local camera read and no-session return in reapplyReelmarkSettings; the error_drop run crashed with the old guard (NPE) and passes now. The added reopen's gaps: #208, #209. |
 | 203 | Tests | #165's emulator runs can't fail without the fix (Low) | 2026-12-23 | 2026-12-23 | Cycle 8: Front W 27mm template NR 1 vs app 0: the request logs 1 with the restore and 0 with it removed (request level, as the row says). |
+| 206 | Recording | Any HLG prepare failure is taken as the GPU refusing its surface and turns HLG off until the app is killed (Low) | 2026-12-23 | 2026-12-23 | Cycle 9: hlgTargetRefused is set only when addTarget(hlg) returns null with the pipeline OK after prepare() succeeded; the dated hlg_prepare_fail run shows no refusal line and HLG chosen again (old catch-all would have turned HLG off). |
+| 207 | Camera | Tapping back to the lens that is opening doesn't cancel a waiting tap, so the camera ends on the other lens (Low) | 2026-12-23 | 2026-12-23 | Cycle 9: selectLens calls LensTaps.select, which clears the waiting tap on a tap of the current lens; the unit test covers the real path and fails reverted; the F1, F2, F1 emulator run ends on F1 for session, keys and saved lens. |
+| 208 | Camera | The camera-error reopen can loop without end, and it now hides #133's fallback for a larger stream (Low) | 2026-12-23 | 2026-12-23 | Cycle 9: CameraRecovery resets the count only after 5 s healthy and checks the larger stream first; theCameraIsReopenedTwiceThenGivenUp and aLargerStreamFallsBackFirst discriminate; dated error_loop run (two tries, then gives up). |
+| 209 | Camera | A reopen whose camera fails to open is silent: no second try, no message, and the picture stays frozen under 'opening it again' (Low) | 2026-12-23 | 2026-12-23 | Cycle 9: watchReopen counts a camera that couldn't be opened as a try; aReopenThatCantOpenTheCameraCountsAsATry; dated error_drop + fail_reopen run (try 1, try 2, final message; before only try 1). |
+| 211 | Camera | A lens tap while the old camera is still closing changes the app's lens but not the camera (Medium) | 2026-12-23 | 2026-12-23 | Cycle 9: Preview.isCameraBusy() covers opening and closing and is used by selectLens, settleAfterSetup and watchReopen; dated tap run differs with and without the fix. |

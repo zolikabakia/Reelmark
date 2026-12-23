@@ -54,7 +54,7 @@ The app needs Android 11 (API 30) or newer.
 ## Tests and checks
 
 ```
-gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 184): clip notes (incl. the move out of the
+gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 201): clip notes (incl. the move out of the
                             settings file and one save per burst), presets and lens limits, frame
                             watch, audio meter (incl. who releases the microphone), orientation,
                             lens rules (frame rates, correction, listing, LEGACY stream cap),
@@ -73,7 +73,14 @@ gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 184): clip notes (i
                             8-bit fallback, frame rate while reopening, the landscape record
                             slots, orientation lock, back steps, tap and long press, the level,
                             resolution names, the stills queue, the screen's look, looks, picture
-                            styles and shipped presets
+                            styles and shipped presets; 0.5.0 (Release050Test): the Photo mode's
+                            picture size and shape crops, brackets of 3-7 frames, HDR fusion (and
+                            no halo), the DNG writer's tags, levels, matrices and orientation,
+                            Photo and Video keeping their own settings, the tab bar and tools by
+                            mode, the photo presets, direct (straight from the camera) takes,
+                            slow motion and timelapse rates, A/P/M/C1/C2, volume keys, back
+                            twice, the size line and the bits-per-pixel bitrate, the new tap and
+                            long-press actions
 gradlew lintDebug           lint; fails the build on any new error, and a call newer than
                             Android 11 (NewApi) is always one. Release builds run it too.
 ```
@@ -150,12 +157,25 @@ too), `start`, `stop`, `top`, `sh`. `tools/step.py` does one tap + screenshot + 
 `tools/options.py` opens each row of a settings list; `tools/crop.py` stacks the same region of
 several screenshots for comparison. Screenshots are full device resolution (2160x3840).
 
+- `tools/phototest.py <name> [out] [am extras]` (0.5.0): starts Reelmark in the Photo mode with
+  `--es photo_test <name>`, presses the shutter once the camera is ready (a long exposure that
+  runs until pressed again, or an interval run, is stopped after `--el hold_ms`), waits for every
+  picture to be saved, and fetches the summary (drive, format, shape, pictures saved, press to
+  capture and to picture, the picture size, stacked frames). Its extras: `--es photo_format
+  jpeg|raw|raw_jpeg|heic|avif|png|webp|jxl`, `--es photo_drive single|burst|bracket|hdr|interval|long`,
+  `--es photo_aspect 4:3|16:9|1:1|3:2|2.39:1`, `--ei photo_timer S`, `--ei burst_n N`, `--ei bracket_n N`,
+  `--ei hdr_n N`, `--ez hdr_keep true`, `--ei interval_s S`, `--ei interval_n N`, `--es long_kind
+  light|water|bulb`, `--ei long_s S`, `--ei lens N` / `--ez main_lens true`. `build/r16_photo.py` runs
+  the set used for 0.5.0.
 - `tools/rectest.py <name> [lens] [out] [am extras]`: starts Reelmark with `--es record_test
   <name>` (optionally `--es clip_shape auto|landscape|vertical` (0.4.0: the clip's shape; `--ez
   vertical true` still means always vertical), `--es resolution 2160|1080|720` (0.4.0: the size by
   its short side, where the lens has it), `--ei lens N` or `--ez main_lens true` (the main back lens, role W or nearest
   26 mm, whatever its index on the phone, #240), `--ez vertical true`, `--ez proxy true`, `--ez look_in_proxy true|false` (#212), `--ez flip true`,
-  `--ez mirror false`, `--ei fps N`, `--es audio_src none|camcorder|mic|unprocessed`,
+  `--ez mirror false`, `--ei fps N`, `--es audio_src auto|none|camcorder|mic|unprocessed|voice`,
+  `--es capture_mode video` (0.5.0: any launch can start in `photo` or `video`), `--es lapse_s 0.5`
+  (0.5.0: a timelapse, seconds between frames), `--ez direct true` (0.5.0: the take straight
+  from the camera to the encoder whatever the codec, #261's path on the emulator),
   `--el hold_ms N` (take length, default 2500)), records,
   then fetches a still from the clip and a summary (size, press-to-start, press-to-first-frame,
   the state half way, at the end and after the stop, roll-over parts, frames). Each run has its

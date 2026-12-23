@@ -316,7 +316,7 @@ internal class SelfTest(private val a: CineActivity, private val path: String) {
                 pl.setColour(ColourPlan.Convert.NONE, identity, interp)
                 // the same frame without and with the identity LUT, in one GL task: the difference is
                 // the LUT's own precision, not the live picture's change between two grabs (A5: on
-                // the test phone's Mali GPU two grabs of a dark, noisy picture differed by about 3-4)
+                // the test phone's GPU two grabs of a dark, noisy picture differed by about 3-4)
                 val pair = pl.grabPairForTest(w, h, tex)
                 val before = pair?.first
                 val same = pair?.second

@@ -38,7 +38,10 @@
     </issue>
     <!-- The engine uses the platform's android.media.ExifInterface instead of AndroidX's
          (a Reelmark change): Reelmark ships no AndroidX runtime libraries. -->
+    <!-- ...and so does the Photo mode (0.5.0), which only reads the orientation of the camera's
+         own JPEG, a tag the platform class (Android 11+) reads correctly. -->
     <issue id="ExifInterface">
         <ignore path="src/main/java/net/sourceforge/opencamera/cameracontroller/Camera2Settings.java" />
+        <ignore path="src/main/kotlin/app/reelmark/camera/PhotoSaver.kt" />
     </issue>
 </lint>

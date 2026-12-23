@@ -62,6 +62,15 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             val proxy: Boolean = false,
             val cameraId: String = "",
             val chosen: Formats.VideoCodec? = null,
+            /** Straight from the camera into the encoder's surface, no GPU pipeline (#261, #162). */
+            val direct: Boolean = false,
+            /** A direct take's orientation tag (the camera's frame isn't turned by the GPU). */
+            val rotation: Int = 0,
+            /** Frames a second the camera delivers when not [fps]: slow motion (more) or a
+             *  timelapse (fewer); 0 = [fps]. */
+            val captureRate: Double = 0.0,
+            /** The lens gives HLG10 (Android 13+): a direct HLG take asks the camera for it. */
+            val hlgCamera: Boolean = false,
     ) {
         /** The same recording settings (the microphone by its id; [chosen] is the recorder's; the
          *  audio bitrate follows the camera profile and is not compared, as before). */
@@ -70,8 +79,14 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         private fun key() = copy(mic = null, chosen = null, audioBitrate = 0)
 
         override fun toString() = "${width}x$height@$fps " + (chosen ?: codec).title + " " + bitrate / 1000 + "kb/s" +
-                (if (audio) " audio ${channels}ch ${sampleRate}Hz" else " no audio") + if (proxy) " +proxy" else ""
+                (if (audio) " audio ${channels}ch ${sampleRate}Hz" else " no audio") + (if (proxy) " +proxy" else "") +
+                (if (direct) " direct (turn $rotation)" else "") +
+                (if (captureRate > 0 && kotlin.math.abs(captureRate - fps) > 0.01) " captured at %.2f fps".format(java.util.Locale.US, captureRate) else "")
     }
+
+    /** Turns the camera's feed into a direct take's surface on or off (set by the screen; true
+     *  when it was changed). Called on the recorder thread. */
+    @Volatile var directFeed: ((Boolean) -> Boolean)? = null
 
     /** What the screen hears. Every call arrives on the UI thread except onFirstFrame. The state
      *  calls are exact (#78): a start ends in onStarted or onStartFailed, a stop in onStopped, or
@@ -101,6 +116,10 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         /** What a clip can really be recorded as has changed (the GPU refused HLG): the screen
          *  sets the camera and the pipeline up for it again before the next clip (#205). */
         fun onRecordedCodecChanged() {}
+
+        /** A direct take is prepared: the camera's session must carry [surface] (the encoder's
+         *  own) before the press (#261). */
+        fun onDirectSurface(surface: android.view.Surface) {}
     }
 
     /** One prepared recording: file + recorder + pipeline target. */
@@ -109,6 +128,8 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         var uri: Uri? = null
         var pfd: ParcelFileDescriptor? = null
         var target: FramePipeline.Target? = null
+        /** A direct take's encoder surface, as handed to the camera (#261). */
+        var surface: android.view.Surface? = null
         // roll-over (#82)
         var part = 1
         var nextUri: Uri? = null
@@ -239,6 +260,10 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             val s = ready
             ready = null
             val mr = s?.mr
+            if (s != null && mr != null && s.spec.direct) {
+                startDirect(s, mr, pressUptime, clipName)
+                return@post
+            }
             val target = s?.target
             if (s == null || mr == null || target == null) {
                 ui.post { listener.onStartFailed("The recorder isn't ready") }
@@ -292,6 +317,37 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         }
     }
 
+    /** A direct take (#261, #162): the encoder starts, then the camera starts feeding its surface
+     *  (one change of the repeating request; the session already carries it). */
+    private fun startDirect(s: Slot, mr: MediaRecorder, pressUptime: Long, clipName: String) {
+        try {
+            check(!testFailStart) { "start failure requested for a test" }
+            // the session must carry this take's own surface (rebuilt when it was prepared)
+            check(s.surface != null && net.sourceforge.opencamera.cameracontroller.CameraController2.last_session_extra === s.surface) {
+                "the camera session hasn't taken this take's surface yet"
+            }
+            mr.start()
+            val fed = directFeed?.invoke(true) == true
+            check(fed) { "the camera session doesn't carry this take's surface" }
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "direct start failed", e)
+            directFeed?.invoke(false)
+            discard(s)
+            ui.post { listener.onStartFailed("Recording could not start") }
+            wanted?.let { ready = build(it) }
+            return
+        }
+        s.uri?.let { s.parts += it }
+        startedWithProxy = false
+        recording = s
+        isRecording = true
+        startUptime = SystemClock.uptimeMillis()
+        pendingName = clipName
+        val ms = startUptime - pressUptime
+        Log.i(TAG, "direct take started ${s.spec}")
+        ui.post { listener.onStarted(ms) }
+    }
+
     fun stop() {
         h.post { finish(null) }
     }
@@ -309,7 +365,10 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         val dur = SystemClock.uptimeMillis() - startUptime
         s.target?.active = false
         s.ptarget?.active = false
-        var ok = (s.target?.frames ?: 0) > 0
+        // a direct take: the camera stops feeding the encoder first; its frames aren't counted
+        // here, so a take of a few frames' length or more counts as having some
+        if (s.spec.direct) directFeed?.invoke(false)
+        var ok = if (s.spec.direct) dur >= 250 else (s.target?.frames ?: 0) > 0
         // A take that got no frame (a stop right after the start) is not kept, and stopping its
         // recorders fails only after about a second each: tell the screen now, not after that, so
         // a double press is over at once also with the proxy on (#31)
@@ -501,9 +560,14 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         // pipeline's real surfaces count: 10-bit codecs need 10-bit ones (#187)
         // once the GPU has refused an HLG surface, HLG isn't tried again in this run (#187)
         val forceHlg = (FramePipeline.hlgRefusedForTest || forceHlgForTest) && !hlgSurfaceRefused   // test hooks (#187, #206)
+        // a direct take has no GL surface between the camera and the encoder: only the encoders
+        // and the lens decide (10-bit and HLG allowed, falling back to HEVC 8-bit and H.264, #261)
         val chosen = forced
-                ?: (if (forceHlg) Formats.VideoCodec.HDR_HLG else null)
-                ?: codecFor(wantedSpec, pipeline.hlgSurfaces && !hlgSurfaceRefused, pipeline.surfaces10)
+                ?: (if (forceHlg && !wantedSpec.direct) Formats.VideoCodec.HDR_HLG else null)
+                ?: if (wantedSpec.direct) Formats.choose(wantedSpec.codec, encoderList(), Build.VERSION.SDK_INT, wantedSpec.width, wantedSpec.height,
+                        wantedSpec.fps, wantedSpec.codec == Formats.VideoCodec.HDR_HLG && wantedSpec.hlgCamera && hlgProfile(wantedSpec.cameraId) != null,
+                        true, true, pipelineTenBit = false)
+                else codecFor(wantedSpec, pipeline.hlgSurfaces && !hlgSurfaceRefused, pipeline.surfaces10)
         val size = "${wantedSpec.width}x${wantedSpec.height} at ${wantedSpec.fps} fps"
         if (chosen == null) {
             // nothing takes this size and rate on these surfaces: say why, naming the codec, never a
@@ -536,6 +600,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         // only an HLG-tagged target the GPU refuses, with the recorder prepared and the pipeline
         // working, turns HLG off for this run; any other failure tries HLG again next time (#206)
         var hlgTargetRefused = false
+        if (spec.direct) return buildDirect(s, t0)
         try {
             check(pipeline.isOk) { "no video pipeline" }
             val u = insertPending("RM_next_" + System.currentTimeMillis() + ".mp4", FOLDER)
@@ -608,6 +673,34 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             }
         }
         Log.i(TAG, "prepared $spec in ${SystemClock.uptimeMillis() - t0} ms, part limit ${s.limit / 1000} KB")
+        return s
+    }
+
+    /** A direct take's recorder: its own surface goes to the camera's session (no pipeline target,
+     *  no proxy); the screen rebuilds the session with it while nothing records (#261). */
+    private fun buildDirect(s: Slot, t0: Long): Slot? {
+        val spec = s.spec
+        try {
+            val u = insertPending("RM_next_" + System.currentTimeMillis() + ".mp4", FOLDER)
+            s.uri = u
+            val pfd = context.contentResolver.openFileDescriptor(u, "rw") ?: error("no file for the clip")
+            s.pfd = pfd
+            val mr = recorder(spec, false, pfd, null, s.limit)
+            mr.setOrientationHint(((spec.rotation % 360) + 360) % 360)
+            s.mr = mr
+            mr.prepare()
+            val surface = mr.surface
+            s.surface = surface
+            ui.post { listener.onDirectSurface(surface) }
+        } catch (e: Exception) {
+            Log.e(TAG, "direct prepare failed: $spec", e)
+            discard(s)
+            ui.post { listener.onWarning("The recorder could not be prepared") }
+            return null
+        }
+        if (spec.proxy && warnedFallbacks.add("proxy/direct"))
+            ui.post { listener.onWarning("No proxy with clips straight from the camera") }
+        Log.i(TAG, "prepared direct $spec in ${SystemClock.uptimeMillis() - t0} ms, part limit ${s.limit / 1000} KB")
         return s
     }
 
@@ -719,7 +812,8 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             mr.setOnErrorListener { _, what, _ -> h.post { finish("Recording stopped: the recorder reported an error ($what)") } }
         }
         mr.setVideoFrameRate(spec.fps)
-        mr.setCaptureRate(spec.fps.toDouble())
+        // slow motion: more frames captured than played; a timelapse: fewer (#162, timelapse video)
+        mr.setCaptureRate(if (spec.captureRate > 0) spec.captureRate else spec.fps.toDouble())
         if (audio) {
             mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
             mr.setAudioChannels(spec.channels)

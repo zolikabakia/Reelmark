@@ -34,6 +34,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.os.Build
+import app.reelmark.camera.colour.ColourPlan
 import app.reelmark.camera.colour.LutLibrary
 import app.reelmark.camera.rec.ClipRecorder
 import app.reelmark.camera.rec.Formats
@@ -93,8 +94,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     internal lateinit var recorder: ClipRecorder
     internal lateinit var colour: ColourController
     internal val stills = Stills(this)
+    /** The Photo mode (#273). */
+    internal val photo = PhotoMode(this)
 
     internal fun pipelineOrNull(): FramePipeline? = if (::pipeline.isInitialized) pipeline else null
+
+    /** Whether the camera session feeds this screen's pipeline (a long exposure needs it). */
+    internal fun sessionFeedsPipeline() = ::pipeline.isInitialized && sessionUsesPipeline()
 
     internal fun cameraControllerOrNull() = if (::preview.isInitialized) preview.cameraController else null
 
@@ -122,6 +128,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** The camera may use this screen's pipeline surface only while the screen is in front: an
      *  old screen closing after a quick relaunch must not leave its surface to the new one (#77). */
     private fun publishPipelineSurface() {
+        // the Photo mode's still sessions take the camera's still and RAW streams instead (#273):
+        // the engine builds a session with its JPEG reader only when no pipeline surface is given
+        if (!photo.wantsVideoSession()) {
+            withdrawPipelineSurface()
+            return
+        }
+        // a direct take's own surface stays the session's extra output (#261)
+        if (directNow) return
         if (pipeline.isOk) {
             CameraController2.extra_video_surface = pipeline.inputSurface
             Log.i(TAG, "pipeline surface " + Integer.toHexString(System.identityHashCode(pipeline.inputSurface)) + " published")
@@ -176,6 +190,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private var screenshotPath: String? = null
     private var selfTestPath: String? = null
     private var recordTestPath: String? = null
+    private var photoTestPath: String? = null
     internal var testHoldMs = 2500L
     internal var testDoublePress = false
     internal var testProxyOnAtPress = false
@@ -243,7 +258,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 if (::colour.isInitialized)
                     colour.refresh()   // the colour pipeline's state reaches the GL thread now
                 // the camera was quicker: its session doesn't use this pipeline, so build it once more
-                if (::preview.isInitialized && preview.cameraController != null && !sessionUsesPipeline()) {
+                if (::preview.isInitialized && preview.cameraController != null && !sessionUsesPipeline() && photo.wantsVideoSession() && !directTake()) {
                     Log.i(TAG, "recording pipeline ready after the camera; rebuilding the session")
                     // the rebuilt session's set-up starts a waiting test (#235); if no rebuild is
                     // allowed any more, it starts now
@@ -255,6 +270,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             }
         }
         recorder = ClipRecorder(this, pipeline, recListener, ui)
+        // a direct take: the camera feeds its encoder's surface only while it records (#261)
+        recorder.directFeed = { on -> (cameraControllerOrNull() as? CameraController2)?.setExtraSurfaceLive(on) == true }
 
         lenses = LensCatalog(this)
         // the stored lens; none stored (a fresh install): the main back lens; stored but not found:
@@ -471,7 +488,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // A test name runs once: Recents can replay the launch that started a test without any
         // flag saying so (under 'Don't keep activities', #137), so a name already run is ignored.
         // rectest.py and the launcher give every run a new name.
-        val testName = intent?.run { getStringExtra("record_test") ?: getStringExtra("self_test") ?: getStringExtra("screenshot") }
+        val testName = intent?.run { getStringExtra("record_test") ?: getStringExtra("self_test") ?: getStringExtra("photo_test") ?: getStringExtra("screenshot") }
         val replay = testName != null && !firstRunOf(testName)
         if (replay)
             Log.i(TAG, "test '$testName' already ran: this launch is a replay, ignored")
@@ -504,6 +521,20 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         screenshotPath = plainName(intent.getStringExtra("screenshot"))
         selfTestPath = plainName(intent.getStringExtra("self_test"))
         recordTestPath = plainName(intent.getStringExtra("record_test"))
+        photoTestPath = plainName(intent.getStringExtra("photo_test"))
+        // any test: the mode to start in (photo | video), and the Photo mode's settings (#273)
+        intent.getStringExtra("capture_mode")?.let { ModeSettings.switchTo(ModeSettings.Mode.of(it)) }
+        if (photoTestPath != null) with(intent) {
+            ModeSettings.switchTo(ModeSettings.Mode.PHOTO)
+            getStringExtra("photo_format")?.let { Prefs.put(Prefs.PHOTO_FORMAT, PhotoRules.Format.of(it).key) }
+            getStringExtra("photo_drive")?.let { Prefs.put(Prefs.PHOTO_DRIVE, PhotoRules.Drive.of(it).key) }
+            getStringExtra("photo_aspect")?.let { Prefs.put(Prefs.PHOTO_ASPECT, PhotoRules.Aspect.of(it).key) }
+            getStringExtra("long_kind")?.let { Prefs.put(Prefs.LONG_KIND, PhotoRules.LongKind.of(it).key) }
+            for (k in listOf(Prefs.PHOTO_TIMER, Prefs.BURST_N, Prefs.BRACKET_N, Prefs.HDR_N, Prefs.INTERVAL_S, Prefs.INTERVAL_N, Prefs.LONG_S))
+                if (hasExtra(k)) Prefs.put(k, getIntExtra(k, Prefs.intDefault(k)))
+            if (hasExtra("hdr_keep")) Prefs.put(Prefs.HDR_KEEP, getBooleanExtra("hdr_keep", false))
+            testHoldMs = getLongExtra("hold_ms", 3000)
+        }
         testLens = intent.getIntExtra("lens", -1)
         // the main back lens, whatever its index on this phone (#240): resolved once the lenses are read
         testMainLens = intent.getBooleanExtra("main_lens", false)
@@ -546,6 +577,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             FramePipeline.badShaderForTest = getBooleanExtra("bad_shader", false)
             FramePipeline.delayForTestMs = getLongExtra("gl_delay_ms", 0)
             CameraController2.test_no_extra = getBooleanExtra("no_surface", false)
+            // every take straight from the camera, whatever the codec (#261's path on the emulator)
+            directForTest = getBooleanExtra("direct", false)
+            // a timelapse: seconds between frames (timelapse video)
+            getStringExtra("lapse_s")?.let { Prefs.put(Prefs.LAPSE_S, it) }
             // record test only: optional settings for the test run (they stay saved)
             // the old extra: true = always vertical; false = the default (follow the phone)
             if (hasExtra("vertical")) Prefs.put(Prefs.CLIP_SHAPE, if (getBooleanExtra("vertical", false)) "vertical" else "auto")
@@ -602,21 +637,21 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         meters = Hud.Meters(this)
         storage = Hud.Storage(this)
         record = Hud.RecordButton(this)
-        record.setOnClickListener { toggleRecording() }
+        record.setOnClickListener { pressMain() }
         root.addView(histogram)
         root.addView(meters)
         root.addView(storage)
 
         readouts = Hud.ReadoutStrip(this)
         readoutsRight = Hud.ReadoutStrip(this)
-        readouts.setOnItem { _, i -> panel.toggleCell(i) }
+        readouts.setOnItem { _, i -> if (photo.on && i == C_FPS) panel.toggleTool(T_EV) else panel.toggleCell(i) }
         readoutsRight.setOnItem { _, i -> panel.toggleCell(C_ISO + i) }
         root.addView(readouts)
         root.addView(readoutsRight)
 
         tools = Hud.IconBar(this)
         tools.setOnItem { _, i ->
-            val t = if (landscape) TOOL_ORDER_LANDSCAPE[i] else i
+            val t = toolOrder().getOrElse(i) { -1 }
             if (t >= 0)
                 onToolTapped(t)
         }
@@ -627,8 +662,19 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         root.addView(panel.view())
 
         tabs = Hud.TabBar(this)
-        tabs.setOnItem { _, i -> showTab(i) }
+        // Photo | Video | Media | Settings: the first two are the camera in each mode (#273)
+        tabs.setOnItem { _, i ->
+            val t = barTab(i)
+            barMode(i)?.let { m ->
+                if (tab != TAB_CAMERA) showTab(TAB_CAMERA)
+                setMode(m)
+                tabs.setCurrent(tabBar(tab, photo.on))
+                return@setOnItem
+            }
+            showTab(t)
+        }
         root.addView(tabs)
+        tabs.setCurrent(tabBar(TAB_CAMERA, photo.on))
 
         toast = label(14f)
         toast.setBackgroundColor(0xE0201E1C.toInt())
@@ -648,8 +694,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private fun applyOrientation() {
         val l = landscape
         // upright with a vertical picture, the readouts and tools lie over the picture, as in landscape
-        val over = l || clipVertical()
-        shapeShown = clipVertical()
+        val over = l || frameVertical()
+        shapeShown = frameVertical()
         readouts.setOverlay(over)
         readoutsRight.setOverlay(l)
         readoutsRight.visibility = if (l) View.VISIBLE else View.GONE
@@ -658,12 +704,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         storage.setCard(!over)
         tools.setVertical(l)
         tools.setOverlay(over && !l)
-        if (l) {
-            tools.setIcons(TOOL_ORDER_LANDSCAPE.map { TOOL_ICONS.getOrElse(it) { 0 } }.toIntArray(),
-                    TOOL_ORDER_LANDSCAPE.map { TOOL_NAMES.getOrElse(it) { "" } }.toTypedArray())
-        } else {
-            tools.setIcons(TOOL_ORDER.map { TOOL_ICONS[it] }.toIntArray(), TOOL_ORDER.map { TOOL_NAMES[it] }.toTypedArray())
-        }
+        val order = toolOrder()
+        tools.setIcons(order.map { TOOL_ICONS.getOrElse(it) { 0 } }.toIntArray(), order.map { TOOL_NAMES.getOrElse(it) { "" } }.toTypedArray())
         timecode.setTextScale(if (l) 0.82f else 1f)
         tabs.setVertical(l)
         resBadge.visibility = if (l) View.VISIBLE else View.GONE
@@ -893,28 +935,101 @@ class CineActivity : Activity(), CineAppInterface.Listener {
      *  Android onBackPressed may never be called (the real-phone run: back did nothing). */
     private val backCallback by lazy {
         android.window.OnBackInvokedCallback {
-            if (!backOnce()) moveTaskToBack(true)   // leave the app, as Android does for a root screen
+            if (!backOnce() && leaveOnBack()) moveTaskToBack(true)   // leave the app, as Android does for a root screen
         }
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (!backOnce()) @Suppress("DEPRECATION") super.onBackPressed()
+        if (!backOnce() && leaveOnBack()) @Suppress("DEPRECATION") super.onBackPressed()
     }
 
-    private fun isVolumeRecord(keyCode: Int) = (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) &&
-            Prefs.bool(Prefs.VOLUME_RECORD) && tab == TAB_CAMERA
+    /** When the last back left nothing to close (uptime ms; 0 = not lately). */
+    private var lastLeaveBack = 0L
+
+    /** With 'Back twice to leave' (0.5.0) the first back on the bare camera screen only says so. */
+    private fun leaveOnBack(): Boolean {
+        val now = SystemClock.uptimeMillis()
+        if (!Prefs.bool(Prefs.BACK_TWICE) || ControlRules.backLeaves(lastLeaveBack, now)) {
+            lastLeaveBack = 0
+            Log.i(TAG, "back: leaving")
+            return true
+        }
+        lastLeaveBack = now
+        Log.i(TAG, "back: once more to leave")
+        showToast("Back again to leave Reelmark")
+        return false
+    }
+
+    private fun isVolume(keyCode: Int) = keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+
+    /** What the volume keys do now (0.5.0): only on the camera screen; elsewhere the phone's volume. */
+    private fun volumeAction() = if (tab == TAB_CAMERA) ControlRules.Volume.of(Prefs.str(Prefs.VOLUME_ACTION)) else ControlRules.Volume.SYSTEM
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (isVolumeRecord(keyCode) || keyCode == KeyEvent.KEYCODE_CAMERA || keyCode == KeyEvent.KEYCODE_MEDIA_RECORD) {
+        if (keyCode == KeyEvent.KEYCODE_CAMERA || keyCode == KeyEvent.KEYCODE_MEDIA_RECORD) {
             if (event.repeatCount == 0)
-                toggleRecording()
+                pressMain()
+            return true
+        }
+        if (isVolume(keyCode)) {
+            val act = volumeAction()
+            val dir = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) 1 else -1
+            when (act) {
+                ControlRules.Volume.SYSTEM -> return super.onKeyDown(keyCode, event)
+                ControlRules.Volume.OFF -> Unit
+                ControlRules.Volume.SHUTTER -> if (event.repeatCount == 0) pressMain()
+                else -> volumeStep(act, dir)
+            }
             return true
         }
         return super.onKeyDown(keyCode, event)
     }
 
-    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean = isVolumeRecord(keyCode) || super.onKeyUp(keyCode, event)
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+            (isVolume(keyCode) && volumeAction() != ControlRules.Volume.SYSTEM) || super.onKeyUp(keyCode, event)
+
+    /** A volume key's step of zoom, exposure compensation, ISO or focus (held: repeated). */
+    private fun volumeStep(act: ControlRules.Volume, dir: Int) {
+        if (preview.cameraController == null) return
+        when (act) {
+            ControlRules.Volume.ZOOM -> if (preview.supportsZoom()) {
+                val z = (preview.cameraController.zoom + dir).coerceIn(0, preview.maxZoom)
+                Prefs.put(Prefs.ZOOM, z)
+                preview.zoomTo(z, false, false)
+                showToast(String.format(Locale.US, "Zoom %.1fx", preview.getZoomRatio(z)))
+            }
+            ControlRules.Volume.EXPOSURE -> if (preview.supportsExposures() && autoExposure()) {
+                val ev = (Prefs.integer(Prefs.EV) + dir).coerceIn(preview.minimumExposure, preview.maximumExposure)
+                Prefs.put(Prefs.EV, ev)
+                preview.setExposure(ev)
+                showToast(String.format(Locale.US, "Exposure %+.1f", ev * preview.exposureStep))
+            }
+            ControlRules.Volume.ISO -> {
+                val cc = preview.cameraController
+                val now = if (Prefs.bool(Prefs.ISO_AUTO) && cc.captureResultHasIso()) cc.captureResultIso() else Prefs.integer(Prefs.ISO)
+                val iso = clampIso(ControlRules.step(ControlPanel.ISO_STOPS, now, dir))
+                // a manual ISO is a manual exposure: the shutter stays where it is now
+                if (Prefs.bool(Prefs.SHUTTER_AUTO) && cc.captureResultHasExposureTime())
+                    Prefs.put(Prefs.EXPOSURE_NS, clampExposure(cc.captureResultExposureTime()))
+                Prefs.edit().putBoolean(Prefs.ISO_AUTO, false).putBoolean(Prefs.SHUTTER_AUTO, false).putInt(Prefs.ISO, iso).apply()
+                panel.applyExposureMode()
+                showToast("ISO $iso")
+            }
+            ControlRules.Volume.FOCUS -> {
+                val far = preview.minimumFocusDistance
+                if (far <= 0f) return
+                val cc = preview.cameraController
+                val now = if (Prefs.bool(Prefs.FOCUS_AUTO) && cc.captureResultHasFocusDistance()) cc.captureResultFocusDistance() else Prefs.flt(Prefs.FOCUS_DIST)
+                val d = (now + dir * far / 20f).coerceIn(0f, far)
+                Prefs.edit().putBoolean(Prefs.FOCUS_AUTO, false).putFloat(Prefs.FOCUS_DIST, d).apply()
+                panel.applyFocus()
+                showToast(if (d <= 0.001f) "Focus ∞" else String.format(Locale.US, "Focus %.2f m", 1f / d))
+            }
+            else -> Unit
+        }
+        refreshAll()
+    }
 
     // ------------------------------------------------------------------------------------------
     // tabs
@@ -927,7 +1042,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             return
         }
         tab = t
-        tabs.setCurrent(t)
+        tabs.setCurrent(tabBar(t, photo.on))
         // Back on the camera: a reopen asked for from another tab (Reset, a preset, a resolution
         // change in Settings) closed the camera but couldn't open it while the preview was hidden
         // (the engine skips opening a background preview), so open it now
@@ -1008,10 +1123,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     internal fun refreshTools() {
         if (!::tools.isInitialized || !::panel.isInitialized)
             return
-        val order = if (landscape) TOOL_ORDER_LANDSCAPE else TOOL_ORDER
+        val order = toolOrder()
         order.forEachIndexed { i, t ->
             if (t < 0) return@forEachIndexed
-            val sel = panel.openTool() == t || (t == T_TOOLS && anyMonitorToolOn()) || (t == T_LUT && colour.plan.active)
+            val sel = panel.openTool() == t || (t == T_TOOLS && anyMonitorToolOn()) || (t == T_LUT && colour.plan.active) ||
+                    (t == T_TIMER && Prefs.integer(Prefs.PHOTO_TIMER) > 0) || (t == T_DRIVE && photo.drive() != PhotoRules.Drive.SINGLE)
             val auto = when (t) {
                 T_EV -> autoExposure()
                 T_FOCUS -> Prefs.bool(Prefs.FOCUS_AUTO)
@@ -1022,6 +1138,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     }
 
     private fun anyMonitorToolOn() = ControlPanel.TOOL_KEYS.any { Prefs.bool(it) }
+
+    /** The tools shown, by mode and orientation (#273). */
+    private fun toolOrder(): IntArray = toolOrderFor(photo.on, landscape)
 
     internal fun autoExposure() = Prefs.bool(Prefs.SHUTTER_AUTO) && Prefs.bool(Prefs.ISO_AUTO)
 
@@ -1138,7 +1257,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         var hi = currentLens?.expMax ?: 100_000_000L
         if (cameraOpen() && preview.supportsExposureTime())
             hi = minOf(hi, preview.maximumExposureTime)
-        hi = minOf(hi, 1_000_000_000L / maxOf(1, Prefs.integer(Prefs.FPS)))
+        // photos may expose as long as the lens allows (#273); clips and stacked long exposures
+        // not longer than a frame
+        if (photo.wantsVideoSession())
+            hi = minOf(hi, 1_000_000_000L / maxOf(1, Prefs.integer(Prefs.FPS)))
         return maxOf(hi, expMin())
     }
 
@@ -1184,8 +1306,18 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
         cells[C_LENS].value = if (l != null) "${l.equivMm}mm" else "--"
         cells[C_LENS].enabled = !rec
-        cells[C_FPS].value = fps.toString()
-        cells[C_FPS].enabled = !rec
+        if (photo.on) {
+            // photos have no frame rate: the cell shows exposure compensation (#273)
+            val step = if (::preview.isInitialized && cc != null && preview.supportsExposures()) preview.exposureStep else 1f / 3f
+            val ev = Prefs.integer(Prefs.EV) * step
+            cells[C_FPS].label = "EV"
+            cells[C_FPS].value = (if (ev > 0.05f) "+" else "") + String.format(Locale.US, "%.1f", ev)
+            cells[C_FPS].enabled = autoExposure()
+        } else {
+            cells[C_FPS].label = "FPS"
+            cells[C_FPS].value = fps.toString()
+            cells[C_FPS].enabled = !rec
+        }
 
         val shAuto = Prefs.bool(Prefs.SHUTTER_AUTO)
         val exp = if (shAuto && cc != null && cc.captureResultHasExposureTime()) cc.captureResultExposureTime()
@@ -1230,7 +1362,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             readouts.setCells(cells, shownWeights(floatArrayOf(1.15f, 0.8f, 1.35f, 1.05f, 0.95f, 1.35f, 0.85f), 0))
         }
         if (cc != null)
-            resBadge.text = "${preview.videoProfile.videoFrameHeight}p"
+            resBadge.text = if (photo.on) preview.currentPictureSize?.let { s ->
+                val mp = s.width * s.height / 1e6
+                (if (mp < 10) "%.1fMP" else "%.0fMP").format(Locale.US, mp)
+            } ?: ""
+            else "${preview.videoProfile.videoFrameHeight}p"
     }
 
     internal fun refreshAll() {
@@ -1238,11 +1374,19 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         refreshTools()
         if (::panel.isInitialized)
             panel.refresh()
-        val camera = tab == TAB_CAMERA
+        // the controls hidden by a touch action show only the picture, the button and the tabs (0.5.0)
+        val camera = tab == TAB_CAMERA && !cleanUi
         histogram.visibility = visibleIf(Prefs.bool(Prefs.SHOW_HISTOGRAM) && camera)
-        meters.visibility = visibleIf(Prefs.bool(Prefs.SHOW_METERS) && camera)
-        storage.visibility = visibleIf(Prefs.bool(Prefs.SHOW_STORAGE) && camera)
-        battery.visibility = visibleIf(Prefs.bool(Prefs.SHOW_BATTERY))
+        // the Photo mode has no sound, timecode or recording time (#273)
+        meters.visibility = visibleIf(Prefs.bool(Prefs.SHOW_METERS) && camera && !photo.on)
+        storage.visibility = visibleIf(Prefs.bool(Prefs.SHOW_STORAGE) && camera && !photo.on)
+        timecode.visibility = if (photo.on || cleanUi) View.INVISIBLE else View.VISIBLE
+        for (v in arrayOf<View>(readouts, tools))
+            v.visibility = if (cleanUi) View.INVISIBLE else View.VISIBLE
+        readoutsRight.visibility = if (landscape && !cleanUi) View.VISIBLE else View.GONE
+        resBadge.visibility = if (landscape && !cleanUi) View.VISIBLE else View.GONE
+        refreshShutter()
+        battery.visibility = visibleIf(Prefs.bool(Prefs.SHOW_BATTERY) && !cleanUi)
         meters.setReference(if (Prefs.str(Prefs.METER).endsWith("20")) -20 else -18)
         applyAnalysis()
         root.requestLayout()
@@ -1289,6 +1433,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     internal fun clipVertical(): Boolean = recordingVertical
             ?: ClipShape.vertical(ClipShape.Mode.of(Prefs.str(Prefs.CLIP_SHAPE)), deviceOrientation, landscape)
 
+    /** The picture box stands upright: a vertical clip, or in Photo the phone held upright (#273). */
+    internal fun frameVertical(): Boolean = if (photo.on) heldUpright() else clipVertical()
+
+    /** The picture box's long side over its short side: the photo's shape, or 16:9. */
+    private fun frameRatio(): Float = if (photo.on) photo.aspect().ratio.toFloat() else 16f / 9f
+
     /** The long side the chosen resolution asks for (1920 for 1080p, 3840 for 4K). */
     private fun wantedLong(): Int {
         val vp = preview.videoProfile
@@ -1301,10 +1451,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** The phone was turned, the screen turned or the setting changed: when the clip's shape
      *  changes, the picture and the controls are laid out for it and the next clip prepared. */
     internal fun clipShapeChanged() {
-        val v = clipVertical()
+        val v = frameVertical()
         if (v == shapeShown) return
         shapeShown = v
-        Log.i(TAG, "clip shape now ${if (v) "vertical 9:16" else "landscape 16:9"} (held ${if (heldUpright()) "upright" else "sideways"})")
+        Log.i(TAG, (if (photo.on) "photo shape now ${if (v) "upright" else "sideways"} ${photo.aspect().title}"
+        else "clip shape now ${if (v) "vertical 9:16" else "landscape 16:9"}") + " (held ${if (heldUpright()) "upright" else "sideways"})")
         applyOrientation()
         root.requestLayout()
         if (::preview.isInitialized && preview.cameraController != null)
@@ -1315,28 +1466,58 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** What the next clip looks like (size, rate, codec, sound, proxy), from the settings and
      *  the camera's video profile. The clip is 16:9 or 9:16 (ClipShape), the full picture of
      *  that shape, never a small part of it scaled up (the real-phone run). */
+    /** The next take goes straight from the camera to the encoder (#261, #162). */
+    internal fun directTake(): Boolean {
+        val codec = Formats.VideoCodec.of(Prefs.str(Prefs.CODEC))
+        val highSpeed = ::preview.isInitialized && preview.isVideoHighSpeed
+        return TakeKind.direct(photo.on, highSpeed, codec, colour.plan.mode == ColourPlan.Mode.NONE,
+                Prefs.bool(Prefs.DIRECT_OK), pipeline.tenBitAvailable, pipeline.hlgSurfaces && !ClipRecorder.hlgSurfaceRefused, directForTest)
+    }
+
+    /** A direct take's orientation tag: the turn from the camera's own frame to upright. */
+    private fun directRotation(): Int {
+        val l = currentLens
+        val sensor = l?.sensorOrientation ?: 90
+        val rot = recordRotation()
+        return if (l?.front == true) (sensor - rot + 360) % 360 else (sensor + rot) % 360
+    }
+
     private fun recordSpec(): ClipRecorder.Spec {
         val vp = preview.videoProfile
+        val direct = directTake()
         val vertical = clipVertical()
-        val size = ClipShape.size(wantedLong(), pipeline.inputWidth, pipeline.inputHeight, heldUpright(), vertical)
+        // a direct take is the camera's full frame at the chosen resolution, turned by its tag
+        val size = if (direct) maxOf(vp.videoFrameWidth, vp.videoFrameHeight) to minOf(vp.videoFrameWidth, vp.videoFrameHeight)
+        else ClipShape.size(wantedLong(), pipeline.inputWidth, pipeline.inputHeight, heldUpright(), vertical)
         val ow = maxOf(size.first, size.second)
         val oh = minOf(size.first, size.second)
-        val fps = Prefs.integer(Prefs.FPS)
+        val camFps = Prefs.integer(Prefs.FPS)
+        val highSpeed = preview.isVideoHighSpeed
+        val (captureRate, fps) = TakeKind.rates(camFps, highSpeed, Prefs.integer(Prefs.SLOWMO_PLAY),
+                if (highSpeed) 0.0 else Prefs.str(Prefs.LAPSE_S).toDoubleOrNull() ?: 0.0)
+        val sound = TakeKind.withSound(captureRate, fps)
         val area = ow.toDouble() * oh / maxOf(1.0, vp.videoFrameWidth.toDouble() * vp.videoFrameHeight)
         val channels = if (Prefs.str(Prefs.CHANNELS) == "mono") 1 else 2
         val rate = Prefs.str(Prefs.SAMPLE_RATE)
         return ClipRecorder.Spec(
-                width = if (vertical) oh else ow,
-                height = if (vertical) ow else oh,
+                width = if (vertical && !direct) oh else ow,
+                height = if (vertical && !direct) ow else oh,
                 fps = fps,
-                // "auto": the camera profile's bitrate scaled to the clip; else the chosen Mbit/s
-                bitrate = Formats.bitrate(Prefs.str(Prefs.BITRATE),
+                direct = direct,
+                rotation = if (direct) directRotation() else 0,
+                captureRate = captureRate,
+                hlgCamera = currentLens?.hlg10 == true && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+                // "auto": the camera profile's bitrate scaled to the clip; "bpp": from the picture
+                // size, rate and codec (0.5.0); else the chosen Mbit/s
+                bitrate = if (Prefs.str(Prefs.BITRATE) == "bpp") ControlRules.bppBitrate(ow, oh, fps, Formats.VideoCodec.of(Prefs.str(Prefs.CODEC)))
+                else Formats.bitrate(Prefs.str(Prefs.BITRATE),
                         (vp.videoBitRate * area * fps / maxOf(1, vp.videoFrameRate)).coerceIn(2_000_000.0, 200_000_000.0).toInt()),
                 // HEVC wanted; whether the phone can encode it is decided on the recorder thread, never
                 // here on the UI thread (#115), and never silently H.264 for an early press (#136)
                 codec = Formats.VideoCodec.of(Prefs.str(Prefs.CODEC)),
                 cameraId = currentLens?.cameraId ?: "",
-                audio = app.getRecordAudioPref(),
+                // no sound in a timelapse or slowed slow motion: it wouldn't match the picture
+                audio = app.getRecordAudioPref() && sound,
                 audioSource = audioSource(),
                 channels = channels,
                 // "auto": the camera profile's rate, but never below CD quality (the emulator's profile says 8 kHz)
@@ -1348,9 +1529,28 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     /** Keep the next clip prepared, so the record button starts at once. */
     internal fun prepareRecorder() {
+        // nothing is recorded in the Photo mode: no encoder or microphone held for it (#273)
+        if (photo.on) {
+            if (::recorder.isInitialized && !isRecording) recorder.unprepare()
+            return
+        }
         if (!::recorder.isInitialized || !cameraOpen() || !resumed || isRecording ||
                 !pipeline.isOk)   // quietly wait for the GL pipeline (#85)
             return
+        // straight from the camera, or through the pipeline (#261, #162)
+        val direct = directTake()
+        if (direct != directNow) {
+            directNow = direct
+            Log.i(TAG, if (direct) "takes now go straight from the camera to the encoder (${TakeKind.DIRECT_NOTE})"
+            else "takes go through the GPU pipeline again")
+            if (direct) showToast(if (preview.isVideoHighSpeed) "Slow motion: straight from the camera, no look or proxy"
+            else "10-bit straight from the camera: no look, proxy or stills during the take")
+            else leaveDirect()
+        }
+        if (direct) {
+            prepareDirect()
+            return
+        }
         // bit depth and HLG10 as the clip will really be recorded (#204, #205); the clip is
         // prepared once the rebuilt screen or the reopened camera is up
         if (matchRecordedCodec())
@@ -1360,6 +1560,56 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         lastSpec = s
         recorder.prepare(s)   // the readout picks the new spec up at its next tick
     }
+
+    /** Takes go straight from the camera to the encoder now (#261, #162). */
+    @Volatile internal var directNow = false
+        private set
+
+    /** Debug test hook (direct): every take straight from the camera, whatever the codec. */
+    private var directForTest = false
+
+    /** A direct take: HLG10 asked of the camera for an HLG clip where the lens gives it, then the
+     *  take prepared; its surface comes back in onDirectSurface and goes into the session. */
+    private fun prepareDirect() {
+        val l = currentLens
+        val codec = Formats.VideoCodec.of(Prefs.str(Prefs.CODEC))
+        val hlg = codec == Formats.VideoCodec.HDR_HLG && l != null && l.hlg10 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ClipRecorder.hlgProfile(l.cameraId) != null
+        CameraController2.dynamic_range_profile = if (hlg) LensCaps.HLG10 else 0L
+        recorder.setLocation(app.getLocation())
+        val s = recordSpec()
+        lastSpec = s
+        recorder.prepare(s)
+    }
+
+    /** Back to the pipeline: its surface is the session's extra output again, fed always. */
+    private fun leaveDirect() {
+        CameraController2.extra_is_direct = false
+        CameraController2.extra_surface_live = true
+        publishPipelineSurface()
+        val cc = cameraControllerOrNull() as? CameraController2 ?: return
+        if (!sessionUsesPipeline() && photo.wantsVideoSession()) {
+            Log.i(TAG, "session rebuilt for the pipeline after direct takes")
+            cc.rebuildSessionForReelmark()
+        }
+    }
+
+    /** A direct take is prepared: its encoder surface becomes the session's extra output (not fed
+     *  until the press), and the session is built again with it while nothing records (#261). */
+    private fun onDirectSurface(surface: android.view.Surface) {
+        if (!directNow || isRecording || !resumed) return
+        CameraController2.extra_is_direct = true
+        CameraController2.extra_surface_live = false
+        CameraController2.extra_video_surface = surface
+        val cc = cameraControllerOrNull() as? CameraController2 ?: return
+        val t0 = SystemClock.uptimeMillis()
+        val ok = cc.rebuildSessionForReelmark()
+        Log.i(TAG, "session rebuilt for a direct take: $ok in ${SystemClock.uptimeMillis() - t0} ms (high speed ${preview.isVideoHighSpeed}, " +
+                "dynamic range ${CameraController2.dynamic_range_profile})")
+    }
+
+    /** The prepared clip's size line ("50 Mb/s · 377 MB/min · 23 GB/h"), or null before one is. */
+    internal fun sizeLine(): String? = lastSpec?.let { ControlRules.sizeLine(it.bitrate, if (it.audio) it.audioBitrate else 0) }
 
     /** The spec last prepared: what the storage readout's time left is worked out from (#170). */
     private var lastSpec: ClipRecorder.Spec? = null
@@ -1379,6 +1629,80 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         if (Prefs.bool(Prefs.FLIP))
             rot = (rot + 180) % 360
         return rot
+    }
+
+    /** The big button, a volume key or the camera key: a picture in the Photo mode, a take in Video. */
+    internal fun pressMain() {
+        if (photo.on) {
+            if (tab == TAB_CAMERA) photo.shutter()
+        } else toggleRecording()
+    }
+
+    /** Switches between Photo and Video (#273): each keeps its own settings (ModeSettings), the
+     *  engine changes between its photo and video sessions, and the screen its controls. */
+    internal fun setMode(m: ModeSettings.Mode) {
+        if (ModeSettings.current() == m) return
+        if (isRecording) {
+            showToast("Stop recording first")
+            return
+        }
+        if (photo.busy) {
+            photo.cancel()
+            if (photo.busy) {
+                showToast("Still saving the last pictures")
+                return
+            }
+        }
+        if (aeAfLocked) releaseAeAf()
+        panel.close()
+        ModeSettings.switchTo(m)
+        Log.i(TAG, "mode: ${m.title}")
+        modeChanged(true)
+    }
+
+    /** The mode or a Photo setting that changes the session changed: the engine's session, the
+     *  pipeline surface, the colour plan and the screen follow. [reopen]: the session must be
+     *  rebuilt even if photo/video stays (RAW on or off, another picture size). */
+    internal fun modeChanged(reopen: Boolean) {
+        recorder.unprepare()
+        if (directNow && photo.on) {
+            directNow = false
+            CameraController2.extra_is_direct = false
+            CameraController2.extra_surface_live = true
+        }
+        LensLimits.clampToLens(currentLens)
+        applyTint()
+        publishPipelineSurface()
+        colour.refresh()
+        shapeShown = null
+        applyOrientation()
+        if (::preview.isInitialized && preview.cameraController != null) {
+            if (preview.isVideo != app.isVideoPref()) preview.switchVideo(false, false)
+            else if (reopen) preview.reopenCamera()
+            else preview.setupBurstMode()
+        }
+        refreshAll()
+        startAudio()   // the meter listens in Video only
+        tabs.setCurrent(tabBar(tab, photo.on))
+        root.requestLayout()
+    }
+
+    /** The shutter button's look and name, and the countdown on the picture. */
+    internal fun refreshShutter() {
+        if (!::record.isInitialized) return
+        if (photo.on) {
+            record.setPhoto(true, photo.state != PhotoMode.State.IDLE, photo.banner())
+            record.contentDescription = when (photo.state) {
+                PhotoMode.State.COUNTDOWN -> "Cancel the self-timer"
+                PhotoMode.State.INTERVAL -> "Stop the interval pictures"
+                PhotoMode.State.STACKING -> "End the long exposure"
+                else -> photo.describe()
+            }
+        } else {
+            record.setPhoto(false, false, null)
+        }
+        overlay.banner = if (photo.on) photo.banner() else null
+        if (::preview.isInitialized) preview.view?.invalidate()
     }
 
     internal fun toggleRecording() {
@@ -1419,7 +1743,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             showToast("The storage is full")   // no tiny clip that stops at once (#88)
             return
         }
-        if (!sessionUsesPipeline()) {
+        if (!directNow && !sessionUsesPipeline()) {
             // the camera session doesn't feed the recording pipeline (#33): a take would have
             // no picture and take seconds to give up
             showToast("Recording isn't available with this camera setting")
@@ -1427,9 +1751,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }
         // whether this take really has a proxy: the recorder drops one it can't prepare, so the
         // press rule, the notes and the proxy's look go by the prepared take (#215)
-        val hasProxy = TakeProxy.atPress(recorder.preparedProxy, Prefs.bool(Prefs.PROXY))
-        // 'Look in clip' records the look from the first frame: not before the GPU has it (#160)
-        colour.pressRefusal(hasProxy)?.let {
+        val hasProxy = !directNow && TakeProxy.atPress(recorder.preparedProxy, Prefs.bool(Prefs.PROXY))
+        // 'Look in clip' records the look from the first frame: not before the GPU has it (#160);
+        // a direct take has no look at all
+        if (!directNow) colour.pressRefusal(hasProxy)?.let {
             Log.i(TAG, "press refused: $it")
             lastPressRefusal = it
             showToast(it)
@@ -1517,6 +1842,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             lastPressToFrame = pressToFrameMs
             Log.i(TAG, "first recorded frame $pressToFrameMs ms after press")
         }
+
+        override fun onDirectSurface(surface: android.view.Surface) = this@CineActivity.onDirectSurface(surface)
 
         override fun onStopped(uri: Uri?, durationMs: Long) {
             if (recState != RecState.STOPPING)
@@ -1700,6 +2027,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     /** Flags dropped frames when clearly fewer frames than the frame rate reach the clip's encoder. */
     private fun watchFrames(fps: Int) {
+        // a direct take's frames go from the camera to the encoder unseen: no count to watch, and
+        // a timelapse or slow motion delivers frames at another rate than it plays
+        val spec = lastSpec
+        if (spec != null && (spec.direct || (spec.captureRate > 0 && abs(spec.captureRate - spec.fps) > 0.01))) return
         val frames = recorder.framesRecorded()
         lastClipFrames = maxOf(lastClipFrames, frames)
         if (frameWatch.update(SystemClock.uptimeMillis(), frames, fps) && !warnDrop) {
@@ -1768,6 +2099,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     // audio meters while not recording
 
     internal fun startAudio() {
+        // no microphone in the Photo mode (#273): nothing records sound there
+        if (::audio.isInitialized && photo.on) {
+            audio.stop()
+            return
+        }
         if (!resumed || isRecording || !Prefs.bool(Prefs.SHOW_METERS) || Prefs.str(Prefs.AUDIO_SRC) == "none")
             return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
@@ -1857,7 +2193,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 // test hook (#242): the click TalkBack makes on the Media tab's node, 2 s after start
                 a11yClickMediaForTest = false
                 ui.postDelayed({
-                    val ok = tabs.clickNodeForTest(TAB_MEDIA)
+                    val ok = tabs.clickNodeForTest(tabBar(TAB_MEDIA, photo.on))
                     Log.i(TAG, "accessibility click on the Media tab's node: $ok, tab now $tab (#242)")
                 }, 2000)
             }
@@ -1897,12 +2233,38 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             if (Prefs.bool(Prefs.WB_LOCK) && Prefs.bool(Prefs.WB_AUTO) && preview.supportsWhiteBalanceLock() && !preview.isWhiteBalanceLocked)
                 preview.toggleWhiteBalanceLock()
         }
+        // the Photo mode's still session (#273): no recording pipeline, no clip to prepare
+        if (photo.on && !photo.wantsVideoSession()) {
+            Prefs.edit().putInt(Prefs.ISO, clampIso(Prefs.integer(Prefs.ISO)))
+                    .putLong(Prefs.EXPOSURE_NS, clampExposure(Prefs.lng(Prefs.EXPOSURE_NS))).apply()
+            Log.i(TAG, "photo session: picture ${preview.currentPictureSize?.let { "${it.width}x${it.height}" }}, " +
+                    "preview ${preview.currentPreviewSize?.let { "${it.width}x${it.height}" }}, RAW ${app.getRawPref() != net.sourceforge.opencamera.preview.ApplicationInterface.RawPref.RAWPREF_JPEG_ONLY}, " +
+                    "drive ${photo.drive().key}")
+            applyAnalysis()
+            refreshAll()
+            refreshShutter()
+            startTestsIfDue()
+            return
+        }
         // The recording stream must have the preview stream's shape: the camera crops the sensor
         // per shape, so another shape would frame the clip differently from the preview.
         // The pipeline is set up in the background; if the camera session was built before it
         // existed, build it again so recording gets frames (rare: the camera takes longer).
         // Compare with THIS screen's pipeline surface: a session built with an older screen's
         // surface is no good either (#77).
+        if (directTake()) {
+            // a direct take brings its own surface (prepareRecorder, onDirectSurface): no pipeline
+            // stream to fit, no rebuild for the pipeline (#261, #162)
+            if (LensLimits.clampToLens(currentLens, panel.supportedFps())) {
+                preview.reopenCamera()
+                return
+            }
+            applyAnalysis()
+            refreshAll()
+            prepareRecorder()
+            startTestsIfDue()
+            return
+        }
         if (!sessionUsesPipeline() && pipeline.isOk) {
             Log.i(TAG, "camera session built without this screen's recording pipeline; rebuilding")
             publishPipelineSurface()
@@ -1963,6 +2325,24 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         selfTestPath?.let {
             selfTestPath = null
             SelfTest(this, it).start()
+        }
+        photoTestPath?.let {
+            if (!photo.on) return@let
+            // the lens asked for, as in the record test (the main lens: --ez main_lens true)
+            val all = lenses.all()
+            if (testMainLens) {
+                testMainLens = false
+                testLens = all.indexOf(lenses.firstBack())
+            }
+            if (testLens in all.indices && currentLens !== all[testLens]) {
+                val l = all[testLens]
+                testLens = -1
+                ui.post { selectLens(l) }   // the test runs after the next set-up
+                return@let
+            }
+            photoTestPath = null
+            // a moment for focus and exposure to settle, as a person would wait
+            ui.postDelayed({ photo.runTest(it, testHoldMs) }, 1500)
         }
         recordTestPath?.let {
             val all = lenses.all()
@@ -2078,7 +2458,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private fun startLevel() {
         val sm = getSystemService(android.hardware.SensorManager::class.java) ?: return
         val s = sm.getDefaultSensor(android.hardware.Sensor.TYPE_GRAVITY) ?: sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER) ?: return
-        sm.registerListener(levelListener, s, android.hardware.SensorManager.SENSOR_DELAY_UI)
+        // 120 times a second (0.5.0), as the person's other app reads it: the line follows the
+        // hand without lag; the drawing still smooths it
+        sm.registerListener(levelListener, s, LEVEL_PERIOD_US)
     }
 
     private fun stopLevel() {
@@ -2101,18 +2483,55 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 tapped = true
                 return false
             }
+        }).apply { setIsLongpressEnabled(false) }   // the long press is timed here (Settings > Long press takes)
+    }
 
-            override fun onLongPress(e: MotionEvent) {
-                longPressed = true
-                onPictureHold(e.x, e.y)
-            }
-        })
+    // the long press, timed by the setting (250-1500 ms, 0.5.0)
+    private var downX = 0f
+    private var downY = 0f
+    private val touchSlop by lazy { android.view.ViewConfiguration.get(this).scaledTouchSlop }
+    private val holdTimer = Runnable {
+        longPressed = true
+        onPictureHold(downX, downY)
+    }
+
+    /** The controls are hidden (a tap or long-press action, 0.5.0); the record button and tabs stay. */
+    private var cleanUi = false
+
+    private fun toggleCleanUi() {
+        cleanUi = !cleanUi
+        if (cleanUi) panel.close()
+        Log.i(TAG, "controls ${if (cleanUi) "hidden" else "shown"}")
+        refreshAll()
+        showToast(if (cleanUi) "Controls hidden: the same touch shows them" else "Controls shown")
+    }
+
+    /** Exposure compensation up or down by about half a stop (the tap action). */
+    private fun evByHalfStop(dir: Int) {
+        if (!preview.supportsExposures() || !autoExposure()) {
+            showToast("Exposure compensation works with auto exposure")
+            return
+        }
+        val step = preview.exposureStep
+        val ev = (Prefs.integer(Prefs.EV) + dir * TouchRules.halfStopSteps(step)).coerceIn(preview.minimumExposure, preview.maximumExposure)
+        Prefs.put(Prefs.EV, ev)
+        preview.setExposure(ev)
+        showToast(String.format(Locale.US, "Exposure %+.1f", ev * step))
+        refreshAll()
     }
 
     override fun onPreviewTouch(event: MotionEvent) {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            longPressed = false
-            tapped = false
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                longPressed = false
+                tapped = false
+                downX = event.x
+                downY = event.y
+                ui.removeCallbacks(holdTimer)
+                ui.postDelayed(holdTimer, Prefs.integer(Prefs.HOLD_MS).coerceIn(150, 3000).toLong())
+            }
+            MotionEvent.ACTION_MOVE -> if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) ui.removeCallbacks(holdTimer)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> ui.removeCallbacks(holdTimer)
         }
         pictureGestures.onTouchEvent(event)
         if (event.actionMasked != MotionEvent.ACTION_UP)
@@ -2122,13 +2541,19 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             Preview.reelmark_touch_consumed = true
             return
         }
-        if (longPressed) {   // the long press was the action; its lift focuses nothing
+        if (longPressed) {   // the long press was the action; its lift focuses nothing ...
+            // ... unless the long press was to focus: the engine takes the lift as its tap
+            if (holdFocuses) {
+                holdFocuses = false
+                return
+            }
             Preview.reelmark_touch_consumed = true
             return
         }
         if (!tapped) return   // a swipe: the engine ignores it too
         val tap = TouchRules.Tap.of(Prefs.str(Prefs.TAP_ACTION))
-        when (TouchRules.tap(Prefs.bool(Prefs.TOUCH_ON), tap, aeAfLocked)) {
+        val upper = event.y < previewHost.height / 2f
+        when (TouchRules.tap(Prefs.bool(Prefs.TOUCH_ON), tap, aeAfLocked, upper)) {
             TouchRules.Act.FOCUS -> {
                 // the engine focuses (and meters, unless focus only) on the tapped point
                 CameraController2.reelmark_tap_meters = tap == TouchRules.Tap.FOCUS_EXPOSURE
@@ -2139,17 +2564,116 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 releaseAeAf()
                 Preview.reelmark_touch_consumed = true
             }
+            TouchRules.Act.SHUTTER -> {
+                Preview.reelmark_touch_consumed = true
+                pressMain()
+            }
+            TouchRules.Act.HIDE_UI -> {
+                Preview.reelmark_touch_consumed = true
+                toggleCleanUi()
+            }
+            TouchRules.Act.EV_UP, TouchRules.Act.EV_DOWN -> {
+                Preview.reelmark_touch_consumed = true
+                evByHalfStop(if (upper) 1 else -1)
+            }
             else -> Preview.reelmark_touch_consumed = true
         }
     }
 
+    /** The long press was 'Focus there': its lift goes on to the engine as a tap. */
+    private var holdFocuses = false
+
     private fun onPictureHold(x: Float, y: Float) {
         val hold = TouchRules.Hold.of(Prefs.str(Prefs.HOLD_ACTION))
+        Log.i(TAG, "long press on the picture: ${hold.title}")
         when (TouchRules.hold(Prefs.bool(Prefs.TOUCH_ON), hold, aeAfLocked)) {
             TouchRules.Act.LOCK -> lockAeAf(x, y)
             TouchRules.Act.UNLOCK -> releaseAeAf()
+            TouchRules.Act.SHUTTER -> pressMain()
+            TouchRules.Act.HIDE_UI -> toggleCleanUi()
+            TouchRules.Act.RESET -> setCamMode(ControlRules.CamMode.A)
+            TouchRules.Act.FOCUS -> {
+                holdFocuses = true
+                CameraController2.reelmark_tap_meters = false
+                overlay.markTap(x, y)
+            }
             else -> Unit
         }
+    }
+
+    // ---- exposure modes A / P / M and the custom slots (0.5.0, from the person's other app) ----
+
+    /** The mode the settings amount to now, the custom slot counted only while it is unchanged. */
+    internal fun camMode(): ControlRules.CamMode {
+        val slot = ControlRules.CamMode.of(Prefs.str(Prefs.CAM_SLOT))?.takeIf { slotUnchanged(it) }
+        return ControlRules.mode(Prefs.bool(Prefs.ISO_AUTO), Prefs.bool(Prefs.SHUTTER_AUTO), Prefs.bool(Prefs.WB_AUTO),
+                Prefs.bool(Prefs.FOCUS_AUTO), Prefs.integer(Prefs.EV), slot)
+    }
+
+    private fun slotKey(m: ControlRules.CamMode) = if (m == ControlRules.CamMode.C2) Prefs.SLOT_C2 else Prefs.SLOT_C1
+
+    private fun slotUnchanged(m: ControlRules.CamMode): Boolean {
+        val saved = runCatching { JSONObject(Prefs.str(slotKey(m))) }.getOrNull() ?: return false
+        val now = slotSnapshot()
+        return ControlRules.SLOT_KEYS.all { saved.opt(it)?.toString() == now.opt(it)?.toString() }
+    }
+
+    private fun slotSnapshot() = JSONObject().apply {
+        put(Prefs.ISO_AUTO, Prefs.bool(Prefs.ISO_AUTO)); put(Prefs.ISO, Prefs.integer(Prefs.ISO))
+        put(Prefs.SHUTTER_AUTO, Prefs.bool(Prefs.SHUTTER_AUTO)); put(Prefs.EXPOSURE_NS, Prefs.lng(Prefs.EXPOSURE_NS))
+        put(Prefs.WB_AUTO, Prefs.bool(Prefs.WB_AUTO)); put(Prefs.WB_K, Prefs.integer(Prefs.WB_K))
+        put(Prefs.FOCUS_AUTO, Prefs.bool(Prefs.FOCUS_AUTO)); put(Prefs.FOCUS_DIST, Prefs.flt(Prefs.FOCUS_DIST).toDouble())
+        put(Prefs.EV, Prefs.integer(Prefs.EV))
+    }
+
+    /** Keeps the current exposure, white balance and focus as custom slot [m] (C1 or C2). */
+    internal fun saveSlot(m: ControlRules.CamMode) {
+        Prefs.put(slotKey(m), slotSnapshot().toString())
+        Prefs.put(Prefs.CAM_SLOT, m.key)
+        showToast("Saved as ${m.name}")
+        refreshAll()
+    }
+
+    /** A: everything automatic; P: auto exposure, the rest kept; M: manual exposure at what the
+     *  camera measures now; C1/C2: the slot's values back. */
+    internal fun setCamMode(m: ControlRules.CamMode) {
+        val cc = preview.cameraController
+        when (m) {
+            ControlRules.CamMode.A -> {
+                Prefs.edit().putBoolean(Prefs.ISO_AUTO, true).putBoolean(Prefs.SHUTTER_AUTO, true).putBoolean(Prefs.WB_AUTO, true)
+                        .putBoolean(Prefs.FOCUS_AUTO, true).putInt(Prefs.EV, 0).putBoolean(Prefs.ISO_LOCK, false)
+                        .putBoolean(Prefs.SHUTTER_LOCK, false).putString(Prefs.CAM_SLOT, "").apply()
+                if (cc != null) preview.setExposure(0)
+            }
+            ControlRules.CamMode.P -> Prefs.edit().putBoolean(Prefs.ISO_AUTO, true).putBoolean(Prefs.SHUTTER_AUTO, true)
+                    .putString(Prefs.CAM_SLOT, "").apply()
+            ControlRules.CamMode.M -> {
+                val e = Prefs.edit().putBoolean(Prefs.ISO_AUTO, false).putBoolean(Prefs.SHUTTER_AUTO, false).putString(Prefs.CAM_SLOT, "")
+                if (cc != null && cc.captureResultHasIso()) e.putInt(Prefs.ISO, clampIso(cc.captureResultIso()))
+                if (cc != null && cc.captureResultHasExposureTime()) e.putLong(Prefs.EXPOSURE_NS, clampExposure(cc.captureResultExposureTime()))
+                e.apply()
+            }
+            ControlRules.CamMode.C1, ControlRules.CamMode.C2 -> {
+                val o = runCatching { JSONObject(Prefs.str(slotKey(m))) }.getOrNull()
+                if (o == null) {
+                    showToast("${m.name} is empty: set the camera up, then Save as ${m.name}")
+                    return
+                }
+                val e = Prefs.edit()
+                e.putBoolean(Prefs.ISO_AUTO, o.optBoolean(Prefs.ISO_AUTO, true)).putInt(Prefs.ISO, o.optInt(Prefs.ISO, 400))
+                        .putBoolean(Prefs.SHUTTER_AUTO, o.optBoolean(Prefs.SHUTTER_AUTO, true)).putLong(Prefs.EXPOSURE_NS, o.optLong(Prefs.EXPOSURE_NS, 20_833_333))
+                        .putBoolean(Prefs.WB_AUTO, o.optBoolean(Prefs.WB_AUTO, true)).putInt(Prefs.WB_K, o.optInt(Prefs.WB_K, 5600))
+                        .putBoolean(Prefs.FOCUS_AUTO, o.optBoolean(Prefs.FOCUS_AUTO, true)).putFloat(Prefs.FOCUS_DIST, o.optDouble(Prefs.FOCUS_DIST, 0.0).toFloat())
+                        .putInt(Prefs.EV, o.optInt(Prefs.EV, 0)).putString(Prefs.CAM_SLOT, m.key).apply()
+                if (cc != null) preview.setExposure(Prefs.integer(Prefs.EV))
+            }
+        }
+        Log.i(TAG, "exposure mode ${m.name}")
+        panel.applyExposureMode()
+        panel.applyWb()
+        panel.applyFocus()
+        showToast(m.title)
+        refreshAll()
     }
 
     /** AE/AF lock: the distance autofocus found is held (manual focus at it) and auto exposure
@@ -2298,10 +2822,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             val maxW = right - left
             val maxH = contentBottom - top
             var pvW = maxW
-            var pvH = pvW * 16f / 9f
+            var pvH = pvW * frameRatio()
             if (pvH > maxH) {
                 pvH = maxH
-                pvW = pvH * 9f / 16f
+                pvW = pvH / frameRatio()
             }
             val pl = left + (maxW - pvW) / 2
             val pt = top
@@ -2365,12 +2889,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 val panelH = 124 * d
                 val storH = 58 * d
                 val avail = contentBottom - y - (statusH + readH + toolH + panelH + 12 * d)
-                if (clipVertical()) {
+                if (frameVertical()) {
                     layoutUprightVertical(left, top, right, contentBottom, d, m)
+                    onboarding?.let { place(it.view(), 0f, 0f, w, h, m) }
                     return
                 }
                 run {
-                    var pvH = minOf((right - left) * 9f / 16f, avail - storH - 16 * d)
+                    var pvH = minOf((right - left) / frameRatio(), avail - storH - 16 * d)
                     if (pvH < 120 * d)
                         pvH = maxOf(100 * d, avail)
                     place(previewHost, left, y, right, y + pvH, m)
@@ -2414,13 +2939,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 // the preview fills the rest, 16:9 centred
                 val pw = colL - 4 * d - left
                 val ph = bottom - top
-                val shape = if (clipVertical()) 9f / 16f else 16f / 9f   // the clip's shape
+                val shape = if (frameVertical()) 1f / frameRatio() else frameRatio()   // the clip's or photo's shape
                 var vw = minOf(pw, ph * shape)
                 var vh = vw / shape
                 var vl = left + (pw - vw) / 2
                 var vt = top + (ph - vh) / 2
                 place(previewHost, vl, vt, vl + vw, vt + vh, m)
-                if (clipVertical()) {
+                if (frameVertical() || vw < pw * 0.8f) {
                     // a tall picture: the readouts and meters use the whole area beside it
                     vl = left
                     vt = top
@@ -2464,6 +2989,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     companion object {
         private const val TAG = "Reelmark"
         private const val REQ_LUT = 51
+        /** The level's sensor period: 120 Hz. */
+        const val LEVEL_PERIOD_US = 8333
         const val TAB_CAMERA = 0
         const val TAB_MEDIA = 1
         const val TAB_SETTINGS = 2
@@ -2480,6 +3007,26 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             "exposure" -> setOf(C_SHUTTER, C_ISO, C_WB)
             "minimal" -> setOf(C_FPS, C_SHUTTER, C_ISO)
             else -> setOf(C_LENS, C_FPS, C_SHUTTER, C_IRIS, C_ISO, C_WB, C_TINT)
+        }
+
+        /** The tab bar's slots (#273): Photo, Video, Media, Settings. The screen a slot shows, the
+         *  mode it switches to (Photo and Video only), and the slot lit for a screen. Pure. */
+        fun barTab(slot: Int) = when (slot) {
+            2 -> TAB_MEDIA
+            3 -> TAB_SETTINGS
+            else -> TAB_CAMERA
+        }
+
+        fun barMode(slot: Int): ModeSettings.Mode? = when (slot) {
+            0 -> ModeSettings.Mode.PHOTO
+            1 -> ModeSettings.Mode.VIDEO
+            else -> null
+        }
+
+        fun tabBar(tab: Int, photo: Boolean) = when (tab) {
+            TAB_MEDIA -> 2
+            TAB_SETTINGS -> 3
+            else -> if (photo) 0 else 1
         }
 
         /** The back gesture's order (B9). Pure; unit-tested. */
@@ -2508,9 +3055,26 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         const val T_TOOLS = 5
         const val T_LUT = 6
         const val T_STILL = 7
-        private val TOOL_ICONS = intArrayOf(Icons.SLATE, Icons.ZOOM, Icons.STAB, Icons.EXPOSURE, Icons.FOCUS, Icons.TOOLS, Icons.LUT, Icons.STILL)
-        private val TOOL_NAMES = arrayOf("Slate", "Zoom", "Stabilisation", "Exposure", "Focus", "Monitoring tools", "LUT", "Still")
+        // the Photo mode's own tools (#273)
+        const val T_DRIVE = 8
+        const val T_FORMAT = 9
+        const val T_TIMER = 10
+        private val TOOL_ICONS = intArrayOf(Icons.SLATE, Icons.ZOOM, Icons.STAB, Icons.EXPOSURE, Icons.FOCUS, Icons.TOOLS, Icons.LUT, Icons.STILL,
+                Icons.DRIVE, Icons.FORMAT, Icons.TIMER)
+        private val TOOL_NAMES = arrayOf("Slate", "Zoom", "Stabilisation", "Exposure", "Focus", "Monitoring tools", "LUT", "Still",
+                "Drive", "Format and shape", "Self-timer")
         private val TOOL_ORDER = intArrayOf(T_SLATE, T_ZOOM, T_STAB, T_EV, T_FOCUS, T_TOOLS, T_LUT, T_STILL)
+        private val TOOL_ORDER_PHOTO = intArrayOf(T_DRIVE, T_TIMER, T_FORMAT, T_ZOOM, T_EV, T_FOCUS, T_TOOLS)
+        /** Landscape Photo: as Video's rail, the shutter in the two middle slots; -2 is an empty slot. */
+        private val TOOL_ORDER_LANDSCAPE_PHOTO = intArrayOf(T_TOOLS, T_FOCUS, T_EV, T_DRIVE, -1, -1, T_FORMAT, T_TIMER, T_ZOOM, -2)
+
+        /** The tools shown for a mode and orientation. Pure; unit-tested. */
+        fun toolOrderFor(photo: Boolean, landscape: Boolean): IntArray = when {
+            photo && landscape -> TOOL_ORDER_LANDSCAPE_PHOTO
+            photo -> TOOL_ORDER_PHOTO
+            landscape -> TOOL_ORDER_LANDSCAPE
+            else -> TOOL_ORDER
+        }
         /** In landscape the tool column runs top to bottom with the record button in the middle
          *  (slot 3 is left empty for it; -1). */
         // the record button takes the two middle slots, so it never covers the tools beside it
@@ -2614,6 +3178,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         fun audioSource() = when (Prefs.str(Prefs.AUDIO_SRC)) {
             "mic" -> MediaRecorder.AudioSource.MIC
             "unprocessed" -> MediaRecorder.AudioSource.UNPROCESSED
+            "voice" -> MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            "auto" -> MediaRecorder.AudioSource.DEFAULT
             else -> MediaRecorder.AudioSource.CAMCORDER
         }
     }

@@ -144,8 +144,10 @@ pull_proxy() {  # name: copy the proxy of the take rec-<name> made (Movies/Reelm
 # stay saved, so without this a 60 fps or vertical take would leak into the takes after it.
 # (0.4.0: the clip's shape follows how the phone is held, and the size is 1080p; older APKs ignore
 # clip_shape and resolution)
+# (0.5.0: the Video mode, and no timelapse; older APKs ignore capture_mode and lapse_s)
 BASE=(--es codec hevc --es colour_mode none --es lut b:rm709 --ez proxy false --ez look_in_proxy true
-      --ez vertical false --es clip_shape auto --es resolution 1080 --ei fps 24 --es still_format jpeg)
+      --ez vertical false --es clip_shape auto --es resolution 1080 --ei fps 24 --es still_format jpeg
+      --es capture_mode video --es lapse_s 0)
 
 rec() {  # name lens hold_ms [extras...]: one take with the given settings
   local name=$1 lens=$2 hold=$3; shift 3
@@ -217,6 +219,51 @@ rec vertical    "$MAIN" 4000 --es codec hevc --es colour_mode none --ez vertical
 # upright or flat: the 16:9 part of the upright picture, recorded at that size, never scaled up
 rec 4k          "$MAIN" 4000 --es codec hevc --es colour_mode none --es resolution 2160
 rec landscape-upright "$MAIN" 4000 --es codec hevc --es colour_mode none --es clip_shape landscape
+
+# 0.5.0: on a GPU without 10-bit surfaces (the test phone) the hevc10 and hlg takes above now go
+# straight from the camera to the encoder (#261): their JSON and the log say 'direct'; ffprobe
+# should show hevc Main 10 (yuv420p10le) and, for hlg, arib-std-b67 / bt2020
+say "Slow motion and timelapse (0.5.0)"
+# 120 and 240 fps where the main lens lists them, through a high-speed session (#162); a rate the
+# lens doesn't offer is brought down to one it does (the log says which)
+rec slowmo120   "$MAIN" 4000 --es codec hevc --es colour_mode none --ei fps 120
+rec slowmo240   "$MAIN" 4000 --es codec hevc --es colour_mode none --ei fps 240
+# a frame every 0.5 s for 10 s: about a 0.8 s clip at 24 fps, no sound
+rec timelapse   "$MAIN" 10000 --es codec hevc --es colour_mode none --es lapse_s 0.5
+
+# ---- the Photo mode (0.5.0, #273) ---------------------------------------------------------------
+# Every picture starts from the same settings, then adds its own; the summary names the drive, the
+# format, the pictures saved and the shutter lag. The newest DNG is pulled for a look in a RAW tool.
+PBASE=(--es photo_format jpeg --es photo_drive single --es photo_aspect 4:3 --ei photo_timer 0)
+photo() {  # name [extras...]: one press of the shutter in the Photo mode, on the main lens
+  local name=$1; shift
+  local run="${name}_$(date +%s)"
+  echo "   $name $*" | tee -a "$LOG"
+  adb shell am force-stop $PKG
+  adb shell am start -n $PKG/.CineActivity --es photo_test "$run.json" --ei lens "$MAIN" --ez main_lens true "${PBASE[@]}" "$@" >/dev/null
+  run_wait "$run" 90 && mv "$OUT/$run.json" "$OUT/photo-$name.json"
+}
+pull_newest() {  # ext name: copy the newest Pictures/Reelmark/*.<ext> as photos/<name>.<ext>
+  local f
+  f=$(adb shell "ls -t /sdcard/Pictures/Reelmark/*.$1 2>/dev/null | head -1" | tr -d '\r')
+  [ -n "$f" ] && adb pull "$f" "$OUT/photos/$2.$1" >/dev/null 2>&1
+}
+mkdir -p "$OUT/photos"
+say "Photo mode (JPEG, RAW, RAW+JPEG, burst, bracket, HDR, timer, long exposure, 16:9 HEIC)"
+photo jpeg
+pull_newest jpg photo-jpeg
+photo raw --es photo_format raw
+pull_newest dng photo-raw
+photo raw-jpeg --es photo_format raw_jpeg
+pull_newest dng photo-raw-jpeg
+photo burst --es photo_drive burst --ei burst_n 5
+photo bracket --es photo_drive bracket --ei bracket_n 3
+photo hdr --es photo_drive hdr --ei hdr_n 4 --ez hdr_keep true
+pull_newest jpg photo-hdr
+photo timer --ei photo_timer 2
+photo long --es photo_drive long --es long_kind light --ei long_s 5
+pull_newest jpg photo-long
+photo heic-169 --es photo_format heic --es photo_aspect 16:9
 
 say "Stills during a take (10 s, 3 stills each)"
 for f in jpeg heic avif png webp jxl dng; do

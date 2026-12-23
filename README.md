@@ -15,7 +15,7 @@ logic of a well-known cinema camera app, with its own name, icon, look and wordi
 ![Reelmark in portrait, with the ISO ruler open](docs/images/camera-portrait-iso.png)
 
 > **Status: early; the current version is on the [Releases page](https://github.com/zolikabakia/Reelmark/releases).** Needs Android 11 or newer. Tested on the Android emulator (Android 15,
-> 4K and 1080p screens) with a back camera and a three-lens front camera. See [ISSUES(50).md](ISSUES(50).md) for what is open.
+> 4K and 1080p screens) with a back camera and a three-lens front camera. See [ISSUES(78).md](ISSUES(78).md) for what is open.
 
 ## Download
 
@@ -66,8 +66,9 @@ To test on your own phone from Linux, see [docs/PHONE-TESTING.md](docs/PHONE-TES
 - **The whole camera:**
   - per lens: optical and video (or preview) stabilisation, noise reduction, sharpening,
     colour-fringe correction, tone-curve quality, exposure lock, torch and face boxes, where
-    listed; high-speed (slow-motion) rates are listed in Camera info but not offered yet: the
-    recording pipeline can't ride a high-speed session so far;
+    listed; slow motion at the lens's high-speed rates (120, 240 fps), recorded straight from
+    the camera through a high-speed session and played slowed down or at its own rate; timelapse
+    video; HEVC 10-bit and HLG straight from the camera on phones whose GPU can't record them;
   - Settings > Camera info lists what every lens offers.
 - **Licences:** Settings > About > Open-source licences shows the licence of every part the app
   carries (Open Camera's GPLv3, libjxl and its parts, the Kotlin standard library), offline.
@@ -75,6 +76,12 @@ To test on your own phone from Linux, see [docs/PHONE-TESTING.md](docs/PHONE-TES
   clip about 0.07 s after the finger goes down (the original: about 0.43 s), measured the same way
   from outside for both apps with sound off, so the picture, not the sound, is timed.
 - **Offline only:** no account, no network, no cloud; nothing in the app goes online.
+- **Photo mode:** a Photo / Video switch, each mode with its own settings; full-size pictures
+  from the camera's still stream in JPEG, RAW (DNG, written by Reelmark with the camera's levels,
+  colour matrices and orientation), RAW + JPEG, HEIC, AVIF, PNG, WebP or JPEG XL; manual ISO,
+  shutter up to 30 s, white balance and focus; shapes 4:3, 16:9, 1:1, 3:2 and 2.39:1; single,
+  burst, exposure bracketing, HDR (exposures fused), interval and long exposure (light trails,
+  smooth water, bulb); a self-timer; A / P / M exposure modes with two custom slots; photo presets.
 - **Media tab:** your clips with thumbnails, length, size and slate notes; sort, select, share,
   delete, import, and a "good takes" list.
 - **Settings tab:** recording, camera, audio, monitoring and file options; presets; reset.

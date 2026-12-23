@@ -146,11 +146,55 @@ class CineAppInterface internal constructor(private val activity: CineActivity, 
         Prefs.edit().putInt(Prefs.CAMERA_ID, cameraId).putString(Prefs.PHYSICAL_ID, cameraIdSPhysical ?: "").apply()
     }
 
-    // video, except for the moment a DNG still is taken in the engine's photo mode
-    override fun isVideoPref() = !activity.stills.wantRaw
+    // video, except for the moment a DNG still is taken in the engine's photo mode, and in the
+    // Photo mode (#273), whose long exposures stack the video session's frames
+    override fun isVideoPref() = !activity.stills.wantRaw && (!activity.photo.on || activity.photo.wantsVideoSession())
 
-    override fun getFocusPref(is_video: Boolean) =
-            if (Prefs.bool(Prefs.FOCUS_AUTO)) "focus_mode_continuous_video" else "focus_mode_manual2"
+    override fun getFocusPref(is_video: Boolean) = when {
+        !Prefs.bool(Prefs.FOCUS_AUTO) -> "focus_mode_manual2"
+        is_video -> "focus_mode_continuous_video"
+        else -> "focus_mode_continuous_picture"
+    }
+
+    // ---- the Photo mode's pictures (#273): the engine's photo mode, full size ----
+
+    private val photoNow get() = activity.photo.on && !activity.photo.wantsVideoSession() && !activity.stills.wantRaw
+
+    override fun getCameraResolutionPref(constraints: ApplicationInterface.CameraResolutionConstraints?): android.util.Pair<Int, Int>? {
+        if (!activity.photo.on) return null
+        val sizes = try {
+            activity.preview.getSupportedPictureSizes(false)
+        } catch (_: Exception) {
+            return null
+        }.filter { constraints == null || !constraints.has_max_mp || it.width * it.height <= constraints.max_mp }
+                .map { intArrayOf(it.width, it.height) }
+        val s = PhotoRules.pictureSize(sizes, activity.photo.aspect()) ?: return null
+        return android.util.Pair(s[0], s[1])
+    }
+
+    override fun getImageQualityPref() = Prefs.integer(Prefs.JPEG_QUALITY).coerceIn(50, 100)
+
+    override fun isExpoBracketingPref() = photoNow && activity.photo.drive().let { it == PhotoRules.Drive.BRACKET || it == PhotoRules.Drive.HDR }
+
+    override fun getExpoBracketingNImagesPref() = activity.photo.bracketCount()
+
+    override fun getExpoBracketingStopsPref() = PhotoRules.engineStops(activity.photo.bracketCount(), activity.photo.bracketStep())
+
+    override fun isCameraBurstPref() = photoNow && activity.photo.drive() == PhotoRules.Drive.BURST
+
+    override fun getBurstNImages() = Prefs.integer(Prefs.BURST_N).coerceIn(2, 50)
+
+    override fun getBurstForNoiseReduction() = false
+
+    override fun onCaptureStarted() = activity.photo.onCaptureStarted()
+
+    override fun onPictureCompleted() {
+        if (activity.photo.on && !activity.stills.wantRaw) activity.photo.onCompleted()
+    }
+
+    override fun onPhotoError() {
+        if (activity.photo.on && !activity.stills.wantRaw) activity.photo.onError()
+    }
 
     override fun getFocusDistancePref(is_target_distance: Boolean) = Prefs.flt(Prefs.FOCUS_DIST)
 
@@ -214,18 +258,25 @@ class CineAppInterface internal constructor(private val activity: CineActivity, 
 
     override fun getFaceDetectionPref() = Prefs.bool(Prefs.FACES) && (activity.currentLens?.faceDetection == true)   // one key at camera open (#194)
 
-    // a DNG still: the engine's photo mode captures RAW beside its JPEG for that one picture
+    // a DNG still: the engine's photo mode captures RAW beside its JPEG for that one picture; in
+    // the Photo mode, the RAW formats (the RAW stream is part of the session only then)
     override fun getRawPref(): ApplicationInterface.RawPref =
-            if (activity.stills.wantRaw) ApplicationInterface.RawPref.RAWPREF_JPEG_DNG else ApplicationInterface.RawPref.RAWPREF_JPEG_ONLY
+            if (activity.stills.wantRaw || (photoNow && activity.photo.format().raw)) ApplicationInterface.RawPref.RAWPREF_JPEG_DNG
+            else ApplicationInterface.RawPref.RAWPREF_JPEG_ONLY
 
     override fun onRawPictureTaken(raw_image: RawImage?, current_date: Date?): Boolean {
-        raw_image?.let { activity.stills.onRaw(it) }
+        raw_image?.let { if (activity.stills.wantRaw) activity.stills.onRaw(it) else activity.photo.onRaw(it) }
         return true
     }
 
     override fun getVideoLogProfileStrength() = 10f
 
-    override fun getLockOrientationPref() = if (activity.clipVertical()) "portrait" else "landscape"
+    // photos follow how the phone is held (the engine's own sensor); clips their clip shape
+    override fun getLockOrientationPref() = when {
+        photoNow -> "none"
+        activity.clipVertical() -> "portrait"
+        else -> "landscape"
+    }
 
     override fun getRecordAudioPref() = Prefs.str(Prefs.AUDIO_SRC) != "none" &&
             activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -235,12 +286,15 @@ class CineAppInterface internal constructor(private val activity: CineActivity, 
     override fun getRecordAudioSourcePref() = when (Prefs.str(Prefs.AUDIO_SRC)) {
         "mic" -> "audio_src_mic"
         "unprocessed" -> "audio_src_unprocessed"
+        "voice" -> "audio_src_voice_communication"
+        "auto" -> "audio_src_default"
         else -> "audio_src_camcorder"
     }
 
     override fun getShowToastsPref() = false
 
-    override fun getShutterSoundPref() = false
+    // the shutter sound for photos (#273); a take stays silent
+    override fun getShutterSoundPref() = photoNow
 
     override fun getStartupFocusPref() = false
 
@@ -278,11 +332,22 @@ class CineAppInterface internal constructor(private val activity: CineActivity, 
 
     override fun onDrawPreview(canvas: Canvas) = listener.onDrawOverlay(canvas)
 
-    override fun onPictureTaken(data: ByteArray?, current_date: Date?, location: Location?) = true
+    override fun onPictureTaken(data: ByteArray?, current_date: Date?, location: Location?): Boolean {
+        if (data != null && activity.photo.on && !activity.stills.wantRaw) activity.photo.onJpeg(data)
+        return true
+    }
 
-    override fun onBurstPictureTaken(images: List<ByteArray>?, current_date: Date?, location: Location?) = true
+    override fun onBurstPictureTaken(images: List<ByteArray>?, current_date: Date?, location: Location?): Boolean {
+        if (images != null && activity.photo.on) activity.photo.onBurst(images)
+        return true
+    }
 
-    override fun onRawBurstPictureTaken(raw_images: List<RawImage>?, current_date: Date?) = true
+    override fun onRawBurstPictureTaken(raw_images: List<RawImage>?, current_date: Date?): Boolean {
+        if (raw_images != null) {
+            if (activity.photo.on) activity.photo.onRawBurst(raw_images) else raw_images.forEach { it.close() }
+        }
+        return true
+    }
 
     companion object {
         const val FOLDER = "Reelmark"

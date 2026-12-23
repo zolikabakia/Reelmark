@@ -95,7 +95,7 @@ internal class ColourController(private val a: CineActivity) : TextureView.Surfa
         CameraController2.custom_tonemap_curve = if (p.cameraCurve)
             RmLog.cameraCurve(minOf(64, a.currentLens?.capsOrNull()?.maxCurvePoints ?: 64)) else null
         applyToCamera()
-        view.visibility = if (p.previewLut) View.VISIBLE else View.GONE
+        view.visibility = if (p.previewLut || stackShown) View.VISIBLE else View.GONE
         state.want(if (p.active) id else null)
         if (id != null && p.active && state.needsLoad && id !in loading)
             load(id)
@@ -194,6 +194,16 @@ internal class ColourController(private val a: CineActivity) : TextureView.Surfa
         else -> CameraController.TonemapProfile.TONEMAPPROFILE_OFF
     }
 
+    /** A long exposure is building up: the LUT preview shows the stack (#273). */
+    private var stackShown = false
+
+    /** Shows the long exposure's stack in place of the live picture, or the picture again. */
+    fun showStack(on: Boolean) {
+        stackShown = on
+        view.visibility = if (on || plan.previewLut) View.VISIBLE else View.GONE
+        apply()
+    }
+
     private fun apply() {
         val l = if (plan.active) state.current else null
         a.pipelineOrNull()?.setColour(plan.convert, l, plan.interp)
@@ -201,7 +211,8 @@ internal class ColourController(private val a: CineActivity) : TextureView.Surfa
         target?.let {
             it.colour = plan.active
             it.applyLut = true
-            it.active = plan.previewLut && l != null
+            it.showStack = stackShown
+            it.active = stackShown || (plan.previewLut && l != null)
         }
         Preview.preview_bitmap_filter = filterFor(plan, l)
         updateMapping()

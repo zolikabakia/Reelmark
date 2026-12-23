@@ -3,6 +3,39 @@
 Measured on the Android emulator "Blackmagic" (Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
 RAM), debug build, back camera unless noted.
 
+## 0.5.0 (2026-12-23): the Photo mode, direct takes, slow motion and timelapse
+
+Same emulator, back camera, upright, debug build (`build/r16_perf.py`; Photo and Video each set
+once, then 3 cold starts each). No side-by-side run against 0.4.0 was made this round, and the
+emulator's own state moved the numbers more than any change could: the same build measured
+after about 40 camera opens and again right after a cold boot:
+
+| | Video | Photo |
+|---|---|---|
+| Launch, after ~40 camera opens (4 starts) | 903, 679, 653, 790 ms (median 734) | 637, 607, 673, 1271 ms (median 655) |
+| Camera ready, the same starts | 907, 697, 677, 810 ms (median 753) | 626, 614, 671, 1330 ms (median 648) |
+| Launch, right after a cold boot (3 starts) | 1324, 1027, 963 ms (median 1027) | 1015, 1054, 1123 ms (median 1054) |
+| Camera ready, the same starts | 1377, 1144, 1078 ms (median 1144) | 1091, 1110, 1118 ms (median 1110) |
+
+0.4.0 measured 607 / 619 ms upright on a warm emulator; right after a boot this emulator has
+started in about 1.0-1.2 s before ('Launch, right after boot' further down). What 0.5.0 adds to the start is small (a
+preference type check, the phone's accent colour, the high-speed rates read from the lens list
+already read); a real A/B against 0.4.0 is owed (next round or the phone run's cold starts).
+
+| | 0.5.0 |
+|---|---|
+| Record start, press to first frame (self-test, both runs after the cold-boot run) | 120, 161 ms (recording started 76, 142 ms) |
+| Direct take, press to recording (one repeating-request change, #261) | 55, 68 ms |
+| Photo, press to capture start (continuous autofocus, emulator camera) | 397-460 ms (12 presses) |
+| Photo, press to the first picture | 585-743 ms |
+| HDR of 4 exposures, 1280x960, fused (two bands) | 341 ms (single band: about the same) |
+| DNG, 1280x960, written by Reelmark's writer | 57 ms |
+| Long exposure, frames stacked | 48 in 3 s (the emulator camera's 16 fps), half float |
+
+The first self-test after the cold boot and a fresh install ran with everything slow (2.7 s from
+press to recording, the system still compiling the new APK) and its stills step didn't finish
+within the script's 7 minutes; the next two runs passed 10/10 at the numbers above.
+
 ## 0.4.0 (2026-12-23): the real-phone run's fixes, the vertical picture, looks and presets
 
 Same emulator (2160x3840, 640 dpi), back camera, upright, debug builds.

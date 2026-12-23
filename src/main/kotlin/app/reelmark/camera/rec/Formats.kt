@@ -159,7 +159,7 @@ object Formats {
     val keyFrameNote = "Android's recorder chooses the key-frame interval itself (about 1 s); it can't be set"
 
     /** Bitrate choices: "auto" follows the camera's profile; the rest are Mbit/s. */
-    val BITRATES = listOf("auto", "10", "25", "50", "100", "200")
+    val BITRATES = listOf("auto", "bpp", "10", "25", "50", "100", "200")   // "bpp": from the picture size (0.5.0)
 
     /** The video bitrate for a choice; [auto] is the profile-based figure. */
     fun bitrate(choice: String, auto: Int): Int = choice.toIntOrNull()?.let { it * 1_000_000 } ?: auto

@@ -325,9 +325,26 @@ object Hud {
             if (rec != recording || warn != warning) {
                 rec = recording
                 warn = warning
-                contentDescription = if (recording) "Stop recording" else "Record"
+                if (!photo) contentDescription = if (recording) "Stop recording" else "Record"
                 invalidate()
             }
+        }
+
+        // the Photo mode's shutter (#273): a white disc; while a timer, interval or long exposure
+        // runs, an amber ring with its countdown or progress, or a stop square
+        private var photo = false
+        private var running = false
+        private var label: String? = null
+        private val white = Theme.fill(Theme.TEXT)
+        private val labelP = Theme.text(20f, Theme.TEXT, Theme.BOLD).apply { textAlign = Paint.Align.CENTER }
+
+        fun setPhoto(isPhoto: Boolean, isRunning: Boolean, text: String?) {
+            if (photo == isPhoto && running == isRunning && label == text) return
+            photo = isPhoto
+            running = isRunning
+            label = text
+            if (!isPhoto) contentDescription = if (rec) "Stop recording" else "Record"
+            invalidate()
         }
 
         override fun onDraw(c: Canvas) {
@@ -336,6 +353,25 @@ object Hud {
             val cy = height / 2f
             val rad = s / 2f - Theme.dp(3f)
             c.drawCircle(cx, cy, rad, bg)
+            if (photo) {
+                ring.color = if (running) Theme.ACCENT else Theme.TEXT
+                c.drawCircle(cx, cy, rad, ring)
+                val t = label
+                when {
+                    running && t != null -> {
+                        labelP.textSize = minOf(Theme.dp(20f), rad * 0.62f)
+                        labelP.color = Theme.ACCENT
+                        c.drawText(t, cx, baseline(labelP, cy), labelP)
+                    }
+                    running -> {
+                        val q = rad * 0.38f
+                        r.set(cx - q, cy - q, cx + q, cy + q)
+                        c.drawRoundRect(r, Theme.dp(4f), Theme.dp(4f), white)
+                    }
+                    else -> c.drawCircle(cx, cy, rad * 0.78f, white)
+                }
+                return
+            }
             ring.color = if (rec) Theme.REC else Theme.TEXT
             c.drawCircle(cx, cy, rad, ring)
             if (rec) {
@@ -365,7 +401,7 @@ object Hud {
     // ------------------------------------------------------------------------------------------
     /** A row of parameter readouts: small label (+ auto badge or lock) above a large value. */
     class ReadoutStrip(c: Context) : View(c) {
-        class Cell(val label: String) {
+        class Cell(var label: String) {
             var value = ""
             var auto = false
             var locked = false
@@ -385,6 +421,7 @@ object Hud {
                 "ISO" -> "ISO"
                 "WB" -> "White balance"
                 "TINT" -> "Tint"
+                "EV" -> "Exposure compensation"
                 else -> caption
             }
         }
@@ -864,8 +901,9 @@ object Hud {
     // ------------------------------------------------------------------------------------------
     /** Bottom tab bar in portrait, a side rail in landscape. */
     class TabBar(c: Context) : View(c) {
-        private val labels = arrayOf("Camera", "Media", "Settings")
-        private val icons = intArrayOf(Icons.CAMERA, Icons.MEDIA, Icons.SETTINGS)
+        // Photo and Video are the camera in each mode (#273)
+        private val labels = arrayOf("Photo", "Video", "Media", "Settings")
+        private val icons = intArrayOf(Icons.STILL, Icons.CAMERA, Icons.MEDIA, Icons.SETTINGS)
         private var current = 0
         private var vertical = false
         private var onItem: OnItem? = null

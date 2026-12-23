@@ -1,0 +1,441 @@
+package app.reelmark.camera
+
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.os.SystemClock
+import android.util.Log
+import app.reelmark.camera.rec.FramePipeline
+import net.sourceforge.opencamera.cameracontroller.RawImage
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+/** The Photo mode (#273): what the shutter does in each drive, the self-timer, interval pictures
+ *  and long exposures, and saving what the camera's still and RAW streams deliver (the engine's
+ *  photo mode: full-size pictures, not frames of the video stream). Long exposures are the one
+ *  exception: they stack the video stream's frames on the GPU, live (PhotoRules.LongKind). */
+internal class PhotoMode(private val a: CineActivity) {
+    enum class State { IDLE, COUNTDOWN, CAPTURING, INTERVAL, STACKING, SAVING }
+
+    var state = State.IDLE
+        private set
+    /** When the self-timer fires (uptime ms). */
+    var countdownEnd = 0L
+        private set
+    /** Interval pictures taken in this run. */
+    var intervalTaken = 0
+        private set
+    private var intervalCapturing = false
+    private var stackStart = 0L
+    private var pressUptime = 0L
+    private var name = ""
+    private var aeLockBefore = false
+    /** Pictures saved and failed since start, and the last ones' names (the photo test). */
+    @Volatile var saved = 0
+        private set
+    @Volatile var failed = 0
+        private set
+    val savedFiles = java.util.Collections.synchronizedList(ArrayList<String>())
+    /** Press to capture start and to the first picture, last time (ms; -1 unknown). */
+    @Volatile var lastPressToCapture = -1L
+    @Volatile var lastPressToPicture = -1L
+    private val pending = AtomicInteger(0)
+
+    val on get() = ModeSettings.current() == ModeSettings.Mode.PHOTO
+    fun drive() = PhotoRules.Drive.of(Prefs.str(Prefs.PHOTO_DRIVE))
+    fun format() = PhotoRules.Format.of(Prefs.str(Prefs.PHOTO_FORMAT))
+    fun aspect() = PhotoRules.Aspect.of(Prefs.str(Prefs.PHOTO_ASPECT))
+    fun longKind() = PhotoRules.LongKind.of(Prefs.str(Prefs.LONG_KIND))
+
+    /** The engine runs a video session (frames reach the pipeline): in Video, and for a long
+     *  exposure, which stacks those frames. */
+    fun wantsVideoSession() = !on || drive() == PhotoRules.Drive.LONG
+
+    /** Busy with something a mode, lens or drive change must not cut into. */
+    val busy get() = state != State.IDLE || pending.get() > 0
+
+    /** The bracket's frame count (bracketing or HDR). */
+    fun bracketCount() = if (drive() == PhotoRules.Drive.HDR) Prefs.integer(Prefs.HDR_N).coerceIn(3, 6)
+    else Prefs.integer(Prefs.BRACKET_N).coerceIn(3, 7)
+
+    /** EV between bracket frames: the setting for bracketing; HDR spreads 4 EV over its frames. */
+    fun bracketStep(): Double = if (drive() == PhotoRules.Drive.HDR) (if (bracketCount() <= 4) 2.0 else 1.3)
+    else Prefs.str(Prefs.BRACKET_STEP).toDoubleOrNull() ?: 1.0
+
+    /** What a press does now, for the button's TalkBack name. */
+    fun describe(): String = PhotoRules.describe(drive(), format(), Prefs.integer(Prefs.PHOTO_TIMER),
+            when (drive()) {
+                PhotoRules.Drive.BURST -> Prefs.integer(Prefs.BURST_N)
+                PhotoRules.Drive.BRACKET, PhotoRules.Drive.HDR -> bracketCount()
+                PhotoRules.Drive.INTERVAL -> Prefs.integer(Prefs.INTERVAL_N)
+                else -> 1
+            })
+
+    /** The countdown or progress shown on the picture, or null. */
+    fun banner(now: Long = SystemClock.uptimeMillis()): String? = when (state) {
+        State.COUNTDOWN -> PhotoRules.countdownText(countdownEnd - now)
+        State.INTERVAL -> "${intervalTaken}" + (Prefs.integer(Prefs.INTERVAL_N).takeIf { it > 0 }?.let { "/$it" } ?: "")
+        State.STACKING -> "%.1fs".format(java.util.Locale.US, (now - stackStart) / 1000.0)
+        else -> null
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // the shutter
+
+    /** The shutter button (or a volume key): starts, or stops what is running. */
+    fun shutter() {
+        when (state) {
+            State.COUNTDOWN -> {
+                cancel("Self-timer cancelled")
+                return
+            }
+            State.INTERVAL -> {
+                cancel("Interval pictures stopped after $intervalTaken")
+                return
+            }
+            State.STACKING -> {
+                finishStack()
+                return
+            }
+            State.CAPTURING, State.SAVING -> return   // the last press is still being taken
+            State.IDLE -> Unit
+        }
+        if (a.preview.cameraController == null || a.preview.isOpeningCamera) {
+            a.showToast("The camera is still starting; try again in a moment")
+            return
+        }
+        if (!Stills.queueAccepts(pending.get())) {
+            a.showToast("Still saving the last pictures")
+            return
+        }
+        val t = Prefs.integer(Prefs.PHOTO_TIMER)
+        if (t > 0) {
+            state = State.COUNTDOWN
+            countdownEnd = SystemClock.uptimeMillis() + t * 1000L
+            a.ui.post(tick)
+            a.refreshShutter()
+            return
+        }
+        fire()
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            if (state != State.COUNTDOWN) return
+            val left = countdownEnd - SystemClock.uptimeMillis()
+            if (left <= 0) {
+                fire()
+                return
+            }
+            a.refreshShutter()
+            a.ui.postDelayed(this, minOf(250L, left))
+        }
+    }
+
+    /** Stops a countdown, interval run or stack (no picture from it). */
+    fun cancel(message: String? = null) {
+        a.ui.removeCallbacks(tick)
+        a.ui.removeCallbacks(nextInterval)
+        a.ui.removeCallbacks(stackTimeUp)
+        if (state == State.STACKING) {
+            a.pipelineOrNull()?.stopStack()
+            a.colour.showStack(false)
+            restoreAeLock()
+        }
+        if (state == State.COUNTDOWN || state == State.INTERVAL || state == State.STACKING) state = State.IDLE
+        intervalCapturing = false
+        message?.let { a.showToast(it) }
+        a.refreshShutter()
+    }
+
+    private fun fire() {
+        when (drive()) {
+            PhotoRules.Drive.LONG -> startStack()
+            PhotoRules.Drive.INTERVAL -> {
+                state = State.INTERVAL
+                intervalTaken = 0
+                takeOne()
+            }
+            else -> {
+                state = State.CAPTURING
+                takeOne()
+            }
+        }
+        a.refreshShutter()
+    }
+
+    private fun takeOne() {
+        if (a.preview.cameraController == null) {
+            state = State.IDLE
+            return
+        }
+        name = CineAppInterface.clipName()
+        pressUptime = SystemClock.uptimeMillis()
+        lastPressToCapture = -1
+        lastPressToPicture = -1
+        intervalCapturing = true
+        Log.i(TAG, "photo: ${drive().title}, ${format().title}, ${aspect().title}")
+        a.preview.takePicturePressed(false, false)
+    }
+
+    private val nextInterval = Runnable {
+        if (state == State.INTERVAL) takeOne()
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // the engine's callbacks (its camera thread)
+
+    fun onCaptureStarted() {
+        if (lastPressToCapture < 0) lastPressToCapture = SystemClock.uptimeMillis() - pressUptime
+    }
+
+    private fun gotPicture() {
+        if (lastPressToPicture < 0) {
+            lastPressToPicture = SystemClock.uptimeMillis() - pressUptime
+            Log.i(TAG, "shutter: press to capture $lastPressToCapture ms, to the picture $lastPressToPicture ms")
+        }
+    }
+
+    /** One JPEG from the camera. */
+    fun onJpeg(data: ByteArray) {
+        gotPicture()
+        val f = format()
+        if (!f.processed) return   // RAW only: the engine's JPEG is not kept
+        val n = nameNow()
+        save("${f.title}") { PhotoSaver.saveProcessed(a, data, n, f, aspect(), quality()) }
+    }
+
+    /** A burst or bracket of JPEGs. */
+    fun onBurst(images: List<ByteArray>) {
+        gotPicture()
+        val f = format()
+        val n = nameNow()
+        val asp = aspect()
+        if (drive() == PhotoRules.Drive.HDR) {
+            val keep = Prefs.bool(Prefs.HDR_KEEP)
+            save("HDR") {
+                if (keep) images.forEachIndexed { i, j -> PhotoSaver.saveProcessed(a, j, "${n}_EV${i + 1}", PhotoRules.Format.JPEG, asp, quality()) }
+                val fused = PhotoSaver.fuseHdr(images, asp)
+                val still = f.still ?: app.reelmark.camera.rec.Formats.Still.JPEG
+                fused?.let { PhotoSaver.saveBitmap(a, it, "${n}_HDR", still, quality()) }
+            }
+            return
+        }
+        if (!f.processed) return
+        images.forEachIndexed { i, j ->
+            save("${f.title} ${i + 1}/${images.size}") { PhotoSaver.saveProcessed(a, j, "${n}_${i + 1}", f, asp, quality()) }
+        }
+    }
+
+    /** One RAW frame. */
+    fun onRaw(raw: RawImage) {
+        gotPicture()
+        val n = nameNow()
+        val asp = aspect()
+        save("DNG") { PhotoSaver.saveDng(a, raw, n, asp) }
+    }
+
+    /** A burst or bracket of RAW frames. */
+    fun onRawBurst(raws: List<RawImage>) {
+        val n = nameNow()
+        val asp = aspect()
+        if (drive() == PhotoRules.Drive.HDR && format().processed) {
+            raws.forEach { it.close() }   // the HDR is made from the JPEGs; no RAW is kept
+            return
+        }
+        raws.forEachIndexed { i, r -> save("DNG ${i + 1}/${raws.size}") { PhotoSaver.saveDng(a, r, "${n}_${i + 1}", asp) } }
+    }
+
+    /** Every callback of one press has come (the engine's onPictureCompleted). */
+    fun onCompleted() = a.ui.post {
+        intervalCapturing = false
+        if (state == State.INTERVAL) {
+            intervalTaken++
+            if (PhotoRules.intervalGoesOn(intervalTaken, Prefs.integer(Prefs.INTERVAL_N))) {
+                val wait = maxOf(0L, Prefs.integer(Prefs.INTERVAL_S) * 1000L - (SystemClock.uptimeMillis() - pressUptime))
+                a.ui.postDelayed(nextInterval, wait)
+            } else {
+                state = State.IDLE
+                a.showToast("Interval pictures done: $intervalTaken")
+            }
+        } else if (state == State.CAPTURING) {
+            state = State.IDLE
+        }
+        a.refreshShutter()
+    }
+
+    fun onError() = a.ui.post {
+        Log.w(TAG, "photo: the camera didn't take the picture")
+        a.showToast("The picture wasn't taken")
+        if (state == State.CAPTURING || state == State.INTERVAL) state = State.IDLE
+        a.refreshShutter()
+    }
+
+    private fun nameNow() = name.ifEmpty { CineAppInterface.clipName() }
+
+    private fun quality() = Prefs.integer(Prefs.JPEG_QUALITY).coerceIn(50, 100)
+
+    /** Saves on the photo thread, one after another; counts and says what happened. */
+    private fun save(what: String, job: () -> android.net.Uri?) {
+        pending.incrementAndGet()
+        work.execute {
+            val t0 = SystemClock.uptimeMillis()
+            val uri = try {
+                job()
+            } catch (e: Throwable) {   // out of memory included: the app carries on
+                Log.w(TAG, "photo $what not saved: $e")
+                null
+            }
+            val left = pending.decrementAndGet()
+            Log.i(TAG, "photo $what " + (if (uri != null) "saved ($uri)" else "failed") + " in ${SystemClock.uptimeMillis() - t0} ms")
+            if (uri != null) {
+                saved++
+                savedFiles += what
+            } else failed++
+            a.ui.post {
+                a.showToast(if (uri != null) "Saved: $what" else "The $what couldn't be saved")
+                if (left == 0 && state == State.SAVING) state = State.IDLE
+                a.refreshShutter()
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // long exposure
+
+    private val stackTimeUp = Runnable { if (state == State.STACKING) finishStack() }
+
+    /** The stack's size and mapping: the stream's full picture, as the screen shows it. */
+    private fun stackGeometry(pl: FramePipeline): Pair<IntArray, FloatArray> {
+        val lens = a.currentLens
+        val sideways = (lens?.sensorOrientation ?: 90) % 180 == 90
+        val nw = if (sideways) pl.inputHeight else pl.inputWidth
+        val nh = if (sideways) pl.inputWidth else pl.inputHeight
+        val rot = (360 - 90 * (a.display?.rotation ?: 0)) % 360
+        val w = if (rot % 180 == 90) nh else nw
+        val h = if (rot % 180 == 90) nw else nh
+        return intArrayOf(w, h, rot) to FramePipeline.mapping(nw, nh, rot, false, w, h)
+    }
+
+    private fun startStack() {
+        val pl = a.pipelineOrNull()
+        if (pl == null || !pl.isOk || !a.sessionFeedsPipeline()) {
+            state = State.IDLE
+            a.showToast("Long exposures need the camera's video stream: try again in a moment")
+            return
+        }
+        val (size, map) = stackGeometry(pl)
+        if (!pl.startStack(longKind().ordinal, size[0], size[1], map)) {
+            state = State.IDLE
+            a.showToast("This phone's GPU can't stack frames (OpenGL ES 3 needed)")
+            return
+        }
+        // the exposure stays as it is for the whole stack, where the lens can lock it
+        aeLockBefore = Prefs.bool(Prefs.AE_LOCK)
+        if (a.currentLens?.caps?.aeLock == true && !aeLockBefore) {
+            Prefs.put(Prefs.AE_LOCK, true)
+            a.applyRequestKeys()
+        }
+        name = CineAppInterface.clipName()
+        stackStart = SystemClock.uptimeMillis()
+        state = State.STACKING
+        a.colour.showStack(true)
+        val secs = Prefs.integer(Prefs.LONG_S)
+        if (secs > 0) a.ui.postDelayed(stackTimeUp, secs * 1000L)
+        a.showToast("Long exposure: ${longKind().short}" + if (secs > 0) ", $secs s" else ", until the shutter is pressed again")
+        a.ui.post(stackTicker)
+    }
+
+    private val stackTicker = object : Runnable {
+        override fun run() {
+            if (state != State.STACKING) return
+            a.refreshShutter()
+            a.ui.postDelayed(this, 200)
+        }
+    }
+
+    private fun restoreAeLock() {
+        if (Prefs.bool(Prefs.AE_LOCK) != aeLockBefore) {
+            Prefs.put(Prefs.AE_LOCK, aeLockBefore)
+            a.applyRequestKeys()
+        }
+    }
+
+    /** Ends the stack and saves it (as JPEG for the RAW formats: a stack has no RAW). */
+    fun finishStack() {
+        val pl = a.pipelineOrNull() ?: return cancel()
+        a.ui.removeCallbacks(stackTimeUp)
+        pl.stopStack()
+        val frames = pl.stackFrames
+        val secs = (SystemClock.uptimeMillis() - stackStart) / 1000.0
+        state = State.SAVING
+        restoreAeLock()
+        val turn = ((a.recordRotation() - stackGeometry(pl).first[2]) % 360 + 360) % 360
+        val asp = aspect()
+        val f = format()
+        val still = f.still ?: app.reelmark.camera.rec.Formats.Still.JPEG
+        val n = "${name}_LONG"
+        Log.i(TAG, "long exposure: $frames frames in ${"%.1f".format(java.util.Locale.US, secs)} s (${longKind().short}), " +
+                "half-float ${pl.stackHalfFloat}")
+        save("long exposure ($frames frames)") {
+            val b = pl.grabStack() ?: return@save null
+            a.ui.post { a.colour.showStack(false) }
+            val up = if (turn == 0) b else Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(turn.toFloat()) }, true)
+                    .also { if (it !== b) b.recycle() }
+            PhotoSaver.saveBitmap(a, PhotoSaver.uprightCrop(up, 0, asp), n, still, quality())
+        }
+        a.refreshShutter()
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // the photo test (debug builds): one press, then a summary once everything is saved
+
+    fun runTest(path: String, holdMs: Long) {
+        val t0 = SystemClock.uptimeMillis()
+        val before = saved
+        val failedBefore = failed
+        savedFiles.clear()
+        shutter()
+        val longS = Prefs.integer(Prefs.LONG_S)
+        if (drive() == PhotoRules.Drive.LONG && longS == 0) a.ui.postDelayed({ shutter() }, holdMs)
+        if (drive() == PhotoRules.Drive.INTERVAL) a.ui.postDelayed({ if (state == State.INTERVAL) shutter() }, holdMs)
+        fun check() {
+            val waited = SystemClock.uptimeMillis() - t0
+            if ((state != State.IDLE || pending.get() > 0 || saved + failed == before + failedBefore) && waited < 60_000) {
+                a.ui.postDelayed({ check() }, 300)
+                return
+            }
+            val o = JSONObject()
+            o.put("mode", "photo")
+            o.put("drive", drive().key)
+            o.put("format", format().key)
+            o.put("aspect", aspect().key)
+            o.put("timer_s", Prefs.integer(Prefs.PHOTO_TIMER))
+            o.put("saved", saved - before)
+            o.put("failed", failed - failedBefore)
+            o.put("files", JSONArray(savedFiles.toList()))
+            o.put("press_to_capture_ms", lastPressToCapture)
+            o.put("press_to_picture_ms", lastPressToPicture)
+            o.put("picture_size", a.preview.currentPictureSize?.let { "${it.width}x${it.height}" } ?: "")
+            o.put("lens", a.currentLens?.describe() ?: "")
+            o.put("waited_ms", waited)
+            a.pipelineOrNull()?.let { o.put("stack_frames", it.stackFrames); o.put("stack_half_float", it.stackHalfFloat) }
+            try {
+                File(a.outFile(path).path).writeText(o.toString(2))
+                Log.i(TAG, "photo test written: $o")
+            } catch (e: Exception) {
+                Log.e(TAG, "photo test not written", e)
+            }
+        }
+        a.ui.postDelayed({ check() }, 500)
+    }
+
+    companion object {
+        private const val TAG = "Reelmark"
+
+        /** One saving thread: pictures are written one after another, at low priority. */
+        private val work = Executors.newSingleThreadExecutor { r -> Thread(r, "rm-photo").apply { priority = Thread.NORM_PRIORITY - 1 } }
+    }
+}

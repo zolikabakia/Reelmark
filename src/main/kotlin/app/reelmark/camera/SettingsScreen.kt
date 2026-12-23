@@ -91,7 +91,8 @@ internal class SettingsScreen(private val a: CineActivity) {
     private fun define() {
         choice("RECORDING", "Codec", Prefs.CODEC)   // filled from the phone's encoders (Formats)
         choice("RECORDING", "Resolution", Prefs.QUALITY)   // filled from the camera
-        choice("RECORDING", "Bitrate", Prefs.BITRATE, arrayOf("Auto (from the camera)", "10 Mbit/s", "25 Mbit/s", "50 Mbit/s", "100 Mbit/s", "200 Mbit/s"),
+        choice("RECORDING", "Bitrate", Prefs.BITRATE, arrayOf("Auto (from the camera)", "Auto (from the picture size and codec)",
+                "10 Mbit/s", "25 Mbit/s", "50 Mbit/s", "100 Mbit/s", "200 Mbit/s"),
                 Formats.BITRATES.toTypedArray())
         choice("RECORDING", "Container", Prefs.CONTAINER)   // MP4; MOV greyed out with the reason
         action("RECORDING", "Key-frame interval: chosen by Android") { info("Key-frame interval", Formats.keyFrameNote) }
@@ -100,11 +101,23 @@ internal class SettingsScreen(private val a: CineActivity) {
         choice("RECORDING", "Colour", Prefs.COLOR, arrayOf("Standard (Rec.709)", "Flat (for grading)"), arrayOf("rec709", "flat"))
         choice("RECORDING", "When frames drop", Prefs.DROP_ACTION, arrayOf("Show a warning", "Stop recording"), arrayOf("warn", "stop"))
         toggle("RECORDING", "Also record a small proxy copy", Prefs.PROXY)
+        // #261: where the GPU can't record 10-bit or HLG, straight from the camera instead
+        toggle("RECORDING", "10-bit and HLG straight from the camera where the GPU can't (no look, proxy or stills during the take)", Prefs.DIRECT_OK)
+        // #162: 120 and 240 fps where the lens offers them (the frame-rate ruler)
+        choice("RECORDING", "Slow motion plays at", Prefs.SLOWMO_PLAY, arrayOf("30 fps (slowed down)", "24 fps (slowed down)", "Its own rate (slow it in an editor)"),
+                arrayOf("30", "24", "0"), intValue = true)
+        choice("RECORDING", "Timelapse", Prefs.LAPSE_S, TakeKind.LAPSE_S.map { if (it == 0.0) "Off" else "A frame every ${if (it < 1) it.toString() else it.toInt().toString()} s" }.toTypedArray(),
+                TakeKind.LAPSE_S.map { if (it == 0.0) "0" else it.toString() }.toTypedArray())
 
         choice("CAMERA", "Clip shape", Prefs.CLIP_SHAPE, ClipShape.Mode.entries.map { it.title }.toTypedArray(),
                 ClipShape.Mode.entries.map { it.key }.toTypedArray())
         choice("CAMERA", "Record start / stop cue", Prefs.INDICATOR, arrayOf("None", "Beep", "Beep and screen flash"), arrayOf("none", "beep", "beep_flash"))
-        toggle("CAMERA", "Volume keys start and stop recording", Prefs.VOLUME_RECORD)
+        // 0.5.0: what the volume keys do (was a record toggle), the long-press time, back twice
+        choice("CAMERA", "Volume keys", Prefs.VOLUME_ACTION, ControlRules.Volume.entries.map { it.title }.toTypedArray(),
+                ControlRules.Volume.entries.map { it.key }.toTypedArray())
+        choice("CAMERA", "Long press takes", Prefs.HOLD_MS, TouchRules.HOLD_MS.map { "$it ms" }.toTypedArray(),
+                TouchRules.HOLD_MS.map { it.toString() }.toTypedArray(), intValue = true)
+        toggle("CAMERA", "Back twice to leave Reelmark", Prefs.BACK_TWICE)
         choice("SCREEN", "Accent colour", Prefs.ACCENT_COLOR, Theme.ACCENTS.values.map { it.first }.toTypedArray(),
                 Theme.ACCENTS.keys.toTypedArray())
         choice("SCREEN", "Overlay opacity", Prefs.OVERLAY_OPACITY, arrayOf("40%", "55%", "70%", "85%", "100%"),
@@ -128,8 +141,10 @@ internal class SettingsScreen(private val a: CineActivity) {
         toggle("CAMERA", "Keep the current orientation", Prefs.LOCK_ORIENT)
         toggle("CAMERA", "Mirror the front camera", Prefs.MIRROR_FRONT)
 
-        choice("AUDIO", "Input", Prefs.AUDIO_SRC, arrayOf("Camera microphone (tuned)", "Plain microphone", "Unprocessed", "No sound"),
-                arrayOf("camcorder", "mic", "unprocessed", "none"))
+        // 0.5.0: the phone's own choice and a voice input too (the person's other app's list)
+        choice("AUDIO", "Input", Prefs.AUDIO_SRC, arrayOf("Automatic (the phone decides)", "Camera microphone (tuned)", "Plain microphone",
+                "Unprocessed", "Voice (noise and echo reduced)", "No sound"),
+                arrayOf("auto", "camcorder", "mic", "unprocessed", "voice", "none"))
         choice("AUDIO", "Microphone", Prefs.MIC)   // filled from the phone
         choice("AUDIO", "Sound format", Prefs.AUDIO_FORMAT)   // AAC; PCM greyed out with the reason
         choice("AUDIO", "Channels", Prefs.CHANNELS, arrayOf("Mono", "Stereo"), arrayOf("mono", "stereo"))
@@ -158,6 +173,34 @@ internal class SettingsScreen(private val a: CineActivity) {
         action("COLOUR", "About RM Log") { info("RM Log", RM_LOG_NOTE) }
 
         choice("STILLS", "Still format", Prefs.STILL_FORMAT)   // only what this phone can write
+
+        // the Photo mode (#273): also on the camera screen's Drive, Format and Timer tools
+        choice("PHOTO", "Photo format", Prefs.PHOTO_FORMAT, PhotoRules.Format.entries.map { it.title }.toTypedArray(),
+                PhotoRules.Format.entries.map { it.key }.toTypedArray())
+        choice("PHOTO", "Photo shape", Prefs.PHOTO_ASPECT, PhotoRules.Aspect.entries.map { it.title }.toTypedArray(),
+                PhotoRules.Aspect.entries.map { it.key }.toTypedArray())
+        choice("PHOTO", "JPEG quality", Prefs.JPEG_QUALITY, arrayOf("80", "90", "95", "100"), arrayOf("80", "90", "95", "100"), intValue = true)
+        choice("PHOTO", "Drive", Prefs.PHOTO_DRIVE, PhotoRules.Drive.entries.map { it.title }.toTypedArray(),
+                PhotoRules.Drive.entries.map { it.key }.toTypedArray())
+        choice("PHOTO", "Self-timer", Prefs.PHOTO_TIMER, PhotoRules.TIMERS.map { if (it == 0) "Off" else "$it seconds" }.toTypedArray(),
+                PhotoRules.TIMERS.map { it.toString() }.toTypedArray(), intValue = true)
+        choice("PHOTO", "Burst length", Prefs.BURST_N, PhotoRules.BURST_COUNTS.map { "$it pictures" }.toTypedArray(),
+                PhotoRules.BURST_COUNTS.map { it.toString() }.toTypedArray(), intValue = true)
+        choice("PHOTO", "Bracket frames", Prefs.BRACKET_N, PhotoRules.BRACKET_COUNTS.map { "$it frames" }.toTypedArray(),
+                PhotoRules.BRACKET_COUNTS.map { it.toString() }.toTypedArray(), intValue = true)
+        choice("PHOTO", "Bracket step", Prefs.BRACKET_STEP, PhotoRules.BRACKET_STEPS.map { "%.1f EV".format(java.util.Locale.US, it) }.toTypedArray(),
+                PhotoRules.BRACKET_STEPS.map { "%.1f".format(java.util.Locale.US, it) }.toTypedArray())
+        choice("PHOTO", "HDR frames", Prefs.HDR_N, PhotoRules.HDR_COUNTS.map { "$it exposures" }.toTypedArray(),
+                PhotoRules.HDR_COUNTS.map { it.toString() }.toTypedArray(), intValue = true)
+        toggle("PHOTO", "Also keep the exposures an HDR is made from", Prefs.HDR_KEEP)
+        choice("PHOTO", "Interval", Prefs.INTERVAL_S, PhotoRules.INTERVALS_S.map { "Every $it seconds" }.toTypedArray(),
+                PhotoRules.INTERVALS_S.map { it.toString() }.toTypedArray(), intValue = true)
+        choice("PHOTO", "Interval pictures", Prefs.INTERVAL_N, PhotoRules.INTERVAL_COUNTS.map { if (it == 0) "Until stopped" else "$it pictures" }.toTypedArray(),
+                PhotoRules.INTERVAL_COUNTS.map { it.toString() }.toTypedArray(), intValue = true)
+        choice("PHOTO", "Long exposure", Prefs.LONG_KIND, PhotoRules.LongKind.entries.map { it.title }.toTypedArray(),
+                PhotoRules.LongKind.entries.map { it.key }.toTypedArray())
+        choice("PHOTO", "Long exposure length", Prefs.LONG_S, PhotoRules.LONG_SECONDS.map { if (it == 0) "Until the shutter is pressed again" else "$it seconds" }.toTypedArray(),
+                PhotoRules.LONG_SECONDS.map { it.toString() }.toTypedArray(), intValue = true)
 
         choice("CAMERA PROCESSING", "Noise reduction", Prefs.NOISE_MODE)   // the lens's own modes
         choice("CAMERA PROCESSING", "Sharpening", Prefs.EDGE_MODE)
@@ -473,7 +516,7 @@ internal class SettingsScreen(private val a: CineActivity) {
                 a.refreshAll()
                 a.relayout()
             }
-            Prefs.PROXY, Prefs.SAMPLE_RATE, Prefs.BITRATE -> a.prepareRecorder()
+            Prefs.PROXY, Prefs.SAMPLE_RATE, Prefs.BITRATE, Prefs.DIRECT_OK, Prefs.SLOWMO_PLAY, Prefs.LAPSE_S -> a.prepareRecorder()
             Prefs.COLOUR_MODE, Prefs.LUT, Prefs.LUT_INTERP, Prefs.LUT_MEASURE, Prefs.LOOK_IN_PROXY -> {
                 if (key == Prefs.LUT) a.colour.retryIfFailed(Prefs.str(Prefs.LUT))   // (#200)
                 a.colour.refresh()
@@ -508,6 +551,11 @@ internal class SettingsScreen(private val a: CineActivity) {
             }
             Prefs.FLIP, Prefs.MIRROR_FRONT -> applyPreviewTransform(a)
             Prefs.INDICATOR -> a.updateTone()   // a beep chosen now sounds at the next press (#86)
+            // the Photo mode (#273): RAW and the shape change the session; the drive and its
+            // counts reach the engine's burst set-up
+            Prefs.PHOTO_FORMAT, Prefs.PHOTO_ASPECT -> if (a.photo.on) a.modeChanged(true)
+            Prefs.PHOTO_DRIVE, Prefs.BURST_N, Prefs.BRACKET_N, Prefs.BRACKET_STEP, Prefs.HDR_N -> if (a.photo.on) a.modeChanged(false)
+            Prefs.PHOTO_TIMER, Prefs.LONG_KIND, Prefs.LONG_S, Prefs.INTERVAL_S, Prefs.INTERVAL_N, Prefs.JPEG_QUALITY -> a.refreshShutter()
         }
         a.refreshAll()
         a.startAudio()
@@ -740,13 +788,17 @@ internal class SettingsScreen(private val a: CineActivity) {
         a.settingsReplaced()   // within this lens; lens outputs, meter, cue, lens ids (#80)
         applyOrientationLock(a)
         applyPreviewTransform(a)
-        a.preview.reopenCamera()
+        // Photo or Video may have changed (a preset's mode, #273): the session follows
+        a.modeChanged(true)
         a.refreshAll()
         refresh()
     }
 
     private fun apply(p: JSONObject?) {
         if (p == null || a.isRecording) return
+        a.photo.cancel()
+        // the preset's mode first, so the mode being left keeps its own settings (#273)
+        Presets.modeOf(p)?.let { ModeSettings.switchTo(it) }
         Presets.apply(p)
         reapply()
         a.showToast("Preset loaded")

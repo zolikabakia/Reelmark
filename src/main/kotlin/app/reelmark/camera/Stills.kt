@@ -136,11 +136,9 @@ internal class Stills(private val a: CineActivity) {
 
     /** The engine's RAW frame (its thread). */
     fun onRaw(raw: RawImage) {
-        val uri = try {
-            StillWriter.save(a, dngName, Formats.Still.DNG) { raw.writeImage(it) }
-        } finally {
-            raw.close()
-        }
+        // Reelmark's own DNG writer, as in the photo mode (#273): Android's DngCreator refused the
+        // emulator's metadata (closes the image)
+        val uri = PhotoSaver.saveDng(a, raw, dngName, null)
         a.ui.post { finishDng(if (uri != null) "Still saved: DNG (RAW)" else "The DNG couldn't be saved") }
     }
 

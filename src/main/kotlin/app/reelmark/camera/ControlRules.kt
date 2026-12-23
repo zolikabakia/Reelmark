@@ -1,0 +1,92 @@
+package app.reelmark.camera
+
+import app.reelmark.camera.rec.Formats
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/** 0.5.0's control rules from the person's own camera apps, in Reelmark's own words (plain
+ *  Kotlin, unit-tested): the exposure modes A / P / M with two custom slots, what the volume keys
+ *  do, back twice to leave, the clip's size line, and the bitrate worked out from the picture. */
+object ControlRules {
+    /** How much of the exposure the camera decides. */
+    enum class CamMode(val key: String, val title: String) {
+        A("a", "Auto: the camera decides exposure, white balance and focus"),
+        P("p", "Program: auto exposure, the rest as you set it"),
+        M("m", "Manual exposure: your ISO and shutter"),
+        C1("c1", "Custom 1"),
+        C2("c2", "Custom 2");
+
+        companion object {
+            fun of(key: String) = entries.firstOrNull { it.key == key }
+        }
+    }
+
+    /** The settings a custom slot keeps. */
+    val SLOT_KEYS = listOf(Prefs.ISO_AUTO, Prefs.ISO, Prefs.SHUTTER_AUTO, Prefs.EXPOSURE_NS, Prefs.WB_AUTO, Prefs.WB_K,
+            Prefs.FOCUS_AUTO, Prefs.FOCUS_DIST, Prefs.EV)
+
+    /** The mode the settings amount to: a manual ISO or shutter is M; auto exposure with
+     *  anything else set by hand (white balance, focus, compensation) is P; all automatic is A.
+     *  A custom slot in use and unchanged shows as that slot. */
+    fun mode(isoAuto: Boolean, shutterAuto: Boolean, wbAuto: Boolean, focusAuto: Boolean, ev: Int, slot: CamMode? = null): CamMode = when {
+        slot == CamMode.C1 || slot == CamMode.C2 -> slot
+        !isoAuto || !shutterAuto -> CamMode.M
+        !wbAuto || !focusAuto || ev != 0 -> CamMode.P
+        else -> CamMode.A
+    }
+
+    /** What the volume keys do (up +1, down -1). */
+    enum class Volume(val key: String, val title: String) {
+        OFF("off", "Nothing (the keys are ignored)"),
+        SYSTEM("system", "The phone's volume"),
+        SHUTTER("shutter", "Record / take a picture"),
+        ZOOM("zoom", "Zoom"),
+        EXPOSURE("exposure", "Exposure compensation"),
+        ISO("iso", "ISO"),
+        FOCUS("focus", "Focus distance");
+
+        companion object {
+            fun of(key: String) = entries.firstOrNull { it.key == key } ?: SYSTEM
+        }
+    }
+
+    /** The volume setting from before 0.5.0's choice: 'Volume keys start and stop recording'. */
+    fun volumeFromOld(recordOn: Boolean) = if (recordOn) Volume.SHUTTER else Volume.SYSTEM
+
+    /** One step of [steps] from [now] in direction [dir] (+1 / -1), staying inside. */
+    fun step(steps: IntArray, now: Int, dir: Int): Int {
+        if (steps.isEmpty()) return now
+        val i = steps.indices.minByOrNull { kotlin.math.abs(steps[it] - now) } ?: 0
+        return steps[(i + dir).coerceIn(0, steps.size - 1)]
+    }
+
+    /** The back gesture leaves the app only when given twice within [WINDOW_MS]. */
+    const val WINDOW_MS = 2000L
+
+    fun backLeaves(lastBackMs: Long, nowMs: Long) = lastBackMs > 0 && nowMs - lastBackMs <= WINDOW_MS
+
+    /** The clip's size line: "100 Mb/s · 750 MB/min · 45 GB/h" (video and sound). */
+    fun sizeLine(videoBps: Int, audioBps: Int): String {
+        val bps = videoBps.toLong() + maxOf(0, audioBps)
+        val mbPerMin = bps * 60 / 8 / 1_000_000.0
+        val gbPerHour = bps * 3600 / 8 / 1_000_000_000.0
+        val mbps = videoBps / 1_000_000.0
+        return String.format(Locale.US, "%s Mb/s · %s MB/min · %s GB/h",
+                if (mbps >= 10) mbps.roundToInt().toString() else String.format(Locale.US, "%.1f", mbps),
+                mbPerMin.roundToInt().toString(),
+                if (gbPerHour >= 10) gbPerHour.roundToInt().toString() else String.format(Locale.US, "%.1f", gbPerHour))
+    }
+
+    /** Bits a pixel each codec needs for a clean picture of ordinary detail. */
+    fun bitsPerPixel(codec: Formats.VideoCodec): Double = when (codec) {
+        Formats.VideoCodec.H264 -> 0.14
+        Formats.VideoCodec.HEVC -> 0.09
+        Formats.VideoCodec.HEVC10, Formats.VideoCodec.HDR_HLG -> 0.11
+        Formats.VideoCodec.AV1 -> 0.07
+    }
+
+    /** The bitrate from the picture: width x height x frames a second x bits a pixel, within
+     *  2-200 Mbit/s ("Auto from the picture"). */
+    fun bppBitrate(w: Int, h: Int, fps: Int, codec: Formats.VideoCodec): Int =
+            (w.toDouble() * h * fps * bitsPerPixel(codec)).coerceIn(2_000_000.0, 200_000_000.0).toInt()
+}

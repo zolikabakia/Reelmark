@@ -52,6 +52,19 @@ class OverlayDrawer {
     private val levelDim = Theme.stroke(0x99FFFFFF.toInt(), 1.4f)
     private val levelFill = Theme.fill(Theme.ACCENT)
 
+    /** The Photo mode's countdown or progress, drawn large in the middle (#273); null for none. */
+    @Volatile var banner: String? = null
+    private val bannerText = Theme.text(64f, Color.WHITE, Theme.BOLD).apply {
+        textAlign = android.graphics.Paint.Align.CENTER
+        setShadowLayer(Theme.dp(4f), 0f, 0f, 0xAA000000.toInt())
+    }
+
+    private fun drawBanner(c: Canvas, w: Int, h: Int) {
+        val t = banner ?: return
+        bannerText.textSize = minOf(Theme.dp(64f), minOf(w, h) * 0.22f)
+        c.drawText(t, w / 2f, h / 2f + bannerText.textSize * 0.35f, bannerText)
+    }
+
     // the tap marker and the AE/AF lock label (B11)
     @Volatile private var tapX = 0f
     @Volatile private var tapY = 0f
@@ -290,6 +303,7 @@ class OverlayDrawer {
             }
         }
         drawLevel(c, w, h)
+        drawBanner(c, w, h)
         // the tap marker (B11): drawn where the finger touched, for a moment, or held with its label
         // while focus and exposure are locked; its colour follows the focus (waiting, failed, found)
         val lock = lockLabel

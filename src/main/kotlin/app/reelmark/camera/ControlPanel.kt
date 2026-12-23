@@ -26,7 +26,9 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         IRIS(cell = CineActivity.C_IRIS), ISO(cell = CineActivity.C_ISO), WB(cell = CineActivity.C_WB),
         TINT(cell = CineActivity.C_TINT), ZOOM(tool = CineActivity.T_ZOOM), STAB(tool = CineActivity.T_STAB),
         EV(tool = CineActivity.T_EV), FOCUS(tool = CineActivity.T_FOCUS), TOOLS(tool = CineActivity.T_TOOLS),
-        LUT(tool = CineActivity.T_LUT)
+        LUT(tool = CineActivity.T_LUT),
+        // the Photo mode's (#273)
+        DRIVE(tool = CineActivity.T_DRIVE), FORMAT(tool = CineActivity.T_FORMAT), TIMER(tool = CineActivity.T_TIMER)
     }
 
     /** The LUT panel's list (ids), and the stabilisation chips shown (their meaning). */
@@ -135,9 +137,171 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
             Mode.FOCUS -> buildFocus(cc)
             Mode.TOOLS -> buildTools()
             Mode.LUT -> buildLut(rec)
+            Mode.DRIVE -> buildDrive()
+            Mode.FORMAT -> buildFormat()
+            Mode.TIMER -> buildTimer()
             Mode.NONE -> Unit
         }
         box.requestLayout()
+    }
+
+    // ---- the Photo mode's panels (#273) ----
+
+    /** What the second row of the drive panel holds: ints for counts, or a key's values. */
+    private var subInts = IntArray(0)
+    private var subKey = ""
+    private var subStrings = emptyArray<String>()
+
+    /** Drive: the drives as chips; the chosen one's counts (or kinds) below, and for interval and
+     *  long exposure a ruler of how many / how long. */
+    private fun buildDrive() {
+        val busy = a.photo.busy
+        val drives = PhotoRules.Drive.entries
+        chips.setChips(drives.map { it.short }.toTypedArray(), null)
+        chips.setDescriptions(drives.map { it.title }.toTypedArray())
+        val d = a.photo.drive()
+        drives.forEachIndexed { i, x ->
+            chips.setOn(i, x == d)
+            chips.setChipEnabled(i, !busy)
+        }
+        chips.visibility = View.VISIBLE
+        subKey = ""
+        subStrings = emptyArray()
+        when (d) {
+            PhotoRules.Drive.BURST -> subCounts(Prefs.BURST_N, PhotoRules.BURST_COUNTS, "×", "")
+            PhotoRules.Drive.BRACKET -> {
+                subCounts(Prefs.BRACKET_N, PhotoRules.BRACKET_COUNTS, "", " frames")
+                // the EV step on the ruler
+                rulerFloats = PhotoRules.BRACKET_STEPS.map { it.toFloat() }.toFloatArray()
+                val now = Prefs.str(Prefs.BRACKET_STEP).toFloatOrNull() ?: 1f
+                showRuler(rulerFloats.map { "±%.1f EV".format(Locale.US, it) }.toTypedArray(), BooleanArray(rulerFloats.size) { true },
+                        0, rulerFloats.size - 1, rulerFloats.indices.minByOrNull { abs(rulerFloats[it] - now) } ?: 1, !busy)
+            }
+            PhotoRules.Drive.HDR -> subCounts(Prefs.HDR_N, PhotoRules.HDR_COUNTS, "", " frames")
+            PhotoRules.Drive.INTERVAL -> {
+                subCounts(Prefs.INTERVAL_S, PhotoRules.INTERVALS_S, "every ", " s")
+                rulerInts = PhotoRules.INTERVAL_COUNTS
+                val now = Prefs.integer(Prefs.INTERVAL_N)
+                showRuler(rulerInts.map { if (it == 0) "until stopped" else "$it pictures" }.toTypedArray(), BooleanArray(rulerInts.size) { true },
+                        0, rulerInts.size - 1, rulerInts.indexOf(now).coerceAtLeast(0), !busy)
+            }
+            PhotoRules.Drive.LONG -> {
+                subKey = Prefs.LONG_KIND
+                subStrings = PhotoRules.LongKind.entries.map { it.key }.toTypedArray()
+                sub.setChips(PhotoRules.LongKind.entries.map { it.short }.toTypedArray(), null)
+                sub.setDescriptions(PhotoRules.LongKind.entries.map { it.title }.toTypedArray())
+                val k = a.photo.longKind()
+                PhotoRules.LongKind.entries.forEachIndexed { i, x -> sub.setOn(i, x == k); sub.setChipEnabled(i, !busy) }
+                sub.visibility = View.VISIBLE
+                rulerInts = PhotoRules.LONG_SECONDS
+                val now = Prefs.integer(Prefs.LONG_S)
+                showRuler(rulerInts.map { if (it == 0) "until pressed" else "$it s" }.toTypedArray(), BooleanArray(rulerInts.size) { true },
+                        0, rulerInts.size - 1, rulerInts.indexOf(now).coerceAtLeast(0), !busy)
+            }
+            PhotoRules.Drive.SINGLE -> Unit
+        }
+    }
+
+    private fun subCounts(key: String, values: IntArray, prefix: String, suffix: String) {
+        subKey = key
+        subInts = values
+        sub.setChips(values.map { "$prefix$it$suffix".trim() }.toTypedArray(), null)
+        val now = Prefs.integer(key)
+        values.forEachIndexed { i, v -> sub.setOn(i, v == now); sub.setChipEnabled(i, !a.photo.busy) }
+        sub.visibility = View.VISIBLE
+    }
+
+    /** Format and shape: the file formats (RAW only where the lens gives it), then the shapes. */
+    private fun buildFormat() {
+        val busy = a.photo.busy
+        val formats = PhotoRules.Format.entries
+        val raw = a.currentLens?.caps?.raw == true
+        chips.setChips(formats.map { it.short }.toTypedArray(), null)
+        chips.setDescriptions(formats.map { f -> f.title + if (f.raw && !raw) ", not available: this lens gives no RAW" else "" }.toTypedArray())
+        val f = a.photo.format()
+        // which still formats this phone can write (the encoder list, once read)
+        val offered = app.reelmark.camera.rec.ClipRecorder.encoderListOrNull()?.let { enc ->
+            app.reelmark.camera.rec.Formats.stills(enc, android.os.Build.VERSION.SDK_INT, raw, app.reelmark.camera.rec.JxlNative.loaded)
+                    .associate { it.key to it.available }
+        }
+        formats.forEachIndexed { i, x ->
+            chips.setOn(i, x == f)
+            chips.setChipEnabled(i, !busy && (!x.raw || raw) && (x.still == null || offered?.get(x.still.key) != false))
+        }
+        chips.visibility = View.VISIBLE
+        val asp = PhotoRules.Aspect.entries
+        sub.setChips(asp.map { it.title }.toTypedArray(), null)
+        val now = a.photo.aspect()
+        asp.forEachIndexed { i, x -> sub.setOn(i, x == now); sub.setChipEnabled(i, !busy) }
+        sub.visibility = View.VISIBLE
+    }
+
+    private fun buildTimer() {
+        val t = PhotoRules.TIMERS
+        chips.setChips(t.map { if (it == 0) "Off" else "$it s" }.toTypedArray(), null)
+        chips.setDescriptions(t.map { if (it == 0) "Self-timer off" else "Self-timer $it seconds" }.toTypedArray())
+        val now = Prefs.integer(Prefs.PHOTO_TIMER)
+        t.forEachIndexed { i, v -> chips.setOn(i, v == now); chips.setChipEnabled(i, !a.photo.busy) }
+        chips.visibility = View.VISIBLE
+    }
+
+    private fun onPhotoChip(i: Int) {
+        if (a.photo.busy) return
+        when (mode) {
+            Mode.DRIVE -> {
+                val was = a.photo.drive()
+                val d = PhotoRules.Drive.entries.getOrNull(i) ?: return
+                Prefs.put(Prefs.PHOTO_DRIVE, d.key)
+                // a long exposure runs on the video session: the engine changes sessions
+                a.modeChanged(false)
+                if (was != d) a.showToast(d.title)
+            }
+            Mode.FORMAT -> {
+                val was = a.photo.format()
+                val f = PhotoRules.Format.entries.getOrNull(i) ?: return
+                Prefs.put(Prefs.PHOTO_FORMAT, f.key)
+                // the RAW stream is part of the session only with a RAW format
+                if (was.raw != f.raw) a.modeChanged(true)
+            }
+            Mode.TIMER -> Prefs.put(Prefs.PHOTO_TIMER, PhotoRules.TIMERS.getOrElse(i) { 0 })
+            else -> Unit
+        }
+        a.refreshShutter()
+    }
+
+    private fun onPhotoSubChip(i: Int) {
+        if (a.photo.busy) return
+        when (mode) {
+            Mode.DRIVE -> when {
+                subStrings.isNotEmpty() -> Prefs.put(subKey, subStrings.getOrElse(i) { subStrings[0] })
+                subKey.isNotEmpty() -> {
+                    Prefs.put(subKey, subInts.getOrElse(i) { subInts[0] })
+                    a.modeChanged(false)   // a new count reaches the engine's burst set-up
+                }
+            }
+            Mode.FORMAT -> {
+                val asp = PhotoRules.Aspect.entries.getOrNull(i) ?: return
+                if (asp == a.photo.aspect()) return
+                Prefs.put(Prefs.PHOTO_ASPECT, asp.key)
+                a.modeChanged(true)   // another picture size, and the box takes the new shape
+            }
+            else -> Unit
+        }
+        a.refreshShutter()
+    }
+
+    private fun onPhotoRuler(index: Int, settled: Boolean) {
+        if (!settled || a.photo.busy) return
+        when (a.photo.drive()) {
+            PhotoRules.Drive.BRACKET -> {
+                Prefs.put(Prefs.BRACKET_STEP, "%.1f".format(Locale.US, rulerFloats[index]))
+                a.modeChanged(false)
+            }
+            PhotoRules.Drive.INTERVAL -> Prefs.put(Prefs.INTERVAL_N, rulerInts[index])
+            PhotoRules.Drive.LONG -> Prefs.put(Prefs.LONG_S, rulerInts[index])
+            else -> Unit
+        }
+        a.refreshShutter()
     }
 
     private fun showRuler(labels: Array<String>, major: BooleanArray, lo: Int, hi: Int, index: Int, enabled: Boolean = true) {
@@ -242,10 +406,21 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
                 false   // an fps the engine can't evaluate is simply not offered
             }
         }
+        // slow motion (#162): the lens's high-speed rates, recorded as direct takes through a
+        // constrained high-speed session, where the engine has a recording size for them
+        val hs = if (!open) emptyList() else TakeKind.highSpeedRates(lens?.capsOrNull()?.highSpeedFps().orEmpty(), list.maxOrNull() ?: 30).filter { f ->
+            try {
+                a.preview.getSupportedVideoQuality(f.toString()).isNotEmpty()
+            } catch (_: Exception) {
+                false
+            }
+        }
+        val all = list + hs
         if (open) {
-            fpsSeen = list
+            fpsSeen = all
             fpsSeenLens = lens
         }
+        if (open) return all
         // while the camera reopens for a new rate, the rates this lens offered stay offered, so
         // the ruler doesn't jump back to 24 fps for a moment (B6, the real-phone run)
         return fpsWhileReopening(fpsSeen, fpsSeenLens === lens && lens != null, open, list)
@@ -268,11 +443,25 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
             emptyList()
         }
         if (resIds.isNotEmpty()) {
-            chips.setChips(Array(resIds.size) { resolutionLabel(resIds[it]) }, null)
+            // the clip's size line at the end (0.5.0): Mb/s, MB a minute, GB an hour
+            val line = a.sizeLine()
+            // the chip shows MB a minute (readable at its width); TalkBack reads the whole line
+            chips.setChips(Array(resIds.size) { resolutionLabel(resIds[it]) } + listOfNotNull(line?.split(" · ")?.getOrNull(1)).toTypedArray(), null)
+            if (line != null) chips.setDescriptions(Array(resIds.size) { "Resolution " + resolutionLabel(resIds[it]) } + arrayOf("The clip takes $line"))
             val now = a.preview.videoQualityHander?.getCurrentVideoQuality() ?: Prefs.str(Prefs.QUALITY)
             chips.setOnlyOn(resIds.indexOf(now))
             for (i in resIds.indices) chips.setChipEnabled(i, !rec)
+            if (line != null) chips.setChipEnabled(resIds.size, false)
             chips.visibility = View.VISIBLE
+        }
+        // timelapse: a frame every so many seconds, played at the frame rate (not with slow motion)
+        if (!a.preview.isVideoHighSpeed) {
+            val lapse = TakeKind.LAPSE_S
+            sub.setChips(lapse.map { if (it == 0.0) "Lapse off" else if (it < 1) "${it}s" else "${it.toInt()}s" }.toTypedArray(), null)
+            sub.setDescriptions(lapse.map { if (it == 0.0) "Timelapse off" else "Timelapse, a frame every ${if (it < 1) it.toString() else it.toInt().toString()} seconds" }.toTypedArray())
+            val nowLapse = Prefs.str(Prefs.LAPSE_S).toDoubleOrNull() ?: 0.0
+            lapse.forEachIndexed { i, v -> sub.setOn(i, kotlin.math.abs(v - nowLapse) < 0.01); sub.setChipEnabled(i, !rec) }
+            sub.visibility = View.VISIBLE
         }
     }
 
@@ -299,7 +488,10 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         val max = a.expMax()
         val cur = if (Prefs.bool(Prefs.SHUTTER_AUTO) && cc != null && cc.captureResultHasExposureTime())
             cc.captureResultExposureTime() else a.clampExposure(Prefs.lng(Prefs.EXPOSURE_NS))
-        val v = if (angle) LongArray(ANGLES.size) { (ANGLES[it] / 360.0 / fps * 1e9).roundToLong() }
+        val photo = a.photo.on
+        val v = if (angle && !photo) LongArray(ANGLES.size) { (ANGLES[it] / 360.0 / fps * 1e9).roundToLong() }
+        // photos: whole seconds too, as far as the lens goes (#273)
+        else if (photo) PHOTO_SHUTTER_NS
         else LongArray(SHUTTER_DEN.size) { 1_000_000_000L / SHUTTER_DEN[it] }
         rulerLongs = v
         var best = 0
@@ -478,6 +670,12 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
             evChips.forEachIndexed { i, k -> chips.setOn(i, Prefs.bool(k)) }
             chips.visibility = View.VISIBLE
         }
+        // the exposure modes and the two custom slots (0.5.0): A, P, M, C1, C2, and keep as C1 / C2
+        val now = a.camMode()
+        sub.setChips(arrayOf("A", "P", "M", "C1", "C2", "Save C1", "Save C2"), null)
+        sub.setDescriptions(ControlRules.CamMode.entries.map { it.title }.toTypedArray() + arrayOf("Keep these settings as Custom 1", "Keep these settings as Custom 2"))
+        ControlRules.CamMode.entries.forEachIndexed { i, m -> sub.setOn(i, m == now) }
+        sub.visibility = View.VISIBLE
     }
 
     private var evChips = emptyList<String>()
@@ -526,6 +724,13 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
 
     private fun onChip(i: Int) {
         val cc = a.preview.cameraController
+        if (mode == Mode.DRIVE || mode == Mode.FORMAT || mode == Mode.TIMER) {
+            onPhotoChip(i)
+            refresh()
+            a.refreshTools()
+            a.refreshReadouts()
+            return
+        }
         when (mode) {
             Mode.LENS -> a.selectLens(lensChips[i])
             Mode.FPS -> resIds.getOrNull(i)?.let { id ->
@@ -598,6 +803,32 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
     }
 
     private fun onSubChip(i: Int) {
+        if (mode == Mode.EV) {   // A / P / M / C1 / C2, or keep as C1 / C2
+            when (i) {
+                in 0..4 -> a.setCamMode(ControlRules.CamMode.entries[i])
+                5 -> a.saveSlot(ControlRules.CamMode.C1)
+                6 -> a.saveSlot(ControlRules.CamMode.C2)
+            }
+            refresh()
+            a.refreshReadouts()
+            a.refreshTools()
+            return
+        }
+        if (mode == Mode.FPS) {   // timelapse
+            if (a.isRecording) return
+            val v = TakeKind.LAPSE_S.getOrNull(i) ?: return
+            Prefs.put(Prefs.LAPSE_S, if (v == 0.0) "0" else v.toString())
+            a.prepareRecorder()
+            if (v > 0) a.showToast("Timelapse: a frame every ${if (v < 1) v.toString() else v.toInt().toString()} s, no sound")
+            refresh()
+            a.refreshReadouts()
+            return
+        }
+        if (mode == Mode.DRIVE || mode == Mode.FORMAT) {
+            onPhotoSubChip(i)
+            refresh()
+            return
+        }
         if (mode == Mode.LUT) {
             val id = lutIds.getOrNull(i) ?: return
             if (id == LUT_PREV || id == LUT_NEXT) {   // turn the page of looks
@@ -655,6 +886,7 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
                 Prefs.edit().putBoolean(Prefs.FOCUS_AUTO, false).putFloat(Prefs.FOCUS_DIST, rulerFloats[index]).apply()
                 applyFocus()
             }
+            Mode.DRIVE -> onPhotoRuler(index, settled)
             else -> Unit
         }
         if (settled)
@@ -969,6 +1201,9 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         private const val PROXY_LOOK_CHIP = 3
 
         val SHUTTER_DEN = longArrayOf(2, 4, 8, 15, 24, 25, 30, 48, 50, 60, 96, 100, 120, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
+        /** The Photo mode's shutter speeds, longest first: 30 s to 1/16000 (#273). */
+        val PHOTO_SHUTTER_NS = longArrayOf(30_000_000_000, 15_000_000_000, 8_000_000_000, 4_000_000_000, 2_000_000_000, 1_000_000_000) +
+                longArrayOf(2, 4, 8, 15, 30, 60, 125, 250, 500, 1000, 2000, 4000, 8000, 16000).map { 1_000_000_000L / it }.toLongArray()
         val ANGLES = doubleArrayOf(360.0, 270.0, 180.0, 172.8, 144.0, 90.0, 45.0, 22.5, 11.25)
         val ISO_STOPS = intArrayOf(25, 32, 40, 50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800)
         val ISO_PRESETS = intArrayOf(100, 200, 400, 800, 1600, 3200, 6400)
@@ -993,6 +1228,9 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
             Mode.FOCUS -> "Focus"
             Mode.TOOLS -> "Tools"
             Mode.LUT -> "LUT"
+            Mode.DRIVE -> "Drive"
+            Mode.FORMAT -> "Format"
+            Mode.TIMER -> "Self-timer"
             Mode.NONE -> ""
         }
 
@@ -1000,7 +1238,9 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         private val TOOL_OPTIONS = arrayOf(
                 null,
                 ToolOptions(Prefs.T_SAFE_PCT, arrayOf("80%", "85%", "90%", "95%"), arrayOf("80", "85", "90", "95")),
-                ToolOptions(Prefs.T_GUIDE_RATIO, arrayOf("2.39:1", "1.85:1", "4:3", "1:1", "9:16"), arrayOf("2.39", "1.85", "1.333", "1.0", "0.5625")),
+                // 0.5.0: 16:9 and 3:2 frames too (the person's other app's frame shapes)
+                ToolOptions(Prefs.T_GUIDE_RATIO, arrayOf("2.39:1", "1.85:1", "16:9", "3:2", "4:3", "1:1", "9:16"),
+                        arrayOf("2.39", "1.85", "1.778", "1.5", "1.333", "1.0", "0.5625")),
                 ToolOptions(Prefs.T_GRID_KIND, arrayOf("Thirds", "4x4", "Golden", "Diagonal", "Cross", "Dot"),
                         arrayOf("thirds", "quarters", "golden", "diagonal", "cross", "dot")),
                 ToolOptions(Prefs.PEAK_COLOR, arrayOf("White", "Red", "Green", "Blue", "Yellow", "Cyan", "Magenta", "Orange", "Accent", "Black"),

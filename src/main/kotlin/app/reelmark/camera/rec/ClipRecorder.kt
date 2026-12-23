@@ -1,5 +1,7 @@
 package app.reelmark.camera.rec
 
+import app.reelmark.camera.TakeProxy
+
 import android.content.ContentValues
 import android.content.Context
 import android.location.Location
@@ -187,12 +189,17 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
      *  now differs by more than 10 % from the one it was set up with (#96). */
     fun prepare(spec: Spec) {
         wanted = spec
+        // a take with the other proxy choice is being prepared: until it is, the press goes by the
+        // setting, which start() builds from (#230)
+        preparedProxy = TakeProxy.whilePreparing(preparedProxy, spec.proxy)
         h.post {
             if (isRecording)
                 return@post   // prepared again when the recording ends
             val r = ready
-            if (r != null && r.spec.sameAs(spec) && !moved(r.location, location) && !limitChanged(r.limit, maxFileBytes()))
+            if (r != null && r.spec.sameAs(spec) && !moved(r.location, location) && !limitChanged(r.limit, maxFileBytes())) {
+                preparedProxy = r.ptarget != null   // nothing new: what is prepared stands (#230)
                 return@post
+            }
             discard(r)
             ready = build(spec)
         }
@@ -1022,7 +1029,9 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
 
         /** The phone's encoders as plain values, for [Formats] (Settings, Camera info, and the
          *  recorder's codec choice): sizes, profiles and the frame rate each takes per size (#169). */
-        fun encoderList(): List<Formats.Encoder> = encoderCache ?: warmCodecs().flatMap { info ->
+        fun encoderList(): List<Formats.Encoder> = encoderCache ?: buildEncoderList()
+
+        private fun buildEncoderList(): List<Formats.Encoder> = SystemClock.uptimeMillis().let { t0 -> warmCodecs().flatMap { info ->
             info.supportedTypes.mapNotNull { t ->
                 try {
                     val caps = info.getCapabilitiesForType(t)
@@ -1042,7 +1051,11 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
                     null
                 }
             }
-        }.also { encoderCache = it }
+        }.also {
+            encoderCache = it
+            // where the list was built: rm-codecs at start, never the UI thread (#217, #228)
+            Log.i(TAG, "encoder list built on thread '${Thread.currentThread().name}' in ${SystemClock.uptimeMillis() - t0} ms (#228)")
+        } }
 
         /** What a spec really records: its codec if this phone can (size, frame rate, profile, and
          *  for HLG the session, the camera's HLG profile and the GPU's HLG tagging), else H.264.

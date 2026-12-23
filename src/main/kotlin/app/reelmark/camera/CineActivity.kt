@@ -172,6 +172,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private var recordTestPath: String? = null
     internal var testHoldMs = 2500L
     internal var testDoublePress = false
+    internal var testProxyOnAtPress = false
     /** Record test: also take a still half way through (the still_format extra). */
     internal var testStills = 0
     /** The reason the last press was refused (record test, #160). */
@@ -191,8 +192,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // the encoder list too, so the first prepare never builds it on the UI thread (#217); once
         // it is ready, a codec decision waiting for it is made (prepareRecorder)
         Thread({
+            if (encoderDelayForTestMs > 0) SystemClock.sleep(encoderDelayForTestMs)   // test hook (#226, #227)
             ClipRecorder.encoderList()
-            ui.post { if (codecDecisionWaiting) { codecDecisionWaiting = false; prepareRecorder() } }
+            ui.post { encoderListReady() }
         }, "rm-codecs").apply {
             priority = Thread.MIN_PRIORITY   // never competes with opening the camera
             start()
@@ -284,6 +286,18 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** A codec decision waited for the encoder list: made once rm-codecs has built it (#217). */
     private var codecDecisionWaiting = false
 
+    /** The encoder list is built (rm-codecs): the codec decision that waited for it is made, the
+     *  clip prepared, and a test that waited for that starts (#226, #227). */
+    private fun encoderListReady() {
+        if (!codecDecisionWaiting)
+            return
+        codecDecisionWaiting = false
+        Log.i(TAG, "encoder list ready: the codec decision is made now (#226)")
+        prepareRecorder()
+        if (!rebuilding && !codecDecisionWaiting && cameraOpen() && pipeline.isOk)
+            startTests()
+    }
+
     /** The codec setting changed: a change between 8 and 10 bits needs a new pipeline. */
     internal fun codecChanged() {
         if (rebuildIfBitDepthChanged())
@@ -307,7 +321,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         val ready = cameraOpen() && pipeline.isOk && codec.tenBit
         if (ready && enc == null) {
             codecDecisionWaiting = true
-            Log.i(TAG, "encoder list not built yet: the saved bit depth stands until it is (#217)")
+            Log.i(TAG, "encoder list not built yet: the saved bit depth stands and nothing is prepared until it is (#217, #226)")
         }
         val known = ready && enc != null
         val want = if (known && enc != null) recordedCodec(recordSpec(), enc)?.tenBit == true
@@ -339,14 +353,18 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private fun matchRecordedCodec(): Boolean {
         if (rebuildIfBitDepthChanged())
             return true
-        // only the HLG codec can need HLG10 (the encoder list is read for it alone, once built: until
-        // then the camera keeps what it was asked for, #217)
-        val hlgCodec = Formats.VideoCodec.of(Prefs.str(Prefs.CODEC)) == Formats.VideoCodec.HDR_HLG
+        // a 10-bit or HLG codec is decided from the encoder list, built on rm-codecs (#217): until
+        // it is, nothing is prepared (a clip prepared now could have the wrong bit depth or dynamic
+        // range, #226); a press is refused meanwhile, and the rm-codecs post prepares
+        val codec = Formats.VideoCodec.of(Prefs.str(Prefs.CODEC))
         val enc = ClipRecorder.encoderListOrNull()
-        if (hlgCodec && enc == null) {
+        if (!Formats.prepareNow(codec, enc != null)) {
+            if (!codecDecisionWaiting) Log.i(TAG, "codec decision waits for the encoder list: nothing prepared yet (#226)")
             codecDecisionWaiting = true
-            return false
+            return true
         }
+        // only the HLG codec can need HLG10
+        val hlgCodec = codec == Formats.VideoCodec.HDR_HLG
         val real = if (hlgCodec && enc != null) recordedCodec(recordSpec(), enc) else null
         val range = if (forceHlgProfileForTest || real == Formats.VideoCodec.HDR_HLG) LensCaps.HLG10 else 0L
         if (range == CameraController2.dynamic_range_profile)
@@ -381,7 +399,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             keys[android.hardware.camera2.CaptureRequest.FLASH_MODE] = android.hardware.camera2.CaptureRequest.FLASH_MODE_TORCH
         if (Prefs.bool(Prefs.AE_LOCK) && caps.aeLock)
             keys[android.hardware.camera2.CaptureRequest.CONTROL_AE_LOCK] = true
-        Log.i(TAG, "request keys for ${currentLens?.describe()}: " + keys.entries.joinToString { "${it.key.name}=${it.value}" }.ifEmpty { "none" })
+        // with the lens-distortion correction requested, under this tag, for the phone run's log (#231)
+        Log.i(TAG, "request keys for ${currentLens?.describe()}: " + keys.entries.joinToString { "${it.key.name}=${it.value}" }.ifEmpty { "none" } +
+                "; lens correction: " + LensCatalog.correctionName(CameraController2.distortion_correction_mode))
         (preview.cameraController as? CameraController2)?.reapplyReelmarkSettings()
     }
 
@@ -446,6 +466,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // any test: errors after every set-up (#208); reopens that can't open the camera (#209)
         errorLoopForTest = intent.getBooleanExtra("error_loop", false)
         failReopenForTest = intent.getBooleanExtra("fail_reopen", false)
+        // any test: the encoder list is built this much later (the codec decision waits, #226, #227)
+        encoderDelayForTestMs = intent.getLongExtra("encoder_delay_ms", 0)
+        // any test: the next still's copy-out has the pipeline released between two slices (#229)
+        FramePipeline.releaseMidCopyForTest = intent.getBooleanExtra("release_mid_copy", false)
+        // any test: two test faces drawn as detected ones, with Show detected faces on (#225)
+        OverlayDrawer.testFacesForTest = intent.getBooleanExtra("test_faces", false)
         if (recordTestPath != null) with(intent) {
             ClipRecorder.testMaxBytes = getLongExtra("max_bytes", 0)
             ClipRecorder.testFreeBytes = getLongExtra("free_bytes", -1)
@@ -483,6 +509,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             }
             testHoldMs = getLongExtra("hold_ms", 2500)
             testDoublePress = getBooleanExtra("double_press", false)
+            testProxyOnAtPress = getBooleanExtra("proxy_on_at_press", false)   // #230
         }
     }
 
@@ -1215,6 +1242,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             else "The camera is still starting; try again in a moment")   // (#85)
             return
         }
+        if (codecDecisionWaiting) {
+            // nothing is prepared until the codec is decided (#226)
+            val why = "The camera is still starting; try again in a moment"
+            Log.i(TAG, "press refused: $why (the codec decision waits for the encoder list)")
+            lastPressRefusal = why
+            showToast(why)
+            return
+        }
         if (ClipRecorder.freeBytes() < ClipRecorder.STORAGE_RESERVE) {
             showToast("The storage is full")   // no tiny clip that stops at once (#88)
             return
@@ -1677,6 +1712,16 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         prepareRecorder()
         if (rebuilding)   // this screen is being rebuilt for the other bit depth: tests go on there (#204)
             return
+        // a test waits for the codec decision: it may rebuild the screen, and a test started before
+        // would be lost with it (#227); encoderListReady() starts it
+        if (codecDecisionWaiting)
+            return
+        startTests()
+    }
+
+    /** Starts a screenshot, self-test or record test asked for at launch (once the camera is set
+     *  up and the codec decided, #227). */
+    private fun startTests() {
         screenshotPath?.let {
             screenshotPath = null
             // about 120 frames at 60 Hz
@@ -2072,6 +2117,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             // must outlive the app's own rebuilds, or a refusal flips the bit depth for ever (#213)
             ClipRecorder.forceHlgForTest = false
             ClipRecorder.hlgPrepareFailOnceForTest = false
+            // the fix round after cycle 10
+            encoderDelayForTestMs = 0
+            FramePipeline.releaseMidCopyForTest = false
+            OverlayDrawer.testFacesForTest = false
         }
 
         /** Where the bit depth last found for a codec setting is kept (#204): a 10-bit codec this
@@ -2094,6 +2143,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         /** Debug builds' test hook (force_hlg_profile): ask for HLG10 on any lens, so the session
          *  path that carries a dynamic range can be seen on a lens that doesn't list it (#185). */
         @Volatile var forceHlgProfileForTest = false
+
+        /** Debug test hook (encoder_delay_ms): rm-codecs builds the encoder list this much later,
+         *  so the codec decision waits for it (#226, #227). */
+        @Volatile var encoderDelayForTestMs = 0L
 
         /** Where the clip size a lens and resolution need from the pipeline stream is remembered (#113). */
         fun needKey(l: LensCatalog.Lens) = "stream_need_" + l.cameraId + "_" + (l.physicalId ?: "") + "_" + Prefs.str(Prefs.QUALITY)

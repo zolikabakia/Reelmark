@@ -3,6 +3,34 @@
 Measured on the Android emulator "Blackmagic" (Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
 RAM), debug build, back camera unless noted.
 
+## Fix round after review cycle 10 (2026-12-23)
+
+Same emulator (restarted before these runs), back camera, portrait, debug build.
+
+**Cold start** (`build/r10_perf.py`): 4 cold starts each, alternating, codec setting HEVC 10-bit
+and H.264.
+
+| | HEVC 10-bit saved | H.264 saved |
+|---|---|---|
+| Launch (`am start -W`) | 542, 494, 482, 484 ms (median 494) | 499, 537, 481, 477 ms (median 499) |
+| Camera ready | 527, 491, 497, 521 ms (median 521) | 490, 517, 520, 463 ms (median 517) |
+
+The same as last round (median 552 / 545 and 564 / 552 ms then, a busier emulator). The
+encoder list now logs where it is built: 'rm-codecs' at every start, in about 100 ms, before
+camera-ready, so no start waited for the codec decision (#226). With #217 reverted the same log
+says 'main' (#228, `build/r11_revert228.py`).
+
+**Record start** (codec HEVC, which this emulator records as H.264, "Log in clip" with a LUT,
+proxy on, sound off), press to first recorded frame: 41, 51, 39, 27 ms (median 41), press to
+start 10-18 ms. Last round's median was 69 ms; the difference is where the press falls between
+the emulator camera's frames (about 16 fps).
+
+**The codec wait (#226)** costs nothing when the encoder list is ready by camera-ready, as above.
+Where it isn't (the `encoder_delay_ms` hook), the take is prepared about 130 ms after the list
+arrives, and a press before that is refused with "The camera is still starting".
+
+**Face boxes (#225)** reuse their arrays: nothing is allocated per frame (#65).
+
 ## Fix round after review cycle 9 (2026-12-23)
 
 Same emulator, back camera, portrait, debug build.

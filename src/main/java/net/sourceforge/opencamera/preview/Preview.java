@@ -580,7 +580,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     }
     public static volatile BitmapFilter preview_bitmap_filter = null;
 
-    private Matrix getCameraToPreviewMatrix() {
+    // Reelmark: public, so the app's debug face hook maps a test face as getFacesDetected() does (#225)
+    public Matrix getCameraToPreviewMatrix() {
         calculateCameraToPreviewMatrix();
         return camera_to_preview_matrix;
     }

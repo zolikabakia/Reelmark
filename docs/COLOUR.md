@@ -25,6 +25,8 @@ take (#160); but a LUT that can't be read and only the proxy wants never blocks 
 clip and its proxy record without the look, and a message says so (#214). These rules go by
 whether the take really has a proxy, not by the Proxy setting: the recorder drops a proxy it
 can't prepare, and if the proxy fails to start the notes are rewritten without it (#215);
+while a take with the other proxy choice is still being prepared, they go by the setting,
+which that take is built from (#230);
 the proxy's colour program is among those the warm-up compiles (#189). On a 10-bit pipeline the
 proxy is HEVC 10-bit (#199), so the look is baked in from the 10-bit LUT texture (#177); where no
 encoder takes a 10-bit proxy, the take records without one and says so.

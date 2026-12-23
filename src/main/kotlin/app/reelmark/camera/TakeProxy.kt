@@ -8,6 +8,12 @@ internal object TakeProxy {
      *  then the recorder builds the take from the setting). */
     fun atPress(prepared: Boolean?, setting: Boolean): Boolean = prepared ?: setting
 
+    /** What the press may go by while a take with [pendingProxy] is being prepared (#230): the
+     *  prepared take ([prepared]) only if it has the same proxy choice; otherwise nothing (null),
+     *  so the press goes by the setting, which the take being prepared is built from. */
+    fun whilePreparing(prepared: Boolean?, pendingProxy: Boolean): Boolean? =
+            if (prepared != null && prepared != pendingProxy) null else prepared
+
     /** After the start: the take's notes must be rewritten without the proxy when the press
      *  counted on one ([atPress]) that then failed to start. */
     fun rewriteNotes(atPress: Boolean, started: Boolean): Boolean = atPress && !started

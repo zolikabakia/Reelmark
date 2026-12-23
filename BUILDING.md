@@ -54,7 +54,7 @@ The app needs Android 11 (API 30) or newer.
 ## Tests and checks
 
 ```
-gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 143): clip notes (incl. the move out of the
+gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 148): clip notes (incl. the move out of the
                             settings file and one save per burst), presets and lens limits, frame
                             watch, audio meter (incl. who releases the microphone), orientation,
                             lens rules (frame rates, correction, listing, LEGACY stream cap),
@@ -66,7 +66,9 @@ gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 143): clip notes (i
                             endless lines, failed writes), tetrahedral interpolation against a
                             barycentric reference, 10-bit tables (LoaderAndTableTest); codec rate
                             limits, the 8/10-bit rule, time left, frame-rate clamp and fallback,
-                            multi-lens capabilities and the shipped licence texts (FormatsCapsTest)
+                            multi-lens capabilities and the shipped licence texts (FormatsCapsTest);
+                            review-cycle tests (Cycle6Test ... Cycle9Test: the HLG fallback, the
+                            take's real proxy, taps during a set-up), Look in proxy (ProxyLookTest)
 gradlew lintDebug           lint; fails the build on any new error, and a call newer than
                             Android 11 (NewApi) is always one. Release builds run it too.
 ```
@@ -186,7 +188,8 @@ several screenshots for comparison. Screenshots are full device resolution (2160
 
   The summary also says `colour`, `lut`, `colour_source` (CURVE, STANDARD or HLG),
   `lut_texture` (3d or tiled), `lut_uploaded`, `press_refused` (why the press was refused, if it
-  was), `stills_asked` / `stills_saved` / `stills_failed`, `still_format` and `fps`.
+  was), the take's `colour_note` and `proxy_lut` as its notes keep them and `proxy_started`
+  (whether its proxy really started, #214, #215), `stills_asked` / `stills_saved` / `stills_failed`, `still_format` and `fps`.
 - `tools/startlag.py <name> <x> <y> [runs]`: measures, from outside and the same way for any
   app, the time from finger-down / finger-up on a record button to the first frame reaching the
   clip file (Android's MP4 writer log). Used to compare Reelmark with the original. **Turn sound

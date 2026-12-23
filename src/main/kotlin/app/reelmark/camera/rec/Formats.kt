@@ -93,8 +93,14 @@ object Formats {
      *  HLG10 request follow this, so a rate or size the 10-bit encoder can't take gives an 8-bit
      *  pipeline and an H.264 clip with the reason, never no recorder (#204, #205). */
     fun recorded(wanted: VideoCodec, enc: List<Encoder>, sdk: Int, w: Int, h: Int, fps: Int, hlgLens: Boolean, hlgSurface: Boolean,
-                 tenBitAvailable: Boolean): VideoCodec? =
-            choose(wanted, enc, sdk, w, h, fps, hlgLens, hlgSurface, tenBitAvailable, pipelineTenBit = false)
+                 tenBitAvailable: Boolean): VideoCodec? {
+        val opts = videoCodecs(enc, sdk, w, h, fps, hlgLens, hlgSurface, tenBitAvailable).associateBy { it.key }
+        // HLG that can't be recorded (no HLG lens, or the GPU refused its tag) falls back as the
+        // recorder does on 10-bit surfaces: HEVC 10-bit where it takes the clip, so a refusal
+        // never flips the screen's bit depth back and forth (#199, #213); then H.264
+        val order = listOf(wanted) + (if (wanted == VideoCodec.HDR_HLG) listOf(VideoCodec.HEVC10) else emptyList()) + VideoCodec.H264
+        return order.firstOrNull { opts[it.key]?.available == true }
+    }
 
     /** What a clip may be recorded as, in order. On a 10-bit pipeline every GL surface is 10
      *  bits (RGBA1010102), which an 8-bit encoder may refuse or mis-colour, so only 10-bit codecs:

@@ -20,7 +20,11 @@ Settings > Colour ("Look in proxy") and a chip in the LUT tool ("Look in proxy",
 in clip" when the proxy is on). It only matters with "Log in clip" and the proxy on: with "Look in
 clip" the proxy has the look anyway, with No LUT there is no look, and HLG clips (and so their
 proxies) take no look at all (#164). Tapping the Settings switch while it has no effect says why.
-A take with a proxy that carries the look waits for the LUT like a "Look in clip" take (#160);
+A take with a proxy that carries the look waits for the LUT while it loads, like a "Look in clip"
+take (#160); but a LUT that can't be read and only the proxy wants never blocks the take: the
+clip and its proxy record without the look, and a message says so (#214). These rules go by
+whether the take really has a proxy, not by the Proxy setting: the recorder drops a proxy it
+can't prepare, and if the proxy fails to start the notes are rewritten without it (#215);
 the proxy's colour program is among those the warm-up compiles (#189). On a 10-bit pipeline the
 proxy is HEVC 10-bit (#199), so the look is baked in from the 10-bit LUT texture (#177); where no
 encoder takes a 10-bit proxy, the take records without one and says so.

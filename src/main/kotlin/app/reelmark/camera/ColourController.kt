@@ -169,11 +169,15 @@ internal class ColourController(private val a: CineActivity) : TextureView.Surfa
         return a.pipelineOrNull()?.uploadedLut === l
     }
 
-    /** Why a press must not start a take now, or null (#160). */
-    fun pressRefusal(): String? = LutState.refusal(plan, state.failed, lutUploaded(), lutTitle(), Prefs.bool(Prefs.PROXY))
+    /** Why a press must not start a take now, or null (#160). [proxy]: the prepared take really
+     *  has a proxy (#215). */
+    fun pressRefusal(proxy: Boolean): String? = LutState.refusal(plan, state.failed, lutUploaded(), lutTitle(), proxy)
+
+    /** The warning when only the proxy wanted a LUT that can't be read, or null (#214). */
+    fun proxyWarning(proxy: Boolean): String? = LutState.proxyWarning(plan, state.failed, lutTitle(), proxy)
 
     /** The clip's colour note at the press: a LUT is named only when it is on the GPU (#160). */
-    fun noteForPress(): String = LutState.note(plan, plan.lutId != null && lutUploaded(), lutTitle(), Prefs.bool(Prefs.PROXY))
+    fun noteForPress(proxy: Boolean): String = LutState.note(plan, plan.lutId != null && lutUploaded(), lutTitle(), proxy)
 
     /** The camera's tone curve, now (no reopen). */
     private fun applyToCamera() {

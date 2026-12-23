@@ -44,9 +44,8 @@ class ProxyLookTest {
         assertEquals("The look is still loading: press again in a moment", LutState.refusal(log, false, false, "RM Rich", proxy = true))
         assertNull(LutState.refusal(log, false, false, "RM Rich", proxy = false))
         assertNull(LutState.refusal(log, false, true, "RM Rich", proxy = true))
-        val failed = LutState.refusal(log, true, false, "RM Rich", proxy = true)
-        assertNotNull(failed)
-        assertTrue(failed!!.contains("Look in proxy"))
+        // a LUT that can't be read and only the proxy wants never blocks the take (#214)
+        assertNull(LutState.refusal(log, true, false, "RM Rich", proxy = true))
         // with the switch off the proxy needs nothing
         assertNull(LutState.refusal(plan(ColourPlan.Mode.LOG, false), false, false, "RM Rich", proxy = true))
     }

@@ -3,6 +3,32 @@
 Measured on the Android emulator "Blackmagic" (Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
 RAM), debug build, back camera unless noted.
 
+## Fix round after review cycle 9 (2026-12-23)
+
+Same emulator, back camera, portrait, debug build.
+
+**Cold start with a 10-bit codec saved (#217)** (`build/r10_perf.py`): 4 cold starts each,
+alternating, with the codec setting HEVC 10-bit and H.264 (the bit depth found for HEVC 10-bit
+saved, as after any first run).
+
+| | HEVC 10-bit saved | H.264 saved |
+|---|---|---|
+| Launch (`am start -W`) | 515, 582, 499, 552 ms (median 552) | 545, 485, 524, 933 ms (median 545) |
+| Camera ready | 574, 564, 490, 559 ms (median 564) | 552, 521, 528, 887 ms (median 552) |
+
+No difference beyond the emulator's noise (the 933 / 887 ms start was a one-off). Every start
+logged "codec list built on thread 'rm-codecs'" (never 'main'), and none rebuilt the screen.
+
+**Record start** (`build/r10_rec.py 5`; codec HEVC, which this emulator records as H.264, "Log in
+clip" with RM Mono, proxy on with the look, sound off), press to first recorded frame: 55, 37,
+69, 70, 86 ms (median 69), press to start 9-22 ms. As before (57-60 ms last round): the spread is
+where the press falls between the emulator camera's frames (about 16 fps). The proxy-look checks
+at the press (#214, #215) are a few comparisons on the UI thread.
+
+**Two engine crashes fixed (#223, #224)** cost nothing measurable: one is a catch in
+`onDestroy`, the other makes a cancelled preview analysis wait for its worker threads (a few
+milliseconds at most, on the analysis thread, never the UI thread).
+
 ## Look in proxy (#212, 2026-12-23)
 
 Same emulator, back camera, debug build, sound off; codec HEVC, "Log in clip" with RM Mono, the

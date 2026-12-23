@@ -15,7 +15,7 @@ logic of a well-known cinema camera app, with its own name, icon, look and wordi
 ![Reelmark in portrait, with the ISO ruler open](docs/images/camera-portrait-iso.png)
 
 > **Status: early (0.1).** Needs Android 11 or newer. Tested on the Android emulator (Android 15,
-> 4K and 1080p screens) with a back camera and a three-lens front camera. See [ISSUES(33).md](ISSUES(33).md) for what is open.
+> 4K and 1080p screens) with a back camera and a three-lens front camera. See [ISSUES(35).md](ISSUES(35).md) for what is open.
 
 ## Download
 

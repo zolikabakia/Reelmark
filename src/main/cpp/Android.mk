@@ -22,3 +22,14 @@ LOCAL_CPPFLAGS := -std=c++17 -fno-exceptions -fno-rtti
 LOCAL_LDFLAGS := -flto=thin -Wl,--gc-sections -Wl,--icf=all -Wl,-z,max-page-size=16384
 LOCAL_LDLIBS := -llog
 include $(BUILD_SHARED_LIBRARY)
+
+# Reelmark's own surface helper (0.5.2): an encoder surface's colour data space (BT.709 for 8-bit
+# clips), through the NDK window API only; a separate small library, so recording never has to
+# load libjxl
+include $(CLEAR_VARS)
+LOCAL_MODULE := rmsurface
+LOCAL_SRC_FILES := rmsurface.cc
+LOCAL_CFLAGS := -Os -fvisibility=hidden
+LOCAL_LDFLAGS := -Wl,-z,max-page-size=16384
+LOCAL_LDLIBS := -landroid -lnativewindow
+include $(BUILD_SHARED_LIBRARY)

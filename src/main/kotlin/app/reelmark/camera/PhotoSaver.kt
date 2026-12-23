@@ -169,8 +169,11 @@ internal object PhotoSaver {
 
     /** Encodes and saves [b] (recycled after). */
     fun saveBitmap(c: Context, b: Bitmap, name: String, still: Formats.Still, quality: Int): Uri? = try {
-        val bytes = StillWriter.encode(b, still, quality)
-        bytes?.let { data -> StillWriter.save(c, name, still) { it.write(data) } }
+        // a format too slow on this phone is saved as JPEG (0.5.2)
+        val s = StillSpeed.usable(still)
+        if (s != still) Log.i(TAG, "photo $name: ${still.title} is too slow on this phone, saved as ${s.title}")
+        val bytes = StillWriter.encode(b, s, quality)
+        bytes?.let { data -> StillWriter.save(c, name, s) { it.write(data) } }
     } finally {
         b.recycle()
     }
@@ -192,31 +195,64 @@ internal object PhotoSaver {
                 Log.w(TAG, "HDR: the frames differ in size")
                 return null
             }
-            // the grid from quarter-size copies (each grid cell is 4x4 of their pixels)
+            // the grid from quarter-size copies (each grid cell is 4x4 of their pixels), read as
+            // pixel arrays: a getPixel call per sample took seconds at 16 MP (0.5.2)
             val sample = 4
             val smalls = jpegs.map { j ->
-                BitmapFactory.decodeByteArray(j, 0, j.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+                val s = BitmapFactory.decodeByteArray(j, 0, j.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+                val px = IntArray(s.width * s.height)
+                s.getPixels(px, 0, s.width, 0, 0, s.width, s.height)
+                Triple(px, s.width, s.height).also { s.recycle() }
             }
-            val plan = ExposureFusion.plan(w, h, smalls.map { s -> { x: Int, y: Int -> s.getPixel(minOf(x / sample, s.width - 1), minOf(y / sample, s.height - 1)) } })
-            smalls.forEach { it.recycle() }
+            val tDecode = SystemClock.uptimeMillis()
+            val plan = ExposureFusion.plan(w, h, smalls.map { (px, sw, sh) -> ExposureFusion.PixelAt { x, y -> px[minOf(y / sample, sh - 1) * sw + minOf(x / sample, sw - 1)] } })
+            val tPlan = SystemClock.uptimeMillis()
             val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val band = 128
-            val rows = List(jpegs.size) { IntArray(w) }
-            val row = IntArray(w)
-            var y0 = 0
-            while (y0 < h) {
-                val y1 = minOf(h, y0 + band)
-                val parts = decoders.map { it.decodeRegion(Rect(0, y0, w, y1), null) }
-                for (y in y0 until y1) {
-                    parts.forEachIndexed { k, p -> p.getPixels(rows[k], 0, w, 0, y - y0, w, 1) }
-                    ExposureFusion.fuseRow(y, rows, plan, row)
-                    out.setPixels(row, 0, w, 0, y, w, 1)
+            // bands of a few hundred rows (a region decode skips down from the top each time, so
+            // fewer, larger bands cost less), each fused on all cores
+            val threads = HdrRules.threads(Runtime.getRuntime().availableProcessors())
+            val band = HdrRules.bandRows(w, jpegs.size)
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(threads)
+            var decodeMs = 0L
+            var fuseMs = 0L
+            try {
+                var y0 = 0
+                while (y0 < h) {
+                    val y1 = minOf(h, y0 + band)
+                    val d0 = SystemClock.uptimeMillis()
+                    val parts = decoders.map { dec ->
+                        val b = dec.decodeRegion(Rect(0, y0, w, y1), null)
+                        IntArray(w * (y1 - y0)).also { b.getPixels(it, 0, w, 0, 0, w, y1 - y0); b.recycle() }
+                    }
+                    val f0 = SystemClock.uptimeMillis()
+                    decodeMs += f0 - d0
+                    val fused = IntArray(w * (y1 - y0))
+                    val per = (y1 - y0 + threads - 1) / threads
+                    (0 until threads).map { t ->
+                        pool.submit {
+                            val rows = List(parts.size) { IntArray(w) }
+                            val row = IntArray(w)
+                            for (y in y0 + t * per until minOf(y1, y0 + (t + 1) * per)) {
+                                val off = (y - y0) * w
+                                parts.forEachIndexed { k, p -> System.arraycopy(p, off, rows[k], 0, w) }
+                                ExposureFusion.fuseRow(y, rows, plan, row)
+                                System.arraycopy(row, 0, fused, off, w)
+                            }
+                        }
+                    }.forEach { it.get() }
+                    out.setPixels(fused, 0, w, 0, y0, w, y1 - y0)
+                    fuseMs += SystemClock.uptimeMillis() - f0
+                    y0 = y1
                 }
-                parts.forEach { it.recycle() }
-                y0 = y1
+            } finally {
+                pool.shutdown()
             }
-            Log.i(TAG, "HDR: ${jpegs.size} exposures of ${w}x$h fused in ${SystemClock.uptimeMillis() - t0} ms")
-            return uprightCrop(out, exifDegrees(jpegs[0]), aspect)
+            val t1 = SystemClock.uptimeMillis()
+            val turned = uprightCrop(out, exifDegrees(jpegs[0]), aspect)
+            Log.i(TAG, "HDR: ${jpegs.size} exposures of ${w}x$h fused in ${SystemClock.uptimeMillis() - t0} ms (small copies ${tDecode - t0}, " +
+                    "grid ${tPlan - tDecode}, band decode $decodeMs, fusion $fuseMs on $threads threads in bands of $band rows, " +
+                    "upright ${SystemClock.uptimeMillis() - t1})")
+            return turned
         } finally {
             decoders.forEach { it.recycle() }
         }

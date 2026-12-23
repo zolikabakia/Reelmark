@@ -3,6 +3,38 @@
 Measured on the Android emulator "Blackmagic" (Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
 RAM), debug build, back camera unless noted.
 
+## 0.5.2 (2026-12-23): real-phone run 3
+
+Run 3 measured a cold start of 1209-1326 ms (TotalTime) on the test phone, with the **debug**
+build (test hooks, not optimised), an HDR of four 4624x3472 frames that hadn't finished after 60 s,
+and HEIC stills of 12-14 s. Same emulator; cold starts by `build/r18_coldstart.py` (install, one
+warm-up start, then 5 cold starts), release and debug back to back on a freshly booted emulator for
+the release pair (it slows down after about 25 camera opens):
+
+| | 0.5.1 | 0.5.2 |
+|---|---|---|
+| Launch, release build (5 cold starts) | 350, 353, 432, 350, 331 ms (median 350) | 357, 386, 356, 569, 411 ms (median 386) |
+| Camera ready, release build | 390-519 ms | 433-635 ms |
+| Launch, debug build (5 cold starts) | 950, 805, 669, 652, 701 ms (median 701) | 612, 702, 641, 604, 662 ms (median 641); an earlier run 712, 676, 604, 617, 589 (median 617) |
+| Record start, press to first frame (self-test, both LUT paths, after a cold boot) | 121, 125 ms | 146, 56 ms (recording started 93, 42 ms); an earlier run 179, 182 ms |
+| HDR of 4 exposures at 4624x3472, debug build (`--es bench hdr`) | not measured (over 60 s on the phone) | 3.6 s (small copies 37 ms, grid 220, band decode 409, fusion 2966 on 3 threads) |
+| HEIC 4032x2268 / 1920x1080 (`--es bench heic`, the emulator's software encoder) | not measured here | 1.9 s / 0.36 s (211 ms per MP) |
+| AVIF 4032x2268 / 1920x1080 (`--es bench avif`) | not measured here | 2.5 s / 0.32 s |
+
+Where the start goes (the new trace, 'start to first frame: ...'), debug build on the emulator:
+the process before onCreate about 100-140 ms, reading the settings 60-70 ms of which about 50 ms
+was bringing them up to date at every start (now once per version: 17-22 ms left), the test-hook
+reset and its class loading 36-47 ms, the lens list 60-110 ms (now read on its own thread from
+the first moment of onCreate: 1-7 ms waited, 30-60 ms when the emulator is slower), views 30-40
+ms, the engine's preview 25-38 ms, layout and first draw 35-60 ms. In the release build all of
+Reelmark's own work up to the first frame is about 100 ms (the lens list wait the largest part,
+20-40 ms); the rest of its 350-390 ms is Android starting the process and showing the window, so
+the release launch didn't change beyond this emulator's spread. The test phone's 1.2 s was the
+debug build: phone-test now measures the release build as well, each start with its trace.
+
+The record start was 179 and 182 ms in a first self-test and 146 and 56 ms in the last one (after a
+cold boot, both LUT paths): the emulator's usual spread (0.5.0: 120-161 ms the same way).
+
 ## 0.5.1 (2026-12-23): the person's feedback and real-phone run 2
 
 Same emulator, debug build, after about 15 camera opens since its boot (`build/r16_perf.py`,

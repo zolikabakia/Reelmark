@@ -29,6 +29,8 @@ class LensCaps(
         val zoomRange: FloatArray? = null,
         val maxDigitalZoom: Float = 1f,
         val dynamicRange: LongArray = LongArray(0),
+        /** The camera's recommended 10-bit dynamic range profile (API 34), 0 when not listed. */
+        val recommended10Bit: Long = 0L,
         val rawSizes: List<IntArray> = emptyList(),
         val aeLock: Boolean = false,
         val awbLock: Boolean = false,
@@ -196,6 +198,7 @@ class LensCaps(
                     zoomRange = logical.zoomRange,
                     maxDigitalZoom = logical.maxDigitalZoom,
                     dynamicRange = physical.dynamicRange.filter { it in logical.dynamicRange }.toLongArray(),
+                    recommended10Bit = logical.recommended10Bit,
                     rawSizes = physical.rawSizes,
                     aeLock = logical.aeLock,
                     awbLock = logical.awbLock,
@@ -236,6 +239,9 @@ class LensCaps(
             val ranges = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
                 get(CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES)?.supportedProfiles?.toLongArray() ?: LongArray(0)
             else LongArray(0)
+            val recommended = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+                get(CameraCharacteristics.REQUEST_RECOMMENDED_TEN_BIT_DYNAMIC_RANGE_PROFILE) ?: 0L
+            else 0L
             return LensCaps(
                     hardwareLevel = get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL) ?: -1,
                     capabilities = get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: IntArray(0),
@@ -255,6 +261,7 @@ class LensCaps(
                     zoomRange = get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.let { floatArrayOf(it.lower, it.upper) },
                     maxDigitalZoom = get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 1f,
                     dynamicRange = ranges,
+                    recommended10Bit = recommended,
                     rawSizes = raw,
                     aeLock = get(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE) ?: false,
                     awbLock = get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) ?: false,

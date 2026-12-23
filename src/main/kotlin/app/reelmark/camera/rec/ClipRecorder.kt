@@ -71,6 +71,9 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             val captureRate: Double = 0.0,
             /** The lens gives HLG10 (Android 13+): a direct HLG take asks the camera for it. */
             val hlgCamera: Boolean = false,
+            /** The lens gives a 10-bit picture a direct take can record (HLG10, HDR10 or HDR10+,
+             *  Android 13+; never in slow motion): a direct 10-bit take needs it (0.5.2). */
+            val tenBitCamera: Boolean = false,
     ) {
         /** The same recording settings (the microphone by its id; [chosen] is the recorder's; the
          *  audio bitrate follows the camera profile and is not compared, as before). */
@@ -205,8 +208,15 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             val s = recording ?: return@post
             if (isPaused) return@post
             try {
-                s.mr?.pause()
-                s.pmr?.pause()
+                // a timelapse: the pipeline holds its frames and its clock (0.5.2), as its stamps
+                // aren't real time, which the recorder's own pause goes by
+                if (s.target?.lapseNs ?: 0L > 0L) {
+                    s.target?.held = true
+                    s.ptarget?.held = true
+                } else {
+                    s.mr?.pause()
+                    s.pmr?.pause()
+                }
                 pausedAt = SystemClock.uptimeMillis()
                 isPaused = true
                 Log.i(TAG, "take paused at ${pausedAt - startUptime - pausedTotal} ms")
@@ -224,8 +234,13 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             val s = recording ?: return@post
             if (!isPaused) return@post
             try {
-                s.mr?.resume()
-                s.pmr?.resume()
+                if (s.target?.lapseNs ?: 0L > 0L) {
+                    s.target?.held = false
+                    s.ptarget?.held = false
+                } else {
+                    s.mr?.resume()
+                    s.pmr?.resume()
+                }
                 pausedTotal += SystemClock.uptimeMillis() - pausedAt
                 isPaused = false
                 Log.i(TAG, "take resumed (paused ${pausedTotal} ms in all)")
@@ -618,11 +633,16 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         // and the lens decide (10-bit and HLG allowed, falling back to HEVC 8-bit and H.264, #261)
         val chosen = forced
                 ?: (if (forceHlg && !wantedSpec.direct) Formats.VideoCodec.HDR_HLG else null)
-                ?: if (wantedSpec.direct) Formats.choose(wantedSpec.codec, encoderList(), Build.VERSION.SDK_INT, wantedSpec.width, wantedSpec.height,
-                        wantedSpec.fps, wantedSpec.codec == Formats.VideoCodec.HDR_HLG && wantedSpec.hlgCamera && hlgProfile(wantedSpec.cameraId) != null,
-                        true, true, pipelineTenBit = false)
+                ?: if (wantedSpec.direct) directCodec(wantedSpec)
                 else codecFor(wantedSpec, pipeline.hlgSurfaces && !hlgSurfaceRefused, pipeline.surfaces10)
         val size = "${wantedSpec.width}x${wantedSpec.height} at ${wantedSpec.fps} fps"
+        if (chosen == null && wantedSpec.direct) {
+            val why = whyDirect(wantedSpec, Formats.VideoCodec.H264)
+            Log.w(TAG, "no encoder takes a direct $size: $why")
+            if (warnedFallbacks.add("none/direct/$size"))
+                ui.post { listener.onWarning("No encoder on this phone records $size ($why): choose another resolution or frame rate") }
+            return null
+        }
         if (chosen == null) {
             // nothing takes this size and rate on these surfaces: say why, naming the codec, never a
             // recorder that can't start (#188). With the screen's bit depth following the codec
@@ -642,7 +662,10 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         if (forced == null && spec.chosen != spec.codec && warnedFallbacks.add("${spec.codec}/$size")) {
             // the reason from what the GPU can do, not this screen's surfaces: an 8-bit screen chosen
             // because the 10-bit encoder can't take the rate names that rate (#204)
-            val why = Formats.why(spec.codec, encoderList(), Build.VERSION.SDK_INT, spec.width, spec.height, spec.fps,
+            // a direct take: the camera's and the encoder's reasons, never the GPU's (0.5.2: run 3
+            // said "the GPU has no 10-bit surfaces" for a direct HLG take)
+            val why = if (spec.direct) whyDirect(spec, spec.codec)
+            else Formats.why(spec.codec, encoderList(), Build.VERSION.SDK_INT, spec.width, spec.height, spec.fps,
                     hlgLens(spec), pipeline.hlgSurfaces, pipeline.tenBitAvailable)
             val rates = encoderList().filter { it.mime.equals(spec.codec.mime, true) }
                     .joinToString { "%.0f".format(java.util.Locale.US, it.maxFps(spec.width, spec.height)) }
@@ -670,10 +693,11 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             mr.prepare()
             // an HLG clip's surface is tagged HLG, so the encoder writes what the GPU draws (#164)
             val hlg = spec.chosen == Formats.VideoCodec.HDR_HLG
-            s.target = pipeline.addTarget(mr.surface, spec.width, spec.height, hlg) ?: run {
+            s.target = pipeline.addTarget(mr.surface, spec.width, spec.height, hlg, bt709 = !hlg) ?: run {
                 hlgTargetRefused = hlg && pipeline.isOk
                 error("the video pipeline refused the recorder")
             }
+            s.target?.setLapse(app.reelmark.camera.TakeKind.lapseIntervalNs(spec.captureRate, spec.fps), spec.fps)
         } catch (e: Exception) {
             Log.e(TAG, "prepare failed: $spec", e)
             discard(s)
@@ -720,7 +744,8 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
                 val pmr = recorder(spec, true, null, tmp, 0, proxyCodec)
                 s.pmr = pmr
                 pmr.prepare()
-                s.ptarget = pipeline.addTarget(pmr.surface, proxyW(spec), proxyH(spec)) ?: error("the video pipeline refused the proxy")
+                s.ptarget = pipeline.addTarget(pmr.surface, proxyW(spec), proxyH(spec), bt709 = true) ?: error("the video pipeline refused the proxy")
+                s.ptarget?.setLapse(app.reelmark.camera.TakeKind.lapseIntervalNs(spec.captureRate, spec.fps), spec.fps)
             } catch (e: Exception) {
                 Log.w(TAG, "proxy can't be prepared; recording without it", e)
                 dropProxy(s)
@@ -866,8 +891,10 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             mr.setOnErrorListener { _, what, _ -> h.post { finish("Recording stopped: the recorder reported an error ($what)") } }
         }
         mr.setVideoFrameRate(spec.fps)
-        // slow motion: more frames captured than played; a timelapse: fewer (#162, timelapse video)
-        mr.setCaptureRate(if (spec.captureRate > 0) spec.captureRate else spec.fps.toDouble())
+        // slow motion: more frames captured than played, stretched by the recorder (#162); a
+        // timelapse's frames are picked and stamped by the pipeline, so the recorder takes them as
+        // they come (0.5.2: the test phone's recorder kept every frame and squeezed them)
+        mr.setCaptureRate(app.reelmark.camera.TakeKind.recorderCaptureRate(spec.captureRate, spec.fps))
         if (audio) {
             mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
             mr.setAudioChannels(spec.channels)
@@ -1280,6 +1307,14 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
                 Formats.choose(s.codec, encoderList(), Build.VERSION.SDK_INT, s.width, s.height, s.fps, hlgLens(s), hlgSurface,
                         tenBitSurfaces, pipelineTenBit = tenBitSurfaces)   // 10-bit surfaces: 10-bit codecs only (#199)
 
+        /** What a direct take of [s] records (0.5.2): the lens's own 10-bit and HLG10 output and the
+         *  encoders decide, not the GPU. */
+        internal fun directCodec(s: Spec): Formats.VideoCodec? =
+                Formats.chooseDirect(s.codec, encoderList(), Build.VERSION.SDK_INT, s.width, s.height, s.fps, s.hlgCamera, s.tenBitCamera)
+
+        private fun whyDirect(s: Spec, c: Formats.VideoCodec) =
+                Formats.whyDirect(c, encoderList(), Build.VERSION.SDK_INT, s.width, s.height, s.fps, s.hlgCamera, s.tenBitCamera)
+
         private fun hlgLens(s: Spec) = s.codec == Formats.VideoCodec.HDR_HLG &&
                 net.sourceforge.opencamera.cameracontroller.CameraController2.last_session_dynamic_range == 2L && hlgProfile(s.cameraId) != null
 
@@ -1303,8 +1338,18 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
                         mr.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
                         return
                     }
-                    val p = hlgProfile(s.cameraId) ?: error("this camera has no HLG recording profile")
-                    mr.setVideoProfile(p)
+                    val p = hlgProfile(s.cameraId)
+                    when {
+                        p != null -> mr.setVideoProfile(p)
+                        // a direct take (0.5.2): the camera itself writes HLG10 pictures into the
+                        // encoder's surface, and their HLG / BT.2020 data space reaches the encoder
+                        // with each frame; HEVC Main 10 records them as they are
+                        s.direct -> {
+                            mr.setVideoEncoder(MediaRecorder.VideoEncoder.HEVC)
+                            mr.setVideoEncodingProfileLevel(Formats.HEVC_MAIN10, MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel51)
+                        }
+                        else -> error("this camera has no HLG recording profile")
+                    }
                 }
             }
         }

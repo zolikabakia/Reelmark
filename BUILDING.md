@@ -29,7 +29,11 @@ engine in Java). This `app` folder is both the Gradle root and the module: `sett
 
 The native part (`src/main/cpp/`: `rmjxl.cc`, `Android.mk`, `sources.mk`) takes about five
 minutes per ABI the first time (arm64-v8a for phones, armeabi-v7a for 32-bit phones, x86_64 for the
-emulator). After that it is only rebuilt when it changes.
+emulator). After that it is only rebuilt when it changes. Since 0.5.2 it also builds
+`librmsurface.so` from `rmsurface.cc`: Reelmark's own few lines that tag an encoder's input surface
+with its colour data space (BT.709 for 8-bit clips, #326) through the NDK's window API, which
+Android's Java API doesn't offer; it is a separate small library so recording never loads libjxl,
+and nothing else is in it.
 
 **Phones:** Android 11 (API 30) or newer with a 64-bit ARM (arm64-v8a) or 32-bit ARM (armeabi-v7a,
 e.g. many Android Go phones) processor, and x86_64 emulators. The APK carries `librmjxl.so` for all
@@ -54,7 +58,7 @@ The app needs Android 11 (API 30) or newer.
 ## Tests and checks
 
 ```
-gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 208): clip notes (incl. the move out of the
+gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 214): clip notes (incl. the move out of the
                             settings file and one save per burst), presets and lens limits, frame
                             watch, audio meter (incl. who releases the microphone), orientation,
                             lens rules (frame rates, correction, listing, LEGACY stream cap),
@@ -159,6 +163,17 @@ too), `start`, `stop`, `top`, `sh`. `tools/step.py` does one tap + screenshot + 
 `tools/options.py` opens each row of a settings list; `tools/crop.py` stacks the same region of
 several screenshots for comparison. Screenshots are full device resolution (2160x3840).
 
+- `--es bench hdr|heic|avif` (0.5.2, any launch of a debug build): times work that was too slow on
+  the test phone, at its picture sizes, and saves nothing: `hdr` fuses four 4624x3472 frames as the
+  Photo mode's HDR does, `heic` and `avif` encode a 4032x2268 and a 1920x1080 picture; the times are
+  logged ('bench ...', tag Reelmark; the HDR's phases in its 'HDR:' line, the encoder's name in
+  StillWriter's line).
+- `--ei surface_dataspace <n>` (0.5.2, any test): the encoder surfaces get this data space instead
+  of BT.709, to show the encoder follows the surface's tag (281149440 = BT.601 625: the clip's colr
+  box then reads primaries 5, matrix 6; `build/r18_colr.py <clip>` reads it).
+- The start is traced in every build's log (0.5.2): 'start to first frame: process to onCreate N
+  ms, super, theme N, settings read N, ... layout and first draw N; N ms after onCreate began'.
+  `build/r18_coldstart.py <apk> <label>` installs an APK and gives five cold starts with it.
 - `--es screen_tour <tag>` (0.5.1, any launch of a debug build): shows 17 screens in turn (Video,
   its frame-rate, exposure, monitoring and LUT panels, a short take, the slate, Media, Settings'
   three panels, Photo with its drive, format and timer panels, the controls hidden), saving

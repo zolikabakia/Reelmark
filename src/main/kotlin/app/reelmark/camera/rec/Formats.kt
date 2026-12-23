@@ -110,6 +110,45 @@ object Formats {
         return order.firstOrNull { opts[it.key]?.available == true }
     }
 
+    /** The codecs a direct take (straight from the camera into the encoder, #261) can record
+     *  (0.5.2): no GL surface sits between them, so the GPU's limits don't count; a 10-bit codec
+     *  needs the camera's own 10-bit picture on this lens ([tenBitCamera]), HLG its HLG10
+     *  ([hlgCamera], Android 13+). The camera's HLG recording profile isn't needed: real-phone
+     *  run 3's lens listed HLG10 but HLG was refused for want of that profile, and blamed on the
+     *  GPU. Pure; unit-tested. */
+    fun directCodecs(enc: List<Encoder>, sdk: Int, w: Int, h: Int, fps: Int, hlgCamera: Boolean, tenBitCamera: Boolean): List<Option> =
+            videoCodecs(enc, sdk, w, h, fps, hlgCamera, hlgSurface = true, tenBitSurfaces = true).map { o ->
+                if (o.available && VideoCodec.of(o.key).tenBit && !tenBitCamera)
+                    Option(o.key, o.title, false, "this lens gives no 10-bit picture straight from the camera")
+                else o
+            }
+
+    /** What a direct take records: [wanted] if it can, else HLG → HEVC 10-bit → HEVC → H.264
+     *  (null if nothing takes the size and rate). */
+    fun chooseDirect(wanted: VideoCodec, enc: List<Encoder>, sdk: Int, w: Int, h: Int, fps: Int, hlgCamera: Boolean,
+                     tenBitCamera: Boolean): VideoCodec? {
+        val opts = directCodecs(enc, sdk, w, h, fps, hlgCamera, tenBitCamera).associateBy { it.key }
+        val order = listOf(wanted) + (if (wanted == VideoCodec.HDR_HLG) listOf(VideoCodec.HEVC10) else emptyList()) +
+                (if (wanted.mime == MIME_HEVC) listOf(VideoCodec.HEVC) else emptyList()) + VideoCodec.H264
+        return order.distinct().firstOrNull { opts[it.key]?.available == true }
+    }
+
+    /** The codec list Settings shows (0.5.2): a codec the GPU pipeline can't record but a direct
+     *  take can ([direct], null when direct takes are off) is offered, saying how. Pure;
+     *  unit-tested. */
+    fun withDirect(pipeline: List<Option>, direct: List<Option>?): List<Option> = pipeline.map { p ->
+        val d = direct?.firstOrNull { it.key == p.key }
+        when {
+            p.available || d == null -> p
+            d.available -> Option(p.key, p.title, true, "straight from the camera (no look, proxy or stills during the take)")
+            else -> Option(p.key, p.title, false, d.why)
+        }
+    }
+
+    /** Why a direct take can't record [codec] ("" if it can). */
+    fun whyDirect(codec: VideoCodec, enc: List<Encoder>, sdk: Int, w: Int, h: Int, fps: Int, hlgCamera: Boolean, tenBitCamera: Boolean): String =
+            directCodecs(enc, sdk, w, h, fps, hlgCamera, tenBitCamera).firstOrNull { it.key == codec.key }?.why ?: ""
+
     /** What a clip may be recorded as, in order. On a 10-bit pipeline every GL surface is 10
      *  bits (RGBA1010102), which an 8-bit encoder may refuse or mis-colour, so only 10-bit codecs:
      *  HLG falls back to HEVC 10-bit, never to H.264 (#199). */
@@ -178,14 +217,25 @@ object Formats {
         }
     }
 
-    /** The still formats; [raw]: the lens lists RAW capture; [jxl]: the JPEG XL library loaded. */
-    fun stills(enc: List<Encoder>, sdk: Int, raw: Boolean, jxl: Boolean): List<Option> = Still.entries.map { s ->
+    /** A HEIC or AVIF still slower than this per megapixel greys the format out on this phone
+     *  (0.5.2, real-phone run 3: 12-14 s a still, and a 9 MP HEIC that failed after 54 s); about
+     *  5 s for a 12 MP picture. */
+    const val SLOW_MS_PER_MP = 400
+
+    /** Why a format measured at [msPerMp] is too slow here ("" if it isn't, or wasn't measured). */
+    fun slowWhy(msPerMp: Int): String = if (msPerMp <= SLOW_MS_PER_MP) ""
+    else "too slow on this phone (about %.0f s for a 12 MP picture)".format(java.util.Locale.US, msPerMp * 12 / 1000.0)
+
+    /** The still formats; [raw]: the lens lists RAW capture; [jxl]: the JPEG XL library loaded;
+     *  [msPerMp]: how long HEIC and AVIF took here, ms per megapixel (0.5.2). */
+    fun stills(enc: List<Encoder>, sdk: Int, raw: Boolean, jxl: Boolean, msPerMp: Map<Still, Int> = emptyMap()): List<Option> = Still.entries.map { s ->
         val why = when (s) {
-            Still.HEIC -> if (enc.none { it.mime.equals(MIME_HEVC, true) || it.mime.equals(MIME_HEIC, true) }) "this phone has no HEVC encoder" else ""
+            Still.HEIC -> if (enc.none { it.mime.equals(MIME_HEVC, true) || it.mime.equals(MIME_HEIC, true) }) "this phone has no HEVC encoder"
+            else slowWhy(msPerMp[s] ?: 0)
             Still.AVIF -> when {
                 enc.none { it.mime.equals(MIME_AV1, true) } -> "this phone has no AV1 encoder"
                 sdk < SDK_AVIF_MUXER -> "Android writes AVIF from Android 14"
-                else -> ""
+                else -> slowWhy(msPerMp[s] ?: 0)
             }
             Still.JXL -> if (!jxl) "the JPEG XL library didn't load on this phone" else ""
             Still.DNG -> if (!raw) "this lens doesn't offer RAW" else ""

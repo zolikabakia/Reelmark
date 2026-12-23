@@ -33,7 +33,10 @@ internal class Stills(private val a: CineActivity) {
 
     fun shoot() {
         if (busy) return
-        val fmt = Formats.Still.of(Prefs.str(Prefs.STILL_FORMAT))
+        val chosen = Formats.Still.of(Prefs.str(Prefs.STILL_FORMAT))
+        // a format too slow on this phone is saved as JPEG, and the person is told why (0.5.2)
+        val fmt = StillSpeed.usable(chosen)
+        if (fmt != chosen) a.showToast("${chosen.title} is too slow on this phone: saving JPEG")
         val lens = a.currentLens
         if (fmt == Formats.Still.DNG) {
             when {
@@ -161,8 +164,9 @@ internal class Stills(private val a: CineActivity) {
         /** Whether another still may be grabbed while [pending] are being encoded (A4). Pure. */
         fun queueAccepts(pending: Int) = pending < QUEUE_MAX
 
-        /** One encoder thread: stills are encoded one after another, never side by side. */
-        private val encodeWork = Executors.newSingleThreadExecutor { r -> Thread(r, "rm-still-encode").apply { priority = Thread.MIN_PRIORITY } }
+        /** One encoder thread: stills are encoded one after another, never side by side; below the
+         *  screen and the recorder, but not the lowest (0.5.2: a HEIC during a take took 12-14 s). */
+        private val encodeWork = Executors.newSingleThreadExecutor { r -> Thread(r, "rm-still-encode").apply { priority = Thread.NORM_PRIORITY - 2 } }
 
         /** The most pixels a JPEG XL still taken during a take gets: libjxl needs about 25 bytes
          *  a pixel while encoding (a float copy and coefficient planes), so 4.2 MP stays within
@@ -185,4 +189,40 @@ internal class Stills(private val a: CineActivity) {
 
         private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "rm-still").apply { isDaemon = true } }
     }
+}
+
+/** How long HEIC and AVIF take on this phone (0.5.2): the last encode's milliseconds per
+ *  megapixel, kept until the app is updated; Formats greys a format out past
+ *  [Formats.SLOW_MS_PER_MP], with the reason. */
+internal object StillSpeed {
+    private const val VERSION_KEY = "still_speed_version"
+    private fun key(s: Formats.Still) = "still_ms_mp_" + s.key
+
+    /** Milliseconds per megapixel for [ms] over [pixels]; an encode stopped for slowness counts
+     *  as too slow whatever it measured. Pure; unit-tested. */
+    fun msPerMp(ms: Long, pixels: Long, tooSlow: Boolean): Int {
+        val v = if (pixels <= 0) 0 else (ms * 1_000_000L / pixels).toInt()
+        return if (tooSlow) maxOf(v, Formats.SLOW_MS_PER_MP + 1) else v
+    }
+
+    fun record(s: Formats.Still, ms: Long, pixels: Long, tooSlow: Boolean) {
+        val v = msPerMp(ms, pixels, tooSlow)
+        store(s, v)
+        Log.i("Reelmark", "${s.title}: $ms ms for %.1f MP, $v ms per MP".format(java.util.Locale.US, pixels / 1e6) +
+                if (Formats.slowWhy(v).isNotEmpty()) " (too slow: greyed out until the app is updated)" else "")
+    }
+
+    /** Keeps [msPerMp] for [s], for this version of the app. */
+    fun store(s: Formats.Still, msPerMp: Int) {
+        Prefs.edit().putInt(key(s), msPerMp).putInt(VERSION_KEY, net.sourceforge.opencamera.BuildConfig.VERSION_CODE).apply()
+    }
+
+    /** [s], or JPEG where [s] is too slow on this phone (a format chosen before it was measured). */
+    fun usable(s: Formats.Still): Formats.Still =
+            if (Formats.slowWhy(map()[s] ?: 0).isNotEmpty()) Formats.Still.JPEG else s
+
+    /** The measurements of this version of the app. */
+    fun map(): Map<Formats.Still, Int> =
+            if (Prefs.sp.getInt(VERSION_KEY, 0) != net.sourceforge.opencamera.BuildConfig.VERSION_CODE) emptyMap()
+            else listOf(Formats.Still.HEIC, Formats.Still.AVIF).associateWith { Prefs.sp.getInt(key(it), 0) }
 }

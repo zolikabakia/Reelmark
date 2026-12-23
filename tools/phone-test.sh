@@ -74,6 +74,7 @@ adb logcat -c
 # hold 15 minutes); stopped at the end
 # every Reelmark tag, plus the engine line that gives keys back (#165) and the camera service (#231)
 adb logcat -v time -s Reelmark:V CameraController2:I ClipRecorder:V FramePipeline:V StillWriter:V SelfTest:V LensCatalog:V \
+  JxlNative:V rmjxl:V MediaScreen:V AudioMeter:V \
   AndroidRuntime:E CameraService:W Camera2ClientBase:W > "$OUT/logcat-reelmark.txt" 2>&1 &
 LOGCAT_PID=$!
 trap 'kill $LOGCAT_PID 2>/dev/null' EXIT
@@ -204,7 +205,7 @@ rec long60 0 60000 --es codec hevc --es colour_mode none --ez proxy false
 # ---- 6. controls only a person can work (#221) -------------------------------------------------
 say "Torch, AE lock and lens correction (by hand, about 1 minute)"
 adb shell am force-stop $PKG
-adb shell am start -n $PKG/.CineActivity --es record_test "manual_$(date +%s)" --el hold_ms 500 "${BASE[@]}" >/dev/null
+adb shell am start -n $PKG/.CineActivity --es record_test "manual_$(date +%s)" --ei lens 0 --el hold_ms 500 "${BASE[@]}" >/dev/null
 sleep 12
 adb shell am force-stop $PKG
 adb shell am start -n $PKG/.CineActivity >/dev/null
@@ -221,7 +222,7 @@ echo "by hand: $seen_by_hand" | tee "$OUT/by-hand.txt"
 
 # put Reelmark's settings back to its defaults
 adb shell am force-stop $PKG
-adb shell am start -n $PKG/.CineActivity --es record_test "reset_$(date +%s)" --el hold_ms 500 "${BASE[@]}" >/dev/null
+adb shell am start -n $PKG/.CineActivity --es record_test "reset_$(date +%s)" --ei lens 0 --el hold_ms 500 "${BASE[@]}" >/dev/null
 sleep 15
 
 # ---- 7. speed -----------------------------------------------------------------------------------

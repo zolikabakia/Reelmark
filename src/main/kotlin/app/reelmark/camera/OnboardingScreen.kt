@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -47,11 +48,13 @@ internal class OnboardingScreen(private val a: CineActivity, done: () -> Unit) {
         col.addView(text(26f, Theme.TEXT, "Reelmark"), lp(Theme.dpi(12f)))
         col.addView(text(15f, Theme.TEXT_DIM, "Before the first take, allow what you want to use:"), lp(Theme.dpi(6f)))
 
+        // the widths follow the screen's real width, also after it turns (#237): set from the
+        // width now, and again whenever the screen's width changes
         val screenW = a.resources.displayMetrics.widthPixels
         rows = ITEMS.mapIndexed { i, (name, line) ->
             Row(a, name, line).also { row ->
                 row.setOnClickListener { ask(i) }
-                col.addView(row, LinearLayout.LayoutParams(minOf(Theme.dpi(480f), screenW - 2 * pad), Theme.dpi(76f)).apply {
+                col.addView(row, LinearLayout.LayoutParams(fit(screenW, pad, ROW_MAX_DP), Theme.dpi(76f)).apply {
                     topMargin = Theme.dpi(if (i == 0) 30f else 6f)
                 })
             }
@@ -62,11 +65,24 @@ internal class OnboardingScreen(private val a: CineActivity, done: () -> Unit) {
             if (a.hasCameraPermission())
                 done()
         }
-        col.addView(go, LinearLayout.LayoutParams(minOf(Theme.dpi(420f), screenW - 2 * pad), Theme.dpi(54f)).apply {
+        col.addView(go, LinearLayout.LayoutParams(fit(screenW, pad, GO_MAX_DP), Theme.dpi(54f)).apply {
             topMargin = Theme.dpi(28f)
         })
+        scroll.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or, _ ->
+            val w = r - l
+            if (w > 0 && w != or - ol) {
+                // posted: a layout pass can't be asked for from inside one
+                scroll.post {
+                    for (row in rows) row.layoutParams = row.layoutParams.apply { width = fit(w, pad, ROW_MAX_DP) }
+                    go.layoutParams = go.layoutParams.apply { width = fit(w, pad, GO_MAX_DP) }
+                    Log.i("Reelmark", "onboarding laid out for a ${w} px wide screen: rows ${fit(w, pad, ROW_MAX_DP)} px (#237)")
+                }
+            }
+        }
         refresh()
     }
+
+    private fun fit(screenW: Int, pad: Int, maxDp: Float) = rowWidth(screenW, pad, Theme.dpi(maxDp))
 
     private fun text(sp: Float, color: Int, s: String) = TextView(a).apply {
         textSize = sp
@@ -224,6 +240,12 @@ internal class OnboardingScreen(private val a: CineActivity, done: () -> Unit) {
 
     companion object {
         private const val REQUEST_BASE = 10
+        private const val ROW_MAX_DP = 480f
+        private const val GO_MAX_DP = 420f
+
+        /** A row's (or the button's) width on a screen [screenW] wide with [pad] on each side: at
+         *  most [max], never wider than the screen (#237). Pure; unit-tested. */
+        fun rowWidth(screenW: Int, pad: Int, max: Int): Int = minOf(max, screenW - 2 * pad).coerceAtLeast(0)
 
         private val ITEMS = listOf(
                 "Camera" to "Needed to show the picture and record clips.",

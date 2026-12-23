@@ -666,7 +666,7 @@ internal class SettingsScreen(private val a: CineActivity) {
         if (refuseWhileRecording())   // resetting reopens the camera (#30)
             return
         dialog().setTitle("Reset all settings?")
-                .setMessage("Every setting goes back to how it was when Reelmark was new. Clips, their slate notes and presets stay.")
+                .setMessage("Every setting goes back to how it was when Reelmark was new. Clips, their slate notes, the slate (reel, scene, take, names) and presets stay.")
                 .setPositiveButton("Reset") { _, _ ->
                     if (a.isRecording) return@setPositiveButton
                     Prefs.reset()

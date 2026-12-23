@@ -131,7 +131,9 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
     private var ready: Slot? = null              // prepared, waiting for the press
         set(v) {
             field = v
-            preparedProxy = v?.let { it.ptarget != null }
+            // only for a slot built for the newest request: an older build finishing on rm-rec
+            // never overwrites what the UI cleared for a pending prepare (#230, #236)
+            preparedProxy = v?.let { TakeProxy.published(it.spec.proxy, it.ptarget != null, wanted?.proxy) }
         }
 
     /** Whether the prepared take really has a proxy (null: none prepared yet): the press rule,
@@ -147,7 +149,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
     @Volatile var isRecording = false
         private set
     private var startUptime = 0L
-    private var wanted: Spec? = null
+    @Volatile private var wanted: Spec? = null   // set on the calling thread, read on rm-rec (#236)
     @Volatile private var location: Location? = null
     private var pendingName: String? = null
     /** Set on the recorder thread by release(); read there only. */
@@ -197,7 +199,8 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
                 return@post   // prepared again when the recording ends
             val r = ready
             if (r != null && r.spec.sameAs(spec) && !moved(r.location, location) && !limitChanged(r.limit, maxFileBytes())) {
-                preparedProxy = r.ptarget != null   // nothing new: what is prepared stands (#230)
+                // nothing new: what is prepared stands, if it is what is wanted now (#230, #236)
+                preparedProxy = TakeProxy.published(r.spec.proxy, r.ptarget != null, wanted?.proxy)
                 return@post
             }
             discard(r)
@@ -1119,6 +1122,11 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
 
         /** More than 10 % apart (#96). */
         internal fun limitChanged(was: Long, now: Long) = abs(now - was) > was / 10
+
+        /** The proxy file name of the clip (or part) [clipName]: "RM_x.mp4" has "RM_x_proxy.mp4",
+         *  "RM_x_p2.mp4" has "RM_x_p2_proxy.mp4" (as makeProxyPart names them). Exact, so deleting
+         *  one part in Media never takes another part's proxy (#239). Pure; unit-tested. */
+        fun proxyNameOf(clipName: String): String = clipName.substringBeforeLast('.', clipName) + "_proxy.mp4"
 
         /** "name", then "name_p2", "name_p3" for the following parts of a long take. */
         internal fun partName(name: String?, part: Int): String? = name?.let { if (part <= 1) it else "${it}_p$part" }

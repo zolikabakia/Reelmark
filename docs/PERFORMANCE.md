@@ -3,6 +3,28 @@
 Measured on the Android emulator "Blackmagic" (Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
 RAM), debug build, back camera unless noted.
 
+## Fix round after review cycle 11 (2026-12-23)
+
+Same emulator, back camera, portrait, debug build (`build/r10_perf.py`).
+
+| | HEVC 10-bit saved | H.264 saved |
+|---|---|---|
+| Launch (`am start -W`) | 477, 536, 462, 491 ms (median 491) | 470, 480, 479, 485 ms (median 480) |
+| Camera ready | 511, 563, 460, 507 ms (median 511) | 485, 474, 470, 510 ms (median 485) |
+
+The same as last round (494 / 499 and 521 / 517 ms). Every start logged the encoder list
+built on 'rm-codecs' and none rebuilt the screen.
+
+**Record start** (codec HEVC, recorded as H.264 here, proxy on, sound off), press to first
+recorded frame: 80, 69, 24, 70 ms (median 70), press to start 7-18 ms. Last rounds' medians
+were 41 and 69 ms: the spread is where the press falls between the emulator camera's frames
+(about 16 fps).
+
+Nothing this round runs on a frame or start path: a test waiting for the pipeline (#235) only
+changes when a test starts, the proxy flag (#236) is one comparison per prepare, the onboarding
+relayout (#237) runs once per turn, and the proxy delete (#239) is one query per deleted clip on
+Media's own thread.
+
 ## Fix round after review cycle 10 (2026-12-23)
 
 Same emulator (restarted before these runs), back camera, portrait, debug build.

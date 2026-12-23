@@ -14,6 +14,13 @@ internal object TakeProxy {
     fun whilePreparing(prepared: Boolean?, pendingProxy: Boolean): Boolean? =
             if (prepared != null && prepared != pendingProxy) null else prepared
 
+    /** What the recorder publishes when a slot is prepared (#236): whether it has a proxy
+     *  ([hasProxy]), but only if it was built with the proxy choice of the newest request
+     *  ([wantedProxy], null when none); a slot finished for an older request publishes nothing,
+     *  so a press meanwhile goes by the setting, as the newer take will be built. */
+    fun published(slotProxy: Boolean, hasProxy: Boolean, wantedProxy: Boolean?): Boolean? =
+            if (wantedProxy == null || slotProxy == wantedProxy) hasProxy else null
+
     /** After the start: the take's notes must be rewritten without the proxy when the press
      *  counted on one ([atPress]) that then failed to start. */
     fun rewriteNotes(atPress: Boolean, started: Boolean): Boolean = atPress && !started

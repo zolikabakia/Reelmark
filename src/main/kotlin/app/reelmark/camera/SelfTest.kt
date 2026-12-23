@@ -37,7 +37,24 @@ internal class SelfTest(private val a: CineActivity, private val path: String) {
         val before = ClipNotes.lastClip()
         val stillsBefore = a.stills.saved
         val failedBefore = a.stills.failed
+        if (a.testProxyRace) {
+            // test hook (#236): a take without a proxy is being prepared when Proxy is turned on,
+            // and the press comes while the newer take is still being built
+            later(1300) {
+                Prefs.put(Prefs.PROXY, false)
+                a.recorder.unprepare()
+                a.prepareRecorder()
+                Log.i(TAG, "a take without a proxy is being prepared (test, #236)")
+            }
+            later(1380) {
+                Prefs.put(Prefs.PROXY, true)
+                a.prepareRecorder()
+                Log.i(TAG, "Proxy turned on while it was being prepared (test, #236)")
+            }
+        }
         later(1500) {
+            if (a.testProxyRace)
+                Log.i(TAG, "press with preparedProxy=${a.recorder.preparedProxy} (test, #236)")
             if (a.testProxyOnAtPress) {
                 // test hook (#230): Proxy turned on (as Settings does: the take is prepared again)
                 // and the press made at once, while that prepare is still running

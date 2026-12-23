@@ -54,7 +54,7 @@ The app needs Android 11 (API 30) or newer.
 ## Tests and checks
 
 ```
-gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 152): clip notes (incl. the move out of the
+gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 157): clip notes (incl. the move out of the
                             settings file and one save per burst), presets and lens limits, frame
                             watch, audio meter (incl. who releases the microphone), orientation,
                             lens rules (frame rates, correction, listing, LEGACY stream cap),
@@ -67,7 +67,7 @@ gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 152): clip notes (i
                             barycentric reference, 10-bit tables (LoaderAndTableTest); codec rate
                             limits, the 8/10-bit rule, time left, frame-rate clamp and fallback,
                             multi-lens capabilities and the shipped licence texts (FormatsCapsTest);
-                            review-cycle tests (Cycle6Test ... Cycle10Test: the HLG fallback, the
+                            review-cycle tests (Cycle6Test ... Cycle11Test: the HLG fallback, the
                             take's real proxy, taps during a set-up, face boxes, the codec wait), Look in proxy (ProxyLookTest)
 gradlew lintDebug           lint; fails the build on any new error, and a call newer than
                             Android 11 (NewApi) is always one. Release builds run it too.
@@ -179,7 +179,8 @@ several screenshots for comparison. Screenshots are full device resolution (2160
   starts only once it is decided, #226, #227), `--ez release_mid_copy true` (any launch: the
   next still's copy-out has the pipeline released between two slices: the copy must stop without
   reading the buffer, #229), `--ez proxy_on_at_press true` (record test: Proxy turned on and the
-  press made at once, while the new take is being prepared, #230), `--ez test_faces true` (any
+  press made at once, while the new take is being prepared, #230), `--ez proxy_race true` (record test: a take without a proxy is being
+  prepared when Proxy is turned on, and the press comes while the newer take is built, #236), `--ez test_faces true` (any
   launch, with Show detected faces on: two test faces drawn as detected ones, mapped by the
   engine's own matrix, #225). Every hook is reset at each fresh start (#193). A test running when Reelmark
   rebuilds its own screen for the other bit depth goes on in the rebuilt one (#204). Before cycle

@@ -140,4 +140,9 @@ jobs:
           - \`reelmark-$V-debug-with-test-hooks.apk\`: the same app with the test hooks that \`tools/phone-test.sh\` drives (see docs/PHONE-TESTING.md). Both carry the same signature, so either installs over the other."
           fi
           gh release create "v$V" out/*.apk --target "$GITHUB_SHA" --title "Reelmark $V" $PRE --notes "$NOTES" ||
-            { gh release view "v$V" >/dev/null 2>&1 && echo "v$V was published meanwhile"; }
+            { gh release view "v$V" >/dev/null 2>&1 && echo "v$V was published meanwhile" && exit 0
+              # GITHUB_TOKEN can never hold the workflows permission, so GitHub refuses (HTTP 403) to create
+              # the tag when main's .github/workflows differ from this commit's (#455): don't push workflow
+              # changes while a version builds, or publish this one by hand with the owner's login.
+              echo "::error::could not create v$V. If the reply was HTTP 403, main's workflow files changed after $GITHUB_SHA; publish it with: gh release create v$V <the two APKs of this run> --target $GITHUB_SHA"
+              exit 1; }

@@ -48,7 +48,7 @@ the state in those files, not in the chat.
   tag `Reelmark`) and jank (`dumpsys gfxinfo`) after changes that could affect them, and update
   docs/PERFORMANCE.md.
 - The emulator: start it with ANDROID_HOME=F:\Android\Sdk set in the same process and
-  `emulator -avd Blackmagic -writable-system` (the extra front lenses live in a system overlay).
+  `emulator -avd $REELMARK_AVD -writable-system` (the project's 4K AVD; its local name is in $REELMARK_AVD) (the extra front lenses live in a system overlay).
   See docs/EMULATOR.md for the camera-service restart.
 
 ## Keep the project folder small

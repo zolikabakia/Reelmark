@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(72).md](ISSUES(72).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(69).md](ISSUES(69).md); the rules for
 both lists are there.
 
 
@@ -399,3 +399,6 @@ both lists are there.
 | 458 | Recording | After a resume, a camera with an unusual timestamp clock never gets frames into a WebM take again (Low) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.6 validation): resume gate on the monotonic clock only and dropped beyond 2 s; verified by a separate check; the cited unit test fails with the fix reverted (build/r29_revert.txt). |
 | 459 | Docs | README links docs/phone-runs, which is ignored and not in the repository (Low) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.6 validation): README no longer links the ignored folder. |
 | 460 | Clean room | The original maker's name appears in tracked files as the emulator's AVD name (Low) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.6 validation): git grep finds the maker's name nowhere in tracked files; the launcher picks the AVD from $REELMARK_AVD or -list-avds (the name stays in git history: the person's call, with #303). |
+| 454 | Touch | The upper-half exposure tap is judged in the camera view's coordinates, not the picture box's (Medium) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.7 validation): completed by #461 (verified). |
+| 461 | Touch | The exposure tap's Flip and mirror handling reads the camera view instead of its parent (Medium) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.7 validation): tapIsUpper takes the host's rotation and scaleX with the view's geometry; all 16 turn/flip/mirror cases worked; Release117Test goes through tapIsUpper and fails reverted (build/r30_revert.txt); emulator log shows Flip on/off box positions equal (real adapter and unmirrored front lens are phone-only). |
+| 455 | Build | Release creation fails when a workflow change lands on main during a version build; v1.1.3 was never released (Medium) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.7 validation): CI published v1.1.5 and v1.1.6 itself after the cause was understood and no workflow change landed during their builds; the failure hint is in the release step. |

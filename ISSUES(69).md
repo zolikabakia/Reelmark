@@ -12,9 +12,9 @@ themselves; a separate review or the person checks the proof and moves it.
 | | Count |
 |---|---|
 | Open | 5 |
-| Fixed in part | 3 |
-| Fixed, not yet verified by a separate check | 64 |
-| Total here | 72 |
+| Fixed in part | 2 |
+| Fixed, not yet verified by a separate check | 62 |
+| Total here | 69 |
 
 Review cycle 1 (2026-12-22, four medium-depth reviews of Reelmark's own code, its engine changes, tools and build; see [REVIEW.md](REVIEW.md)) added #27-#74: 4 High, 19 Medium, 25 Low.
 
@@ -193,6 +193,10 @@ Review cycle 19 (1.1.6 validation) (2026-12-24) verified 12 fixes (moved to FIXE
 
 1.1.7 (2026-12-24, the re-fix of #454): #461 (the exposure tap's Flip and mirror read from previewHost, where Settings sets them) fixed, so #454 is fixed again; #462-#464 are left for the next cycle. Two unit tests through the call site's rule (Release117Test) checked to fail with the fix reverted (build/r30_revert.py, output in build/r30_revert.txt) and a dated emulator run with Flip off and on (build/r30_flip.py): with Flip on a top tap now gives +0.5 (1.1.6: -0.5, the halves swapped). Counted by each row's latest status: 5 open (#25, #303, #462, #463, #464), 3 fixed in part (#151, #157, #365), 64 fixed but not verified. Version 1.1.7 (code 22). **Test phone only:** the tap with Flip on an inverting adapter and with an unmirrored front lens.
 
+Review cycle 19 (1.1.7 validation) (2026-12-24) verified 2 fixes (moved to FIXED.md), found 0 fixed only in part, and added #465-#464: 0 High, 0 Medium, 0 Low.
+
+Review cycle 19 (1.1.7 validation) (2026-12-24) verified 1 fixes (moved to FIXED.md), found 0 fixed only in part, and added #465-#464: 0 High, 0 Medium, 0 Low.
+
 ## Work list
 
 | # | Area | Finding | Status |
@@ -263,9 +267,6 @@ Review cycle 19 (1.1.6 validation) (2026-12-24) verified 12 fixes (moved to FIXE
 | 374 | Docs | The release notes pointed at an issue file that is gone, and their #numbers auto-link to GitHub issues (Low). Found 2026-12-23, review cycle 16. | Fixed 2026-12-23 (outside the builder): CHANGELOG names the issue list generically and writes finding numbers in backticks. To verify: the next push's Build run and a read of the file. |
 | 409 | Tools | phone-test.sh fails from Git Bash on Windows and when an emulator is also attached (Low). Found 2026-12-24, review cycle 17 (1.1.1 validation). | Fixed 2026-12-24 (commit 039516a, by Claude): MSYS path rewriting turned off and a phone named in ANDROID_SERIAL accepted. To verify: phone run 4 from Git Bash with the emulator attached got past the self-test. |
 | 442 | Build | A version push can still be skipped or released from a later commit (Medium). Found 2026-12-24, review cycle 17. | Fixed 2026-12-24 (by Claude): each push to main gets its own concurrency group (run id), the release job too, and only the push that set versionName publishes it (compared with the branch before the push); a parallel create that loses is tolerated. To verify: push three commits within one build; none is cancelled and each version is released from its own commit. Completed 2026-12-24 after the 1.1.4 check: the release step compares versionName with the branch before the push (github.event.before, via the contents API), so a bump in any commit of a multi-commit push publishes; header comment updated. To verify: a two-commit push with the bump in the first releases it. |
-| 454 | Touch | The upper-half exposure tap is judged in the camera view's coordinates, not the picture box's (Medium). Found 2026-12-24, review cycle 18. | Fixed 2026-12-24 (1.1.6): the tap is first turned into the picture box's coordinates (TouchRules.boxPoint: the camera view's place in the box, its 180-degree turn and mirror undone), then judged by the person's top. To verify: Release116Test.theTapIsJudgedInThePictureBox (fails with its fix reverted, build/r29_revert.py; output in build/r29_revert.txt); emulator 2026-12-24 (build/r29_runs.py tap; Tap = Exposure, a 16:9 clip upright, `--es tap_action exposure`): a tap near the picture's top was at y 1016 in the camera view (the lower half by the old test) and 184 in the box: upper half; near the bottom 1029 in the box: lower half. **Test phone:** the tap with Flip and with an unmirrored front lens. **Fixed in part, see #461** (cycle 19 (1.1.6 validation)). Fixed again 2026-12-24 by #461 (1.1.7; not yet verified). |
-| 455 | Build | Release creation fails when a workflow change lands on main during a version build; v1.1.3 was never released (Medium). Found 2026-12-24, review cycle 18. | Fixed 2026-12-24 (by Claude): cause found by the cycle 18 review; the release step now prints the cause and the manual command on failure, Claude no longer pushes workflow changes while a version builds, and 1.1.4 was published by hand from CI's APKs (1.1.3 is superseded by 1.1.4 and left unreleased). To verify: the next version release publishes from CI. Cycle 19 (1.1.6 validation): not verified: the code part is verified (hint and exit 1 on a failed create); it stays until a version release publishes from CI again. |
-| 461 | Touch | The exposure tap's Flip and mirror handling reads the camera view instead of its parent (Medium). Found 2026-12-24, review cycle 19 (1.1.6 validation). | Fixed 2026-12-24 (1.1.7): the call site takes Flip and the mirror from previewHost, where Settings sets them, through one rule (TouchRules.tapIsUpper with the camera view's and the host's Geom: the view's place and size from the view, the 180-degree turn and the mirror from the host; the view is centred in the host, so mirroring about its centre is the host's). On the emulator Android hands the camera view a tap already undone through the host's turn (with Flip on, a top tap arrives at view y 1863, a bottom one at 1018), so 1.1.6 counted a top tap as the lower half with Flip on: -0.5. Now a top tap brightens with Flip on as with it off. To verify: Release117Test.flipOnTheHostKeepsThePersonsTop and theHostsMirrorKeepsThePersonsSide, through tapIsUpper with the host turned 180 and mirrored (both fail with the fix reverted, build/r30_revert.py; output in build/r30_revert.txt); emulator 2026-12-24 (build/r30_flip.py, output in build/r30_flip_before.txt and build/r30_flip_after.txt, shots/r30/sheet_461.png): Flip on, a top tap 'upper half', 'exposure step: +0.5', a bottom tap 'lower half', '-0.5' (before the fix: top -0.5, bottom +0.5). Note: the request's emulator check expected -0.5 for a top tap with Flip on; that is what 1.1.6 gave, the halves swapped compared with Flip off, which #454 and this finding call the fault, so the fix gives +0.5 (the screen's top is the person's top; with the inverting lens adapter Flip is for, the picture there is the scene's top too). If -0.5 is wanted (the camera frame's own top), say so. **Test phone:** the tap with Flip on an adapter and with an unmirrored front lens. |
 | 462 | Layout | On very short screens the upright fallback makes the picture bigger and the panel covers the tools again (Low). Found 2026-12-24, review cycle 19 (1.1.6 validation). | Open |
 | 463 | Audio | A WebM take's meter could stay on Peak if its VU probe runs before recording is set (Low). Found 2026-12-24, review cycle 19 (1.1.6 validation). | Open |
 | 464 | Audio | The WebM peak is scaled by 32767 while the rms and the idle meter use 32768 (Low). Found 2026-12-24, review cycle 19 (1.1.6 validation). | Open |
@@ -776,34 +777,7 @@ Run 3 tested 0.5.0 on the test phone (docs/phone-runs/2026-12-23-phone-run3, git
 
 ## Review cycle 18 findings in full
 
-### - [x] 454. The upper-half exposure tap is judged in the camera view's coordinates, not the picture box's (Medium)
-
-- **Status:** Fixed 2026-12-24 (1.1.6): the tap is first turned into the picture box's coordinates (TouchRules.boxPoint: the camera view's place in the box, its 180-degree turn and mirror undone), then judged by the person's top. To verify: Release116Test.theTapIsJudgedInThePictureBox (fails with its fix reverted, build/r29_revert.py; output in build/r29_revert.txt); emulator 2026-12-24 (build/r29_runs.py tap; Tap = Exposure, a 16:9 clip upright, `--es tap_action exposure`): a tap near the picture's top was at y 1016 in the camera view (the lower half by the old test) and 184 in the box: upper half; near the bottom 1029 in the box: lower half. **Test phone:** the tap with Flip and with an unmirrored front lens. Fixed again 2026-12-24 by #461 (1.1.7; not yet verified).
-- **Found:** 2026-12-24, review cycle 18
-
-`CineActivity.kt:3298; TouchRules.kt:64-69; ui/PreviewHost.kt onMeasure`: The event comes from the engine's camera view, which PreviewHost scales up, centres and crops (and may flip by rotation 180 or mirror by scaleX -1), but the test compares with previewHost's half sizes. With an always-landscape clip held upright every tap counts as the lower half (exposure can only go down); Flip or an unmirrored front lens swap the halves; FILL shifts the line.
-
-**Fix:** Convert to box coordinates first (add the view's left/top, undo mirror and 180 rotation) in a pure TouchRules.boxPoint, then upperHalf. **Test:** Unit test: host 1080x608, view 1080x1920 at top -656, tap at view y 700 gives upper; with rotation 180 lower; turned 90 with scaleX -1 at x 900 lower. Emulator: Tap=Exposure, always-landscape upright: top tap gives +0.5.
-
-### - [x] 455. Release creation fails when a workflow change lands on main during a version build; v1.1.3 was never released (Medium)
-
-- **Status:** Fixed 2026-12-24 (by Claude)
-- **Found:** 2026-12-24, review cycle 18
-
-`.github/workflows/build.yml release job (gh release create --target $GITHUB_SHA)`: GITHUB_TOKEN can never hold the workflows permission, so GitHub refuses (HTTP 403 'Resource not accessible by integration') to create a tag at a commit whose .github/workflows differ from main's tip. Workflow edits (#442) pushed while 1.1.3 and 1.1.4 built made both releases fail; 1.1.4 was published by hand.
-
-**Fix:** Don't push workflow changes while a version builds; on failure print a clear hint with the manual command; publish missed versions with the owner's login. **Test:** Push a version commit, then (while it builds) a commit that only edits a workflow comment: without the rule/hint the release fails silently with 403.
-
 ## Review cycle 19 (1.1.6 validation) findings in full
-
-### - [x] 461. The exposure tap's Flip and mirror handling reads the camera view instead of its parent (Medium)
-
-- **Status:** Fixed 2026-12-24 (1.1.7): the call site takes Flip and the mirror from previewHost, where Settings sets them, through one rule (TouchRules.tapIsUpper with the camera view's and the host's Geom: the view's place and size from the view, the 180-degree turn and the mirror from the host; the view is centred in the host, so mirroring about its centre is the host's). On the emulator Android hands the camera view a tap already undone through the host's turn (with Flip on, a top tap arrives at view y 1863, a bottom one at 1018), so 1.1.6 counted a top tap as the lower half with Flip on: -0.5. Now a top tap brightens with Flip on as with it off. To verify: Release117Test.flipOnTheHostKeepsThePersonsTop and theHostsMirrorKeepsThePersonsSide, through tapIsUpper with the host turned 180 and mirrored (both fail with the fix reverted, build/r30_revert.py; output in build/r30_revert.txt); emulator 2026-12-24 (build/r30_flip.py, output in build/r30_flip_before.txt and build/r30_flip_after.txt, shots/r30/sheet_461.png): Flip on, a top tap 'upper half', 'exposure step: +0.5', a bottom tap 'lower half', '-0.5' (before the fix: top -0.5, bottom +0.5). Note: the request's emulator check expected -0.5 for a top tap with Flip on; that is what 1.1.6 gave, the halves swapped compared with Flip off, which #454 and this finding call the fault, so the fix gives +0.5 (the screen's top is the person's top; with the inverting lens adapter Flip is for, the picture there is the scene's top too). If -0.5 is wanted (the camera frame's own top), say so. **Test phone:** the tap with Flip on an adapter and with an unmirrored front lens.
-- **Found:** 2026-12-24, review cycle 19 (1.1.6 validation)
-
-`CineActivity.kt:3312-3313; SettingsScreen.kt:1202, 1205; TouchRules.kt:65-74`: boxPoint gets cv.rotation and cv.scaleX, but Flip and mirror are set on previewHost, so the child's values are always 0 and 1: with Flip on the halves are still swapped, and with an unmirrored front lens and turned labels left/right are swapped.
-
-**Fix:** Pass previewHost.rotation and previewHost.scaleX (the view is centred, so mirroring about the host's centre is the same). **Test:** Unit/robo test through the call site (not just boxPoint) with previewHost rotated 180 and mirrored; emulator: Flip on, top tap gives -0.5.
 
 ### - [ ] 462. On very short screens the upright fallback makes the picture bigger and the panel covers the tools again (Low)
 
@@ -831,3 +805,8 @@ Run 3 tested 0.5.0 on the test phone (docs/phone-runs/2026-12-23-phone-run3, git
 `rec/WebmWriter.kt:299, 661`: A tiny scale difference between peak and rms readings.
 
 **Fix:** Use 32768 everywhere. **Test:** grep / unit test of the scale.
+
+## Review cycle 19 (1.1.7 validation) findings in full
+
+## Review cycle 19 (1.1.7 validation) findings in full
+

@@ -104,3 +104,5 @@ Validation of 1.1.5 (2026-12-24): #446 and #447 verified, completing #420 and #9
 Cycle 18 (2026-12-24), on 1.1.5: four reviews added #454-#460 (2 Medium: the exposure tap judged in the wrong coordinates, the release 403 when workflow files change during a version build (#455, fixed by Claude); 5 Low). The fix round takes the whole list: #445, #448-#454, #456-#460.
 
 Validation of 1.1.6 (2026-12-24): 12 fixes verified; #454 holds only in part (re-fix #461); #462-#464 filed for cycle 19; #455 waits for the next CI release.
+
+Validation of 1.1.7 (2026-12-24): #461 verified, completing #454; #455 verified by CI publishing 1.1.5 and 1.1.6. Cycle 19 starts.

@@ -94,3 +94,5 @@ Validation of 1.1.1 (2026-12-24): three separate checks verified 22 fixes (#375-
 Validation of 1.1.2 (2026-12-24): three separate checks verified 18 fixes (#397-#407, #411, #412, #414 and the parents #297, #299, #388, #395), found the viewer (#408), the meter during a take (#410) and the turning labels (#413) fixed only in part (re-fix rows #415-#418), and filed what they noticed on the way as #419-#428 for cycle 17.
 
 Validation of 1.1.3 (2026-12-24): #415-#418 verified, completing #408, #410 and #413; #429-#431 filed for cycle 17. The list now holds only open rows for cycle 17 (#419-#431 and the older #25, #26, #99, #275, #303) and fixes waiting for the test phone, so cycle 17 starts.
+
+Cycle 17 (2026-12-24), on 1.1.3: four reviews added #432-#444 (7 Medium, 6 Low; no High): the panel moving the upright 16:9 layout, labels swinging with auto-rotate on, turned toasts and battery, the level when sideways and locked upright, the idle meter skipping audio, the VP9 key frame dropped after resume, and a release-workflow queueing gap (#442, fixed by Claude). The fix round takes the whole list: #419-#441, #443, #444 and the older #26, #99, #275.

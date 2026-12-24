@@ -11,10 +11,10 @@ themselves; a separate review or the person checks the proof and moves it.
 
 | | Count |
 |---|---|
-| Open | 18 |
+| Open | 30 |
 | Fixed in part | 2 |
-| Fixed, not yet verified by a separate check | 61 |
-| Total here | 81 |
+| Fixed, not yet verified by a separate check | 62 |
+| Total here | 94 |
 
 Review cycle 1 (2026-12-22, four medium-depth reviews of Reelmark's own code, its engine changes, tools and build; see [REVIEW.md](REVIEW.md)) added #27-#74: 4 High, 19 Medium, 25 Low.
 
@@ -175,6 +175,8 @@ Review cycle 17 (1.1.2 validation) (2026-12-24) verified 18 fixes (moved to FIXE
 
 Review cycle 17 (1.1.3 validation) (2026-12-24) verified 7 fixes (moved to FIXED.md), found 0 fixed only in part, and added #429-#431: 0 High, 0 Medium, 3 Low.
 
+Review cycle 17 (2026-12-24) verified 0 fixes (moved to FIXED.md), found 0 fixed only in part, and added #432-#444: 0 High, 7 Medium, 6 Low.
+
 ## Work list
 
 | # | Area | Finding | Status |
@@ -260,6 +262,19 @@ Review cycle 17 (1.1.3 validation) (2026-12-24) verified 7 fixes (moved to FIXED
 | 429 | Layout | The tool rail's 'A' auto badges don't turn with the phone (Low). Found 2026-12-24, review cycle 17 (1.1.3 validation). | Open |
 | 430 | Media | TalkBack isn't told when a RAW + JPEG shot's JPEG/RAW controls appear (Low). Found 2026-12-24, review cycle 17 (1.1.3 validation). | Open |
 | 431 | Audio | During a take the VU meter reads hotter than the idle VU for speech (Low). Found 2026-12-24, review cycle 17 (1.1.3 validation). | Open |
+| 432 | Layout | Upright with a 16:9 clip, everything jumps ~86 dp when a panel opens or closes, including at the start of a take (Medium). Found 2026-12-24, review cycle 17. | Open |
+| 433 | Layout | The label turn also runs with auto-rotate on, so labels swing a quarter turn and back, and lie sideways at ~56-67 degrees (Medium). Found 2026-12-24, review cycle 17. | Open |
+| 434 | Layout | Turned toasts run off the screen and the turned battery lands on the readouts (Medium). Found 2026-12-24, review cycle 17. | Open |
+| 435 | Overlay | The level never reads level with the phone sideways and the screen locked upright (Medium). Found 2026-12-24, review cycle 17. | Open |
+| 436 | Touch | The 'upper half brighter' exposure tap uses the screen's y when the labels are turned (Low). Found 2026-12-24, review cycle 17. | Open |
+| 437 | Layout | Icons on screens that don't turn (Slate, first-run screen, panel lock) turn on their own (Low). Found 2026-12-24, review cycle 17. | Open |
+| 438 | Audio | The idle meter's ballistics run slow and skip sound when the phone delivers audio in chunks over 10 ms (Medium). Found 2026-12-24, review cycle 17. | Open |
+| 439 | Media | Opening a clip waits behind thumbnail loads, and a late open can land on another tab (Low). Found 2026-12-24, review cycle 17. | Open |
+| 440 | WebM | After every resume of a VP9 take the requested key frame is dropped, so the picture is damaged for up to 1 s (Medium). Found 2026-12-24, review cycle 17. | Open |
+| 441 | Audio | The meter view smooths a second time per call, so during a take it falls slower than idle (Low). Found 2026-12-24, review cycle 17. | Open |
+| 442 | Build | A version push can still be skipped or released from a later commit (Medium). Found 2026-12-24, review cycle 17. | Fixed 2026-12-24 (by Claude): each push to main gets its own concurrency group (run id), the release job too, and only the commit that set versionName publishes it (fetch-depth 2, parent compared); a parallel create that loses is tolerated. To verify: push three commits within one build; none is cancelled and each version is released from its own commit. |
+| 443 | Docs | BUILDING.md describes the launcher's old device choice and permissions (Low). Found 2026-12-24, review cycle 17. | Open |
+| 444 | Docs | README still says three phone runs so far (Low). Found 2026-12-24, review cycle 17. | Open |
 
 ## Reference folder
 
@@ -880,3 +895,122 @@ Run 3 tested 0.5.0 on the test phone (docs/phone-runs/2026-12-23-phone-run3, git
 `CineActivity.kt:1008; AudioMeter.kt:256`: The take path uses peak/1.414 as the rms, exact only for a sine; speech (12-18 dB crest) reads about 9-15 dB higher in VU during a take.
 
 **Fix:** WebM: expose the real rms since the last read; MediaRecorder (peak only): show Peak during a take or say so in Settings. **Test:** Unit test: the same non-sine blocks through the idle loop and the take path give the same VU (WebM).
+
+## Review cycle 17 findings in full
+
+### - [ ] 432. Upright with a 16:9 clip, everything jumps ~86 dp when a panel opens or closes, including at the start of a take (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17
+
+`CineActivity.kt:3698-3704, 3733; ControlPanel.kt:111; CineActivity.kt:2431`: uprightGap splits the spare height after subtracting the open panel, so opening a panel moves the picture ~43 dp and the record row, readouts and tools ~86 dp (1080x2340/420). Closing a readout's panel at the same spot hits something else; pressing record with a panel open closes it and the record button drops mid-take, so the stop press misses.
+
+**Fix:** Keep the controls in place: reserve the panel's room in the gaps always, or let the open panel lie over the lower gap. **Test:** Unit test on a pure layout helper (record-row y equal with the panel open and closed); emulator 1080x2340/420, 16:9 clip, screen locked upright: screenshots before/after opening the FPS panel and after pressing record with a panel open; the record button doesn't move.
+
+### - [ ] 433. The label turn also runs with auto-rotate on, so labels swing a quarter turn and back, and lie sideways at ~56-67 degrees (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17
+
+`CineActivity.kt:352, 1036-1037; ui/GlyphTurn.kt target; OrientationMath.KEEP`: updateGlyphTurn fires when the app's quarter changes (56 degrees) but the system rotates later (~67 degrees plus settle); nothing checks whether the screen will follow, so with auto-rotate on every turn animates -90 then back, and at ~60 degrees the labels stay sideways on a portrait screen.
+
+**Fix:** Turn the labels only when the screen won't follow (ACCELEROMETER_ROTATION == 0, or the orientation locked by the rotate button/lock); otherwise target 0. **Test:** Unit test target(device, display, screenFollows) gives 0 when the screen follows; emulator with auto-rotate on: screenrecord a turn shows no swing; a 60 degree tilt keeps labels level.
+
+### - [ ] 434. Turned toasts run off the screen and the turned battery lands on the readouts (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17
+
+`CineActivity.kt:1061-1066, 3564-3573, 3678, 3742`: With the screen locked upright and the phone sideways, the toast is measured at the screen width then turned 90 degrees about a centre ~90 dp below the top, so a ~360 dp message runs off the top or under the status bar; the battery's text sits at its box's left end and turns onto the readouts row (or under the status bar).
+
+**Fix:** When turned, measure the toast against the available height and clamp its centre; give the battery and resolution badge centred/square boxes before turning. **Test:** Unit test of a centre-clamp helper; emulator, auto-rotate off, turn 90 and 270: a long toast is fully on screen and the battery clear of the LENS cell (screenshots).
+
+### - [ ] 435. The level never reads level with the phone sideways and the screen locked upright (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17
+
+`CineActivity.kt:3059-3061; ui/OverlayDrawer.kt:93, 108-109`: Roll is measured against the display rotation (0 when locked upright), so a level sideways phone reads ~90 degrees: isLevel is never true and the end marks stay screen-horizontal, vertical to the person, unlike everything else that now turns.
+
+**Fix:** Measure roll against the quarter the phone is held in (display rotation plus the glyph turn); turn the marks, bubble and ticks by GlyphTurn.deg. **Test:** Unit test: gravity along +x with screen rotation 0 and the phone held at 90 gives roll 0; emulator: auto-rotate off, turn 90, the horizon shows in the accent colour with the marks along the horizon.
+
+### - [ ] 436. The 'upper half brighter' exposure tap uses the screen's y when the labels are turned (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17
+
+`CineActivity.kt:3241`: With the phone sideways and the screen locked upright, the person's top is the screen's left or right half, so taps give + or - by screen y.
+
+**Fix:** Choose the axis from the turn in TouchRules (-90: x < w/2, +90: x > w/2, 180: y > h/2). **Test:** Unit test TouchRules.upperHalf for all four turns.
+
+### - [ ] 437. Icons on screens that don't turn (Slate, first-run screen, panel lock) turn on their own (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17
+
+`ui/Icons.kt:68-72; SlateScreen.kt:242, 290-291; OnboardingScreen.kt:198; ControlPanel.kt:1067`: Icons turn by default with GlyphTurn.deg, so on the Slate the steppers point up/down while the text stays level, and onboarding ticks and the panel padlock lie on their side.
+
+**Fix:** Pass turn=false on screens that don't turn, or turn their whole content. **Test:** Emulator: auto-rotate off, turn 270, open the Slate: arrows point left and right.
+
+### - [ ] 438. The idle meter's ballistics run slow and skip sound when the phone delivers audio in chunks over 10 ms (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17
+
+`AudioMeter.kt:224-258`: After each 10 ms read, readNow drains waiting blocks and keeps the newest, but Ballistics.next is still given 10 ms and partial blocks are discarded unmeasured. With 20 ms audio periods every loop skips a block: VU rises in ~600 ms instead of ~300 ms (the meter trails the sound) and Peak ignores half the audio.
+
+**Fix:** Pass the real length read (skipped and partial included) to Ballistics.next, capped after a backlog; measure peak/rms over every block and partial read. **Test:** Unit test with a fake reader whose readNow returns one more block after every read (20 ms period): VU settles in the same number of samples as a 10 ms reader; a loud sample in the drained block shows in Peak.
+
+### - [ ] 439. Opening a clip waits behind thumbnail loads, and a late open can land on another tab (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17
+
+`MediaScreen.kt:124-133, 820-830, 856`: The proxy lookup for a tapped clip runs on the 2-thread pool shared with thumbnail loads, so the viewer can take a second or more right after Media opens; showViewer doesn't check the tab, so switching to Camera in that window opens the viewer (and a MediaPlayer) on the hidden Media screen. Also MediaViewer.show() doesn't reset processedIndex/rawIndex (with #430).
+
+**Fix:** Look the proxy up on its own thread or after opening; only show the viewer if Media is still shown and the tap is the latest; reset both indices in show(). **Test:** Emulator: 30+ clips, tap at once, tap-to-viewer under ~150 ms; a hook that taps then switches to Camera 50 ms later leaves the viewer closed and no MediaPlayer.
+
+### - [ ] 440. After every resume of a VP9 take the requested key frame is dropped, so the picture is damaged for up to 1 s (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17
+
+`rec/ClipRecorder.kt:281-283; rec/FramePipeline.kt:113; rec/WebmWriter.kt:421; TakeKind.kt:95`: resume() asks for a sync frame and closes the pause at R, then unholds the target; the first frames drawn are stamped at exposure start, 30-100 ms before R, so the key frame falls inside the pause and the writer drops it; later inter frames reference a missing key frame until the next natural one. Paced takes can round the first stamp before R too.
+
+**Fix:** Give the target the resume time: skip frames stamped before it and clamp paced stamps to at least it, so the first encoded frame after the sync request is kept (or place a key frame inside an ended pause at its end). **Test:** Unit test StampRule: held then released at R; stamp(R-30ms) = -1, stamp(R+3ms) >= R, also with a pace; emulator: VP9 take with two pauses, ffprobe shows a key packet first after each gap.
+
+### - [ ] 441. The meter view smooths a second time per call, so during a take it falls slower than idle (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17
+
+`ui/Hud.kt:187`: Meters.set falls 25% per call on top of the ballistics already applied upstream; the take meter calls it at most 25 times a second (fewer on a busy UI thread) against ~33 idle, so tails hang on longer during takes.
+
+**Fix:** Drop the extra fall (ballistics are upstream) or make it time-based. **Test:** Unit test of a pure fall rule: 5x40 ms and 8x25 ms give the same level after 200 ms.
+
+### - [x] 442. A version push can still be skipped or released from a later commit (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17
+
+`.github/workflows/build.yml:18-21, ~87`: cancel-in-progress false only protects the running build; GitHub keeps one pending run per group and a newer push cancels the pending one, so a version commit pushed between two others loses its build and the release is made from the later commit (or a version is never released).
+
+**Fix:** No concurrency group for pushes to main (every push builds; the release job already skips existing versions). **Test:** Push three commits within one build: none shows cancelled, and each version is released from its own commit.
+
+### - [ ] 443. BUILDING.md describes the launcher's old device choice and permissions (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17
+
+`BUILDING.md:144, 148-150; launcher/ReelmarkLauncher.java:152-165`: It says the launcher runs on the connected phone or emulator and that permissions are granted on first start; it now picks emulators only (a phone only via EMU_SERIAL) and installs with -g.
+
+**Fix:** Describe the emulator-only choice, EMU_SERIAL and -g. **Test:** BUILDING.md matches the findDevice() comment.
+
+### - [ ] 444. README still says three phone runs so far (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17
+
+`README.md:20`: Phone run 4 is cited in the issue list and several runs exist.
+
+**Fix:** Give the current count or drop it. **Test:** grep README against the list.

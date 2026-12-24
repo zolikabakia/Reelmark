@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(81).md](ISSUES(81).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(94).md](ISSUES(94).md); the rules for
 both lists are there.
 
 
@@ -357,3 +357,4 @@ both lists are there.
 | 416 | Media | The viewer keeps the last clip's position and frame length, and WebM steps at 30 fps (Medium) | 2026-12-24 | 2026-12-24 | Cycle 17 (1.1.3 validation): ClipState.reset() in show(), late results for an earlier clip dropped, WebM frame length from KEY_FRAME_RATE or the median of the first frame times; verified in code by a separate check; the cited unit test fails with the fix reverted (build/r26_revert.py). |
 | 417 | Audio | The level meter during a take is polled on the UI thread and ignores the chosen ballistics (Medium) | 2026-12-24 | 2026-12-24 | Cycle 17 (1.1.3 validation): rm-meter thread polls every 40 ms with real elapsed time and the idle meter's ballistics, stopped with the take; verified in code by a separate check; the cited unit test fails with the fix reverted (build/r26_revert.py) (#431 for VU on non-sine sound). |
 | 418 | Layout | Some camera-screen text still doesn't turn with the phone when the screen is locked upright (Medium) | 2026-12-24 | 2026-12-24 | Cycle 17 (1.1.3 validation): storage card, meters, the round button caption, battery and badge turn; shots/r26 turn_1/turn_3; verified in code by a separate check; the cited unit test fails with the fix reverted (build/r26_revert.py). |
+

@@ -15,8 +15,10 @@ permissions:
 jobs:
   android:
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-android
-      # never on main: a version's build must finish and release from its own commit (cycle 16)
+      # on main every push gets its own group: GitHub keeps only one pending run per group and a
+      # newer push cancels it, which could drop a version commit's build (#371, #442). Elsewhere a
+      # newer push replaces the older run.
+      group: ${{ github.ref == 'refs/heads/main' && format('{0}-main-{1}', github.workflow, github.run_id) || format('{0}-{1}-android', github.workflow, github.ref) }}
       cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -85,7 +87,7 @@ jobs:
     needs: [android]
     if: ${{ success() && github.ref == 'refs/heads/main' }}
     concurrency:
-      group: ${{ github.workflow }}-release
+      group: ${{ github.workflow }}-release-${{ github.run_id }}   # never queued behind or cancelled by another push (#442)
       cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
@@ -94,6 +96,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2   # the parent commit too, to see whether this commit set the version (#442)
           sparse-checkout: |
             build.gradle
             CHANGELOG.md
@@ -112,6 +115,13 @@ jobs:
             echo "v$V is already released; its downloads stay as published (raise versionName to publish again)"
             exit 0
           fi
+          # only the commit that set this versionName publishes it, so a later commit pushed while that
+          # build runs can't release v$V from its own code (#442); re-run that commit's build if it failed
+          PREV=$(git show HEAD^:build.gradle 2>/dev/null | sed -n "s/^ *versionName '\([^']*\)'.*/\1/p" | head -1)
+          if [ -n "$PREV" ] && [ "$PREV" = "$V" ]; then
+            echo "versionName $V was set by an earlier commit; its own build publishes it"
+            exit 0
+          fi
           # a pre-release only while the major version is 0: 1.0.0 and later are full releases
           PRE=""
           case "$V" in 0.*) PRE="--prerelease";; esac
@@ -124,4 +134,5 @@ jobs:
           - \`reelmark-$V.apk\`: the app.
           - \`reelmark-$V-debug-with-test-hooks.apk\`: the same app with the test hooks that \`tools/phone-test.sh\` drives (see docs/PHONE-TESTING.md). Both carry the same signature, so either installs over the other."
           fi
-          gh release create "v$V" out/*.apk --target "$GITHUB_SHA" --title "Reelmark $V" $PRE --notes "$NOTES"
+          gh release create "v$V" out/*.apk --target "$GITHUB_SHA" --title "Reelmark $V" $PRE --notes "$NOTES" ||
+            { gh release view "v$V" >/dev/null 2>&1 && echo "v$V was published meanwhile"; }

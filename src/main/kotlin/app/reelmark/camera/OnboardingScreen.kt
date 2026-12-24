@@ -250,7 +250,7 @@ internal class OnboardingScreen(private val a: CineActivity, done: () -> Unit) {
         private val ITEMS = listOf(
                 "Camera" to "Needed to show the picture and record clips.",
                 "Microphone" to "Records sound with your clips.",
-                "Videos" to "Lets the Media tab list and play your clips.",
+                "Videos and photos" to "Lets the Media tab list and play your clips and photos.",
                 "Location" to "Optional: notes where each clip was shot.",
         )
 
@@ -258,11 +258,18 @@ internal class OnboardingScreen(private val a: CineActivity, done: () -> Unit) {
 
         /** The permissions each row asks for. Location asks for precise and approximate
          *  together: Android then offers the choice, or the upgrade from approximate to precise. */
-        @SuppressLint("InlinedApi")   // READ_MEDIA_VIDEO is only a name, used only when sdk >= 33
+        @SuppressLint("InlinedApi")   // READ_MEDIA_* are only names, used only when sdk >= 33 (34)
         fun perms(i: Int, sdk: Int): Array<String> = when (i) {
             0 -> arrayOf(Manifest.permission.CAMERA)
             1 -> arrayOf(Manifest.permission.RECORD_AUDIO)
-            2 -> arrayOf(if (sdk >= 33) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_EXTERNAL_STORAGE)
+            // videos and photos together, so Media lists photos from before a reinstall too (#395);
+            // Android 14 may give a chosen few (its partial access)
+            2 -> when {
+                sdk >= 34 -> arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_IMAGES,
+                        Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+                sdk >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_IMAGES)
+                else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
             else -> arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
         }
 

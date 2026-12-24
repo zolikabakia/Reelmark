@@ -23,10 +23,19 @@ say() { echo "== $*" | tee -a "$LOG"; }
 adbq() { adb "$@" 2>>"$LOG"; }
 
 command -v adb >/dev/null || { echo "adb is missing: sudo dnf install android-tools"; exit 1; }
-n=$(adb devices | awk 'NR>1 && $2=="device"' | wc -l)
+# Git Bash on Windows rewrites arguments that look like paths (/sdcard/... becomes
+# C:/Program Files/Git/sdcard/...), so every phone path would miss; turn that off (no effect on Linux)
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+# a phone named in ANDROID_SERIAL is used even if adb also lists an emulator; otherwise exactly one
+if [ -n "${ANDROID_SERIAL:-}" ]; then
+  [ "$(adb -s "$ANDROID_SERIAL" get-state 2>/dev/null)" = device ] && n=1 || n=0
+else
+  n=$(adb devices | awk 'NR>1 && $2=="device"' | wc -l)
+fi
 if [ "$n" -ne 1 ]; then
   adb devices
-  echo "Connect exactly one phone with USB debugging on and accept the 'Allow USB debugging' prompt (see docs/PHONE-TESTING.md)."
+  echo "Connect exactly one phone with USB debugging on and accept the 'Allow USB debugging' prompt,"
+  echo "or name it: ANDROID_SERIAL=<serial from adb devices> bash tools/phone-test.sh (see docs/PHONE-TESTING.md)."
   exit 1
 fi
 # every adb call goes to that phone, even if adb also lists offline or unauthorised entries

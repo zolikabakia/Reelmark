@@ -52,6 +52,11 @@ cd Reelmark
 bash tools/phone-test.sh
 ```
 
+- If adb also lists an emulator or a second phone, name the phone to test:
+  `ANDROID_SERIAL=<serial from adb devices> bash tools/phone-test.sh`.
+- It also runs from Git Bash on Windows (with adb on the PATH); the script turns off Git Bash's
+  rewriting of `/sdcard/...` paths itself.
+
 - It downloads the newest **debug-with-test-hooks** APK from the Releases page and installs it.
   To use an APK you already have: `bash tools/phone-test.sh ~/Downloads/reelmark-<version>-debug-with-test-hooks.apk`.
   A second argument, the release APK of the same version, is used for a cold start of the build

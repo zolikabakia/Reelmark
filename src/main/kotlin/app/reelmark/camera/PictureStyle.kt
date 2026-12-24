@@ -27,6 +27,8 @@ object PictureStyle {
         put(Prefs.COLOUR_MODE, s.colourMode)
         put(Prefs.LUT, s.lut)
         put(Prefs.COLOR, s.color)
+        // a log style is RM Log itself, not a strength left from a profile (#386)
+        if (s.colourMode == "log") put(Prefs.LOG_STRENGTH, "normal")
         s.codec?.let { put(Prefs.CODEC, it) }
     }
 }

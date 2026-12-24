@@ -9,6 +9,41 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.1.1 (2026-12-24)
+
+Fixes from the validation of 1.1.0 (review cycle 17, `#375`-`#396`):
+
+- **Focus assist and false colour line up in landscape** (`#382`). The marks were drawn turned and
+  stretched when the screen was sideways; they now follow the picture as it shows, upright and both
+  ways round. Their copy of the picture keeps the picture's own shape (`#383`), stops while the app
+  is in the background (`#384`), never runs twice after a quick off and on (`#385`), and no longer
+  makes a new frame-sized buffer for every copy (`#396`).
+- **Track mode** (`#297`):
+  - takes straight from the camera now record their poses (`#375`);
+  - the lens file is right for 16:9 streams and for zoom, with fx equal to fy (`#376`);
+  - the principal point and the distortion turn with the clip (`#378`);
+  - the lens file adds the sensor orientation, the lens's facing and the clip's turn and mirror, and
+    poses are numbered by the frames really recorded (`#381`);
+  - a storage-full write ends the track without stopping the take (`#377`);
+  - track files follow the take as saved and go with its last part (`#379`).
+- **Every capture has its own name**, down to the millisecond (`#380`), so two photos taken in the
+  same second can't merge into one tile.
+- **VP9 takes** (`#299`):
+  - a pause can't make the times go back, and the sound stays in step after it (`#388`);
+  - stopping can't crash the app (`#389`);
+  - a microphone that never starts costs the sound, not the take (`#390`);
+  - the sound is timed by the microphone's own clock (`#391`);
+  - a failed encoder set-up is cleaned up (`#392`);
+  - a take stops, saved, before the storage is full (`#393`).
+- **23.976 and 29.97**: after a stall the picture keeps within half a frame of real time (`#394`).
+- **Between the bars** (`#300`) keeps everything off the picture in every orientation and clip shape,
+  an open panel included; with a 16:9 clip upright, the preview layout now applies (`#387`).
+- **Colour profiles** (`#301`): the RM Log styles record RM Log itself, Flat records no look, and with
+  HLG the profile no longer says Log (`#386`).
+- **Media** asks for photos as well as videos, so photos from before a reinstall are listed (`#395`).
+
+Known limits: as for 1.1.0 below.
+
 ## 1.1.0 (2026-12-24)
 
 New features (`#297`-`#302`):

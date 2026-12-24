@@ -62,7 +62,7 @@ person's decision as with #303). Don't change the repository's git config.
 ## Tests and checks
 
 ```
-gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 247): the 1.1.0 features (Release110Test: photo shots and the Media filter, noise-robust peaking, log strengths and profiles, fractional pacing, WebM timing, VP9 greying, preview layouts, track rows and lens intrinsics); clip notes (incl. the move out of the
+gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 267): the 1.1.1 fixes (Release111Test: the track mode's clock, lens geometry, turns, names and frame ring, the analysis copy's size and loop, the colour profile rules, WebM pauses, sound timeline, muxer start and size limit, the pacing after a stall, the photo permission); the 1.1.0 features (Release110Test: photo shots and the Media filter, noise-robust peaking, log strengths and profiles, fractional pacing, WebM timing, VP9 greying, preview layouts, track rows and lens intrinsics); clip notes (incl. the move out of the
                             settings file and one save per burst), presets and lens limits, frame
                             watch, audio meter (incl. who releases the microphone), orientation,
                             lens rules (frame rates, correction, listing, LEGACY stream cap),
@@ -176,6 +176,12 @@ several screenshots for comparison. Screenshots are full device resolution (2160
   fails, #370), `--el build_delay_ms <ms>` (each direct build waits that long, #368), `--ez
   press_again true` (a refused press is made once more 1.5 s later). The record test's JSON also gives `codec_recorded`, `direct` and
   `capture_fps` (#349), and since 1.0.0 `lens_high_speed`, `lens_hlg10`, `lens_ten_bit` (#357); the screen tour has 18 screens (a take with the ISO panel open, #339).
+- 1.1.1 test extras (debug builds): `--ez vp9_fail_configure true` (the next VP9 encoder's set-up
+  fails, #392), `--es layout_clip_shape auto|landscape|vertical` (any launch: the clip's shape for
+  the layout sheets, #387). Scripts: `build/r23_masks.py` (focus assist and false colour three
+  ways round, #382), `build/r23_track.py` (track mode straight from the camera and paused),
+  `build/r23_webm_runs.py` (paused, quick, failed and size-limited VP9 takes, the WebM's block times
+  read per track), `build/r23_layouts.py` (the layouts with 9:16 and 16:9 clips), `build/r23_revert.py`.
 - 1.1.0 test extras (debug builds). Record tests: `--ez fractional true` (23.976 / 29.97 / 59.94
   with `--ei fps 24|30|60`, #299), `--es codec vp9` (VP9 in WebM), `--es colour_profile
   standard|flat|loglow|log|logstrong` (applied after `colour_mode` and `lut`, #301), `--ez track

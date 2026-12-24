@@ -654,6 +654,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // before the screen is built, so the style applies from the first frame
         intent.getStringExtra("preview_layout")?.let { Prefs.put(Prefs.PREVIEW_LAYOUT, ControlRules.PreviewLayout.of(it).key) }
         intent.getStringExtra("ui_style")?.let { Prefs.put(Prefs.UI_STYLE, if (it == "retro") "retro" else "modern") }
+        // any launch: the clip's shape for the layout sheets (#387): auto | landscape | vertical
+        intent.getStringExtra("layout_clip_shape")?.let { Prefs.put(Prefs.CLIP_SHAPE, ClipShape.Mode.of(it).key) }
         // any test: the long exposure's read-back fails (#344)
         photo.stackFailForTest = intent.getBooleanExtra("stack_fail", false)
         // any test: the lens counts as giving no RAW (#330)
@@ -724,6 +726,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         OverlayDrawer.testFacesForTest = intent.getBooleanExtra("test_faces", false)
         if (recordTestPath != null) with(intent) {
             ClipRecorder.testMaxBytes = getLongExtra("max_bytes", 0)
+            ClipRecorder.webmFailConfigureForTest = getBooleanExtra("vp9_fail_configure", false)   // #392
             ClipRecorder.testFreeBytes = getLongExtra("free_bytes", -1)
             ClipRecorder.testFailStart = getBooleanExtra("fail_start", false)
             ClipRecorder.testFailProxyStart = getBooleanExtra("fail_proxy_start", false)
@@ -1006,6 +1009,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     override fun onPause() {
         resumed = false
+        overlay.pause()   // no analysis copies in the background (#384)
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
         orientation.disable()
         ui.removeCallbacks(startLevelLater)
@@ -1695,6 +1699,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** The name the last press gave its clip (track mode names its files after it, #297). */
     private var pressClipName: String? = null
 
+    /** The press's turn and flip of the picture (the GPU pipeline's), for the lens file (#376, #378). */
+    private var pressTurn = 0
+    private var pressMirror = false
+    /** The zoom when the take began (#376). */
+    private var trackZoom = 1f
+
     /** Track mode's recorder for the take now (#297), or null. */
     private var motion: MotionTrack? = null
 
@@ -1712,27 +1722,38 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             Log.i(TAG, "track mode: not for slow motion or timelapse (clip time isn't real time)")
             return
         }
-        motion = MotionTrack(this, { recorder.firstFrameStampNs() }, { recorder.pausedTotalMs() }, { recorder.isPaused },
-                s.fps, s.fractional).also { it.start() }
+        trackZoom = try { preview.zoomRatio } catch (_: RuntimeException) { 1f }
+        motion = MotionTrack(this, { recorder.firstFrameStampNs() }, { recorder.pausedTotalNs() }, { recorder.isPaused },
+                s.fps, s.fractional) { ns -> recorder.frameAtNs(ns) }.also { it.start() }
     }
 
     /** Saves the take's poses and its lens's intrinsics beside [clipName] (#297). */
-    private fun finishTrack(clipName: String?) {
+    private fun finishTrack(clipName: String?, clipUri: Uri? = null) {
         val m = motion ?: return
         motion = null
         val s = recorder.lastStartedSpec
         val l = currentLens
         val pl = pipelineOrNull()
-        val vertical = if (s?.direct == true) s.rotation % 180 == 90 else (s?.height ?: 0) > (s?.width ?: 0)
-        val share = if (s != null && pl != null && !s.direct) ClipShape.fieldOfView(s.width, s.height, pl.inputWidth, pl.inputHeight, heldUpright())
-        else 1f to 1f
-        val cw = if (s?.direct == true && vertical) s.height else s?.width ?: 0
-        val ch = if (s?.direct == true && vertical) s.width else s?.height ?: 0
-        val json = TrackRules.json(MotionTrack.intrinsics(l?.chars, l?.focalMm ?: 0f, cw, ch, share.first.toDouble(), share.second.toDouble(), vertical),
-                l?.describe() ?: "", s?.fps ?: 24, s?.fractional == true)
+        val direct = s?.direct == true
+        val front = l?.front == true
+        val so = l?.sensorOrientation ?: 90
+        // a take straight from the camera: the camera's frame as recorded, turned by its tag; through
+        // the GPU pipeline: the stream turned by the camera (sensor orientation, the front mirror),
+        // then by the press's turn and flip, cropped to the clip's share (#376, #378)
+        val i = if (s == null) null else if (direct) {
+            val q = s.rotation % 180 == 90
+            MotionTrack.intrinsics(l?.chars, l?.focalMm ?: 0f, trackZoom, s.width, s.height,
+                    if (q) s.height else s.width, if (q) s.width else s.height, 1.0, 1.0, s.rotation, false, 0, false, front, so)
+        } else {
+            val share = if (pl != null) ClipShape.fieldOfView(s.width, s.height, pl.inputWidth, pl.inputHeight, heldUpright()) else 1f to 1f
+            MotionTrack.intrinsics(l?.chars, l?.focalMm ?: 0f, trackZoom, pl?.inputWidth ?: s.width, pl?.inputHeight ?: s.height,
+                    s.width, s.height, share.first.toDouble(), share.second.toDouble(), so, front, pressTurn, pressMirror, front, so)
+        }
+        val json = if (i == null) "{}\n" else TrackRules.json(i, l?.describe() ?: "", s?.fps ?: 24, s?.fractional == true)
+        if (m.failed) Log.w(TAG, "track mode: the poses stopped early (a write failed); what was written is saved (#377)")
         lastTrackRows = m.rows
         lastTrackName = clipName ?: ""
-        Thread({ m.finish(clipName, json) }, "rm-track-save").start()
+        Thread({ m.finish(clipName, json, clipUri) }, "rm-track-save").start()
     }
 
     /** A Photo capture, long exposure, interval run or DNG still is under way: the lens can't
@@ -2219,7 +2240,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         recordingVertical = lastSpec?.let { TakeKind.playsVertical(it.width, it.height, it.direct, it.rotation) } ?: clipVertical()
         val clipName = CineAppInterface.clipName()
         pressClipName = clipName
-        recorder.start(pressUptime, nw, nh, recordRotation(), mirror, clipName, plan.active, plan.recordLut, proxyLut)
+        val rot = recordRotation()
+        pressTurn = rot
+        pressMirror = mirror
+        recorder.start(pressUptime, nw, nh, rot, mirror, clipName, plan.active, plan.recordLut, proxyLut)
     }
 
     private var autoStopUptime = 0L
@@ -2298,7 +2322,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             indicator(false)
             if (uri != null)   // the slate as it was at the press (#106)
                 SlateScreen.rememberClip(uri.toString(), takeSlate(), partsSaved == 0)
-            finishTrack(if (uri != null || partsSaved > 0) pressClipName else null)   // #297
+            finishTrack(if (uri != null || partsSaved > 0) pressClipName else null, uri)   // #297, #379
             if (uri != null || partsSaved > 0)   // the next take gets the next number
                 Prefs.put(Prefs.S_TAKE, takeSlate().optInt("take", Prefs.integer(Prefs.S_TAKE)) + 1)
             else
@@ -3419,8 +3443,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             // the picture box by the preview layout (#300): over the whole frame (FIT), between the
             // readouts and the tools (BARS), or filling the area with the surroundings dimmed (FILL)
             val layoutMode = ControlRules.PreviewLayout.of(Prefs.str(Prefs.PREVIEW_LAYOUT))
+            val barsMode = layoutMode == ControlRules.PreviewLayout.BARS
+            // between the bars nothing lies over the picture (#387): a third top row holds the storage
+            // card and the round buttons, and an open panel takes its room from the picture
+            val barTop = top + 46 * d + 54 * d + (if (barsMode) 52 * d else 0f)
+            val barBottom = contentBottom - 84 * d - 50 * d - (if (barsMode && panel.isOpen) 124 * d + 6 * d else 0f)
             val box = ControlRules.previewBox(layoutMode, left, top, right, contentBottom, 1f / frameRatio(),
-                    top + 46 * d + 54 * d, contentBottom - 84 * d - 50 * d, topAligned = true)
+                    barTop, barBottom, topAligned = true)
             val pl = box[0]
             val pt = box[1]
             val pr = box[2]
@@ -3438,6 +3467,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             val tcH = 46 * d
             val tcW = minOf(240 * d, pvW * 0.55f)
             place(timecode, cx - tcW / 2, at + 2 * d, cx + tcW / 2, at + tcH, m)
+            val bs = 40 * d
             place(battery, al + 10 * d, at + 14 * d, al + 110 * d, at + 38 * d, m)
             val readH = 54 * d
             place(readouts, al + 4 * d, at + tcH, ar - 4 * d, at + tcH + readH, m)
@@ -3455,19 +3485,26 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             place(meters, ar - 8 * d - sideW, rowTop + 10 * d, ar - 8 * d, rowTop + rowH - 10 * d, m)
             val rb = 70 * d
             place(record, cx - rb / 2, rowTop + (rowH - rb) / 2, cx + rb / 2, rowTop + (rowH + rb) / 2, m)
-            // 0.5.1: rotate and hide down the picture's right edge, under the storage card; pause
-            // to the left of the record button (the histogram steps aside during a take)
-            val bs = 40 * d
-            place(rotateBtn, ar - 8 * d - bs, st + sh + 10 * d, ar - 8 * d, st + sh + 10 * d + bs, m)
-            place(hideBtn, ar - 8 * d - bs, st + sh + 18 * d + bs, ar - 8 * d, st + sh + 18 * d + 2 * bs, m)
+            // 0.5.1: rotate and hide down the picture's right edge, under the storage card; between
+            // the bars in the storage card's row, at its left (#387); pause to the left of the record
+            // button (the histogram steps aside during a take)
+            if (barsMode) {
+                val by = st + (sh - bs) / 2
+                place(rotateBtn, al + 8 * d, by, al + 8 * d + bs, by + bs, m)
+                place(hideBtn, al + 16 * d + bs, by, al + 16 * d + 2 * bs, by + bs, m)
+            } else {
+                place(rotateBtn, ar - 8 * d - bs, st + sh + 10 * d, ar - 8 * d, st + sh + 10 * d + bs, m)
+                place(hideBtn, ar - 8 * d - bs, st + sh + 18 * d + bs, ar - 8 * d, st + sh + 18 * d + 2 * bs, m)
+            }
             place(pauseBtn, cx - rb / 2 - 16 * d - bs, rowTop + (rowH - bs) / 2, cx - rb / 2 - 16 * d, rowTop + (rowH + bs) / 2, m)
             val toolH = 50 * d
             val toolTop = rowTop - toolH
             place(tools, al + 8 * d, toolTop, ar - 8 * d, rowTop, m)
             val panelH = 124 * d
             place(panel.view(), al, toolTop - 6 * d - panelH, ar, toolTop - 6 * d, m)
-            // below the round buttons, never over them (0.5.1, the screen tour at 1080x2340)
-            placeWrap(toast, cx, st + sh + 26 * d + 2 * bs, m)
+            // below the round buttons, never over them (0.5.1, the screen tour at 1080x2340); between
+            // the bars over the readouts for its moment, not over the picture (#387)
+            placeWrap(toast, cx, if (barsMode) at + tcH + 4 * d else st + sh + 26 * d + 2 * bs, m)
         }
 
         private fun layoutChildren(fw: Int, fh: Int, m: Boolean) {
@@ -3495,7 +3532,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
                 var y = top
                 val tcH = 60 * d
-                place(timecode, left, y, right, y + tcH, m)
+                // clear of the round buttons at the row's right (and as far in at its left, so it
+                // stays centred): they covered its last digits (1.1.1, the #387 sheets at 1080x2340)
+                place(timecode, left + 104 * d, y, right - 104 * d, y + tcH, m)
                 place(battery, left + 12 * d, y + 18 * d, left + 120 * d, y + 42 * d, m)
                 y += tcH
                 val statusH = 84 * d
@@ -3509,11 +3548,19 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                     onboarding?.let { place(it.view(), 0f, 0f, w, h, m) }
                     return
                 }
+                // the preview layout (#300, #387): full screen fills the whole area behind the controls
+                // with what lies outside the frame dimmed; the other two keep the picture in its own
+                // row, nothing over it
+                val layoutMode = ControlRules.PreviewLayout.of(Prefs.str(Prefs.PREVIEW_LAYOUT))
+                val barsUpright = layoutMode == ControlRules.PreviewLayout.BARS
                 run {
                     var pvH = minOf((right - left) / frameRatio(), avail - storH - 16 * d)
                     if (pvH < 120 * d)
                         pvH = maxOf(100 * d, avail)
-                    place(previewHost, left, y, right, y + pvH, m)
+                    val box = ControlRules.previewBox(layoutMode, left, if (layoutMode == ControlRules.PreviewLayout.FILL) top else y,
+                            right, if (layoutMode == ControlRules.PreviewLayout.FILL) contentBottom else y + pvH, frameRatio(), y, y + pvH, topAligned = true)
+                    place(previewHost, box[0], box[1], box[2], box[3], m)
+                    this@CineActivity.overlay.surroundRatio = if (layoutMode == ControlRules.PreviewLayout.FILL) frameRatio() else 0f
                     y += pvH
                 }
                 val sideW = (right - left) * 0.27f
@@ -3528,6 +3575,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 val pcx = (left + right) / 2 - rb / 2 - 16 * d - bs / 2
                 place(pauseBtn, pcx - bs / 2, y + (statusH - bs) / 2, pcx + bs / 2, y + (statusH + bs) / 2, m)
                 y += statusH
+                val readTop = y
                 place(readouts, left + 4 * d, y, right - 4 * d, y + readH, m)
                 place(readoutsRight, 0f, 0f, 0f, 0f, m)
                 y += readH
@@ -3542,7 +3590,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 else
                     place(storage, (w - sw) / 2, sy, (w + sw) / 2, sy + storH, m)
                 place(resBadge, 0f, 0f, 0f, 0f, m)
-                placeWrap(toast, w / 2f, top + tcH + 12 * d, m)
+                // between the bars the toast shows over the readouts, not the picture (#387)
+                placeWrap(toast, w / 2f, if (barsUpright) readTop + 4 * d else top + tcH + 12 * d, m)
             } else {
                 val railW = 78 * d
                 val colW = 84 * d
@@ -3567,7 +3616,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 // the preview layout (#300): FIT as before, BARS clear of the readouts and meters,
                 // FILL the whole area with what lies outside the frame dimmed
                 val layoutMode = ControlRules.PreviewLayout.of(Prefs.str(Prefs.PREVIEW_LAYOUT))
-                val box = ControlRules.previewBox(layoutMode, left, top, left + pw, bottom, shape, top + 52 * d, bottom - 62 * d, topAligned = false)
+                val barsMode = layoutMode == ControlRules.PreviewLayout.BARS
+                val bs = 40 * d
+                // between the bars nothing lies over the picture (#387): room for the pause button
+                // beside the control column, and for an open panel at the picture's right
+                val panelW0 = minOf(176 * d, pw * 0.3f)
+                val areaR = left + pw - (if (barsMode) bs + 14 * d else 0f) - (if (barsMode && panel.isOpen) panelW0 + 8 * d else 0f)
+                val box = ControlRules.previewBox(layoutMode, left, top, areaR, bottom, shape, top + 52 * d, bottom - 62 * d, topAligned = false)
                 var vl = box[0]
                 var vt = box[1]
                 var vw = box[2] - box[0]
@@ -3592,26 +3647,53 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 val badgeW = 44 * d
                 place(readoutsRight, cx + tcW / 2 + 4 * d, vt + 2 * d, vl + vw - badgeW - 6 * d, vt + topH, m)
                 placeWrap(resBadge, vl + vw - badgeW / 2 - 4 * d, vt + 14 * d, m)
-                place(battery, vl + 8 * d, vt + topH, vl + 120 * d, vt + topH + 22 * d, m)
                 val botH = 58 * d
-                val sideW = minOf(170 * d, vw * 0.24f)
+                val sideW = if (barsMode) minOf(150 * d, vw * 0.2f) else minOf(170 * d, vw * 0.24f)
                 place(histogram, vl + 6 * d, vt + vh - botH - 4 * d, vl + 6 * d + sideW, vt + vh - 4 * d, m)
                 place(meters, vl + vw - 6 * d - sideW, vt + vh - botH - 4 * d, vl + vw - 6 * d, vt + vh - 4 * d, m)
                 val sw = minOf(190 * d, vw * 0.26f)
                 place(storage, cx - sw / 2, vt + vh - botH - 4 * d, cx + sw / 2, vt + vh - 4 * d, m)
-                // 0.5.1: rotate and hide up the picture's left edge above the histogram; pause at
-                // its right edge, level with the record button
-                val bs = 40 * d
-                place(hideBtn, vl + 8 * d, vt + vh - botH - 12 * d - bs, vl + 8 * d + bs, vt + vh - botH - 12 * d, m)
-                place(rotateBtn, vl + 8 * d, vt + vh - botH - 20 * d - 2 * bs, vl + 8 * d + bs, vt + vh - botH - 20 * d - bs, m)
-                // pickers: a column along the picture's right edge, between the readouts and meters
-                val panelW = minOf(176 * d, vw * 0.3f)
-                val panelL = vl + vw - panelW - 4 * d
-                place(panel.view(), panelL, vt + topH + 6 * d, vl + vw - 4 * d, vt + vh - botH - 10 * d, m)
-                // the pause button beside an open panel, never under it (#339)
-                val pauseR = ControlRules.pauseRight(colL - 10 * d, bs, panelL, vl + vw - 4 * d, panel.isOpen, 10 * d)
-                place(pauseBtn, pauseR - bs, midY - bs / 2, pauseR, midY + bs / 2, m)
-                placeWrap(toast, cx, vt + topH + 8 * d, m)
+                if (barsMode) {
+                    // between the bars (#387): the battery and the round buttons in the bottom strip's
+                    // gaps beside the storage card, or beside the picture where the strip is too full
+                    val gap = (vw - 2 * sideW - sw) / 2 - 18 * d
+                    val by = vt + vh - botH - 4 * d + (botH - bs) / 2
+                    val sideRoom = box[0] - left
+                    if (gap >= 2 * bs + 8 * d || sideRoom < bs + 12 * d) {
+                        val gx = vl + 12 * d + sideW + maxOf(0f, (gap - 2 * bs - 8 * d) / 2)
+                        place(rotateBtn, gx, by, gx + bs, by + bs, m)
+                        place(hideBtn, gx + bs + 8 * d, by, gx + 2 * bs + 8 * d, by + bs, m)
+                    } else {
+                        val gx = left + (sideRoom - bs) / 2
+                        val my = (top + bottom) / 2
+                        place(rotateBtn, gx, my - bs - 4 * d, gx + bs, my - 4 * d, m)
+                        place(hideBtn, gx, my + 4 * d, gx + bs, my + 4 * d + bs, m)
+                    }
+                    val bw = minOf(112 * d, maxOf(0f, gap))
+                    val bx = cx + sw / 2 + 6 * d + maxOf(0f, (gap - bw) / 2)
+                    val bty = vt + vh - botH - 4 * d + (botH - 22 * d) / 2
+                    if (bw >= 48 * d) place(battery, bx, bty, bx + bw, bty + 22 * d, m) else place(battery, 0f, 0f, 0f, 0f, m)
+                    // an open panel beside the picture, the pause button beside the control column
+                    val panelL = areaR + 4 * d
+                    place(panel.view(), panelL, vt + topH + 6 * d, panelL + panelW0, vt + vh - botH - 10 * d, m)
+                    place(pauseBtn, colL - 10 * d - bs, midY - bs / 2, colL - 10 * d, midY + bs / 2, m)
+                    // the toast over the readouts for its moment, not over the picture
+                    placeWrap(toast, cx, vt + 4 * d, m)
+                } else {
+                    place(battery, vl + 8 * d, vt + topH, vl + 120 * d, vt + topH + 22 * d, m)
+                    // 0.5.1: rotate and hide up the picture's left edge above the histogram; pause at
+                    // its right edge, level with the record button
+                    place(hideBtn, vl + 8 * d, vt + vh - botH - 12 * d - bs, vl + 8 * d + bs, vt + vh - botH - 12 * d, m)
+                    place(rotateBtn, vl + 8 * d, vt + vh - botH - 20 * d - 2 * bs, vl + 8 * d + bs, vt + vh - botH - 20 * d - bs, m)
+                    // pickers: a column along the picture's right edge, between the readouts and meters
+                    val panelW = minOf(176 * d, vw * 0.3f)
+                    val panelL = vl + vw - panelW - 4 * d
+                    place(panel.view(), panelL, vt + topH + 6 * d, vl + vw - 4 * d, vt + vh - botH - 10 * d, m)
+                    // the pause button beside an open panel, never under it (#339)
+                    val pauseR = ControlRules.pauseRight(colL - 10 * d, bs, panelL, vl + vw - 4 * d, panel.isOpen, 10 * d)
+                    place(pauseBtn, pauseR - bs, midY - bs / 2, pauseR, midY + bs / 2, m)
+                    placeWrap(toast, cx, vt + topH + 8 * d, m)
+                }
             }
             onboarding?.let { place(it.view(), 0f, 0f, w, h, m) }
         }
@@ -3745,6 +3827,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             ClipRecorder.directFailOnceForTest = false
             ClipRecorder.buildDelayForTestMs = 0
             ClipRecorder.testMaxBytes = 0
+            ClipRecorder.webmFailConfigureForTest = false
             ClipRecorder.testFreeBytes = -1
             ClipRecorder.testFailStart = false
             ClipRecorder.testFailProxyStart = false

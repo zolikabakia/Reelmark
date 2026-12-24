@@ -238,11 +238,14 @@ class Release110Test {
 
     @Test
     fun webmTimingStartsAtTheFirstPictureAndLeavesPausesOut() {
-        assertNull("sound before the first picture", WebmTiming.place(500, false, -1, 0, false))
-        assertEquals(0L, WebmTiming.place(1000, true, -1, 0, false))
-        assertEquals(500L, WebmTiming.place(1500, false, 1000, 0, false))
-        assertNull(WebmTiming.place(2000, true, 1000, 0, true))
-        assertEquals(1000L, WebmTiming.place(5000, true, 1000, 3000, false))
+        val none = WebmTiming.Pauses()
+        assertNull("sound before the first picture", WebmTiming.place(500, false, -1, none))
+        assertEquals(0L, WebmTiming.place(1000, true, -1, none))
+        assertEquals(500L, WebmTiming.place(1500, false, 1000, none))
+        // 1.1.1 (#388): pauses are time ranges; a 3000 µs pause from 1500 to 4500
+        val p = WebmTiming.Pauses().apply { pause(1500); resume(4500) }
+        assertNull(WebmTiming.place(2000, true, 1000, p))
+        assertEquals(1000L, WebmTiming.place(5000, true, 1000, p))
     }
 
     @Test
@@ -308,7 +311,9 @@ class Release110Test {
     @Test
     fun lensIntrinsicsInTheClipsPixels() {
         // a 4 mm lens on a 6.4 x 4.8 mm sensor, 4000 x 3000 array, a 16:9 clip of the full width
-        val i = TrackRules.Intrinsics(4f, 6.4f, 4.8f, 4000, 3000, 1920, 1080, 1.0, 0.75, null, floatArrayOf(0.1f, -0.05f, 0f, 0f, 0f))
+        // (1.1.1: a 4:3 stream of the whole array, the clip 100 % x 75 % of it, not turned)
+        val i = TrackRules.Intrinsics(4f, 6.4f, 4.8f, 4000, 3000, 4000, 3000, 1.0, 1280, 960, 1920, 1080, 1.0, 0.75,
+                0, false, 0, false, null, floatArrayOf(0.1f, -0.05f, 0f, 0f, 0f))
         val d = TrackRules.derive(i)
         // fx = 4 / 6.4 x 4000 = 2500 array px, x 1920/4000 = 1200 clip px
         assertEquals(1200.0, d[0], 1e-3)
@@ -317,8 +322,8 @@ class Release110Test {
         assertEquals(540.0, d[3], 1e-6)
         assertEquals(Math.toDegrees(2 * kotlin.math.atan(1920 / 2400.0)), d[4], 1e-4)
         // the camera's own calibration wins, its principal point moved into the crop
-        val c = TrackRules.derive(TrackRules.Intrinsics(4f, 6.4f, 4.8f, 4000, 3000, 1920, 1080, 1.0, 0.75,
-                floatArrayOf(2480f, 2490f, 2010f, 1495f, 0f), null))
+        val c = TrackRules.derive(TrackRules.Intrinsics(4f, 6.4f, 4.8f, 4000, 3000, 4000, 3000, 1.0, 1280, 960, 1920, 1080, 1.0, 0.75,
+                0, false, 0, false, floatArrayOf(2480f, 2490f, 2010f, 1495f, 0f), null))
         assertEquals(2480 * 0.48, c[0], 1e-3)
         assertEquals((1495 - 375) * 0.48, c[3], 1e-3)
         val json = TrackRules.json(i, "Back \"wide\"", 24, true)

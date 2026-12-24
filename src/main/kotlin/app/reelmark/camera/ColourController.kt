@@ -94,8 +94,8 @@ internal class ColourController(private val a: CineActivity) : TextureView.Surfa
                 app.reelmark.camera.colour.LogStrength.of(Prefs.str(Prefs.LOG_STRENGTH)))   // #301
         plan = p
         // the colour profile shown is the one the settings amount to (#301), whatever changed them
-        val profile = app.reelmark.camera.colour.ColourProfile.current(Prefs.str(Prefs.COLOUR_MODE), Prefs.str(Prefs.COLOR),
-                Prefs.str(Prefs.LOG_STRENGTH)).key
+        val profile = app.reelmark.camera.colour.ColourProfile.shown(Prefs.str(Prefs.COLOUR_MODE), blockedReason() != null,
+                Prefs.str(Prefs.COLOR), Prefs.str(Prefs.LOG_STRENGTH)).key   // the mode in use (#386)
         if (Prefs.str(Prefs.COLOUR_PROFILE) != profile) Prefs.put(Prefs.COLOUR_PROFILE, profile)
         CameraController2.custom_tonemap_curve = if (p.cameraCurve)
             p.strength.cameraCurve(minOf(64, a.currentLens?.capsOrNull()?.maxCurvePoints ?: 64)) else null   // at its strength (#301)
@@ -195,7 +195,7 @@ internal class ColourController(private val a: CineActivity) : TextureView.Surfa
      *  setting's (standard, or the engine's flat log). */
     fun tonemapProfile(): CameraController.TonemapProfile = when {
         plan.cameraCurve -> CameraController.TonemapProfile.TONEMAPPROFILE_LOG
-        Prefs.str(Prefs.COLOR) == "flat" -> CameraController.TonemapProfile.TONEMAPPROFILE_LOG
+        app.reelmark.camera.colour.ColourProfile.cameraFlat(plan.active, Prefs.str(Prefs.COLOR)) -> CameraController.TonemapProfile.TONEMAPPROFILE_LOG
         else -> CameraController.TonemapProfile.TONEMAPPROFILE_OFF
     }
 
@@ -288,17 +288,30 @@ internal class ColourController(private val a: CineActivity) : TextureView.Surfa
         fun filter(bmp: Bitmap, table: FloatArray?, lut: Lut?, interp: Lut.Interp) {
             val w = bmp.width
             val h = bmp.height
-            val px = IntArray(w * h)
+            // reused per thread, not a new frame-sized array every copy (#396)
+            val px = app.reelmark.camera.ui.AnalysisRules.pixelBuffer(w * h)
             bmp.getPixels(px, 0, w, 0, 0, w, h)
             if (lut != null) lut.apply(px, interp, table)
             else if (table != null) {
-                val b = IntArray(256) { (table[it].coerceIn(0f, 1f) * 255f + 0.5f).toInt() }
+                val b = tableBytes(table)
                 for (i in px.indices) {
                     val p = px[i]
                     px[i] = (p and 0xFF000000.toInt()) or (b[(p shr 16) and 0xFF] shl 16) or (b[(p shr 8) and 0xFF] shl 8) or b[p and 0xFF]
                 }
             }
             bmp.setPixels(px, 0, w, 0, 0, w, h)
+        }
+
+        /** The table as 0..255 codes, worked out once per table (#396). */
+        /** The last table and its codes, together (both analysis threads may use it). */
+        private class Codes(val table: FloatArray, val bytes: IntArray)
+        @Volatile private var lastCodes: Codes? = null
+
+        private fun tableBytes(table: FloatArray): IntArray {
+            lastCodes?.takeIf { it.table === table }?.let { return it.bytes }
+            val b = IntArray(256) { (table[it].coerceIn(0f, 1f) * 255f + 0.5f).toInt() }
+            lastCodes = Codes(table, b)
+            return b
         }
     }
 }

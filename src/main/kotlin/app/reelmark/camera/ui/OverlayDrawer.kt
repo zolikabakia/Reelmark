@@ -179,12 +179,10 @@ class OverlayDrawer {
     fun draw(c: Canvas, w: Int, h: Int, offX: Float, offY: Float, fullW: Int, fullH: Int) {
         val p = preview ?: return
         full.set(-offX, -offY, fullW - offX, fullH - offY)
+        readTransform(p)
         // false colour replaces the picture, so it goes first
         if (Prefs.bool(Prefs.T_FALSE)) {
-            falseColor?.let {
-                src.set(0, 0, it.width, it.height)
-                c.drawBitmap(it, src, full, blocky)
-            }
+            falseColor?.let { drawCopy(c, it, blocky, 0f, 0f) }
         }
         if (Prefs.bool(Prefs.T_ZEBRA))
             p.zebraStripesBitmap?.let {
@@ -204,18 +202,30 @@ class OverlayDrawer {
                         peakFilterColor = pc
                     }
             bmp.colorFilter = filter
-            src.set(0, 0, peak.width, peak.height)
+            // the engine's own mask is already turned to the screen; Reelmark's copy goes through
+            // the preview's transform (#382)
+            val turn = peak !== p.focusPeakingBitmap
             if (Prefs.str(Prefs.PEAK_STYLE) == "lines") {
                 // thick lines: the edge image stamped around a small circle
                 val r = Theme.dp(1.6f)
                 for (i in 0 until 6) {
                     val ang = PI * 2 * i / 6
-                    dst.set(full)
-                    dst.offset(cos(ang).toFloat() * r, sin(ang).toFloat() * r)
-                    c.drawBitmap(peak, src, dst, bmp)
+                    val dx = cos(ang).toFloat() * r
+                    val dy = sin(ang).toFloat() * r
+                    if (turn) drawCopy(c, peak, bmp, dx, dy)
+                    else {
+                        src.set(0, 0, peak.width, peak.height)
+                        dst.set(full)
+                        dst.offset(dx, dy)
+                        c.drawBitmap(peak, src, dst, bmp)
+                    }
                 }
             }
-            c.drawBitmap(peak, src, full, bmp)
+            if (turn) drawCopy(c, peak, bmp, 0f, 0f)
+            else {
+                src.set(0, 0, peak.width, peak.height)
+                c.drawBitmap(peak, src, full, bmp)
+            }
             bmp.colorFilter = null
         }
 
@@ -358,9 +368,66 @@ class OverlayDrawer {
 
     // ---- false colour and focus assist (#298, #65) ----
 
+    /** The preview's transform and size, read on the UI thread each frame (#382): the copy is the
+     *  untransformed content, drawn back through this. */
+    private val viewT = android.graphics.Matrix()
+    private val drawM = android.graphics.Matrix()
+    private val mv = FloatArray(9)
+    private val lastMv = FloatArray(9)
+    private val shown = RectF()
+    private var viewW = 0
+    private var viewH = 0
+    /** The copies' sizes in the content's shape as shown (#383), for the analysis thread. */
+    @Volatile private var peakW = PEAK_W
+    @Volatile private var peakH = PEAK_H
+    @Volatile private var falseW = FALSE_LONG
+    @Volatile private var falseH = FALSE_LONG * 9 / 16
+
+    private fun readTransform(p: Preview) {
+        val tv = p.view as? TextureView ?: return
+        if (tv.width <= 0 || tv.height <= 0) return
+        tv.getTransform(viewT)
+        viewT.getValues(mv)
+        if (tv.width == viewW && tv.height == viewH && mv.contentEquals(lastMv)) return
+        viewW = tv.width
+        viewH = tv.height
+        mv.copyInto(lastMv)
+        shown.set(0f, 0f, viewW.toFloat(), viewH.toFloat())
+        viewT.mapRect(shown)
+        val q = AnalysisRules.quarterTurn(mv)
+        val ps = AnalysisRules.copySize(shown.width(), shown.height(), q, PEAK_W)
+        val fs = AnalysisRules.copySize(shown.width(), shown.height(), q, FALSE_LONG)
+        peakW = ps[0]
+        peakH = ps[1]
+        falseW = fs[0]
+        falseH = fs[1]
+        Log.i("Reelmark", "analysis copy ${ps[0]}x${ps[1]} (focus assist), ${fs[0]}x${fs[1]} (false colour) for a ${viewW}x$viewH preview" +
+                if (q) ", turned a quarter by its transform (#382)" else "")
+    }
+
+    /** Draws a copy of the content (any size) where the preview shows it: stretched to the view,
+     *  through the view's transform, onto the overlay canvas, moved by ([dx], [dy]) (#382). */
+    private fun drawCopy(c: Canvas, b: Bitmap, paint: Paint, dx: Float, dy: Float) {
+        if (viewW <= 0 || viewH <= 0) {
+            src.set(0, 0, b.width, b.height)
+            dst.set(full)
+            dst.offset(dx, dy)
+            c.drawBitmap(b, src, dst, paint)
+            return
+        }
+        drawM.setScale(viewW / b.width.toFloat(), viewH / b.height.toFloat())
+        drawM.postConcat(viewT)
+        drawM.postScale(full.width() / viewW, full.height() / viewH)
+        drawM.postTranslate(full.left + dx, full.top + dy)
+        c.drawBitmap(b, drawM, paint)
+    }
+
+    /** The app went to the background (#384): the copies stop; the next draw starts them again. */
+    fun pause() = stopAnalysis()
+
     /** The edges in focus as a white mask (alpha), stretched over the picture and coloured when drawn. */
     @Volatile private var peakMask: Bitmap? = null
-    private var analysisRunning = false
+    private val loop = AnalysisRules.Loop()
     private val falseSpare = arrayOfNulls<Bitmap>(2)
     private val peakSpare = arrayOfNulls<Bitmap>(2)
     private var falseNext = 0
@@ -374,41 +441,43 @@ class OverlayDrawer {
     private var timedRuns = 0
 
     private fun startAnalysis() {
-        if (analysisRunning)
-            return
-        analysisRunning = true
+        val g = loop.start() ?: return
         if (thread == null) {
             val t = HandlerThread("rm-analysis").apply { start() }
             thread = t
             worker = Handler(t.looper)
         }
-        worker?.post(grab)
+        // one loop only (#385): anything queued from an earlier one goes first
+        worker?.removeCallbacksAndMessages(null)
+        worker?.post(Grab(g))
     }
 
     private fun stopAnalysis() {
-        if (!analysisRunning)
+        if (!loop.running)
             return
-        analysisRunning = false
-        worker?.removeCallbacks(grab)
+        loop.stop()
+        worker?.removeCallbacksAndMessages(null)
         falseColor = null
         peakMask = null
     }
 
     /** On the analysis thread: the preview read back small (TextureView.getBitmap off the UI
-     *  thread, as the engine's own analysis does, #65), then false colour and/or focus assist. */
-    private val grab: Runnable = object : Runnable {
+     *  thread, as the engine's own analysis does, #65), then false colour and/or focus assist.
+     *  A copy of an ended loop publishes nothing and doesn't post itself again (#385). */
+    private inner class Grab(private val gen: Int) : Runnable {
         override fun run() {
-            if (!analysisRunning)
+            if (!loop.current(gen))
                 return
             val t0 = System.nanoTime()
             val v = preview?.view as? TextureView
             val peakOn = Prefs.bool(Prefs.T_PEAK) && !enginePeakingForTest
             val falseOn = Prefs.bool(Prefs.T_FALSE)
-            // focus assist needs some detail; false colour alone reads exposure bands from less
-            val gw = if (peakOn) PEAK_W else 192
-            val gh = if (peakOn) PEAK_H else 108
+            // focus assist needs some detail; false colour alone reads exposure bands from less;
+            // both in the picture's own shape as shown (#383)
+            val gw = if (peakOn) peakW else falseW
+            val gh = if (peakOn) peakH else falseH
             if (v != null && v.isAvailable) {
-                val into = grabBmp?.takeIf { it.width == gw && !it.isRecycled }
+                val into = grabBmp?.takeIf { it.width == gw && it.height == gh && !it.isRecycled }
                         ?: Bitmap.createBitmap(gw, gh, Bitmap.Config.ARGB_8888).also { grabBmp = it }
                 val got: Bitmap? = try {
                     v.getBitmap(into)
@@ -418,7 +487,7 @@ class OverlayDrawer {
                 if (got != null) {
                     // the same signal the histogram and zebras measure: RM Log or the LUT's look
                     Preview.preview_bitmap_filter?.apply(got)
-                    analyse(got, peakOn, falseOn)
+                    analyse(got, peakOn, falseOn, gen)
                 }
             }
             if (net.sourceforge.opencamera.BuildConfig.DEBUG) {
@@ -430,11 +499,12 @@ class OverlayDrawer {
                     timedRuns = 0
                 }
             }
-            worker?.postDelayed(this, if (peakOn) 120 else 150)
+            if (loop.current(gen))
+                worker?.postDelayed(this, if (peakOn) 120 else 150)
         }
     }
 
-    private fun analyse(b: Bitmap, peakOn: Boolean, falseOn: Boolean) {
+    private fun analyse(b: Bitmap, peakOn: Boolean, falseOn: Boolean, gen: Int) {
         val w = b.width
         val h = b.height
         if (pixels.size != w * h) {
@@ -447,21 +517,21 @@ class OverlayDrawer {
         if (peakOn) {
             val k = work?.takeIf { it.w == w && it.h == h } ?: PeakFilter.Work(w, h).also { work = it }
             PeakFilter.edges(luma, w, h, Prefs.integer(Prefs.PEAK_SENS), edges, k)
-            val out = peakSpare[peakNext]?.takeIf { it.width == w && !it.isRecycled }
+            val out = peakSpare[peakNext]?.takeIf { it.width == w && it.height == h && !it.isRecycled }
                     ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { peakSpare[peakNext] = it }
             peakNext = 1 - peakNext
             if (mask.size != w * h) mask = IntArray(w * h)
             for (i in mask.indices) mask[i] = if (edges[i].toInt() != 0) -1 else 0
             out.setPixels(mask, 0, w, 0, 0, w, h)
-            peakMask = out
+            if (loop.current(gen)) peakMask = out
         } else peakMask = null
         if (falseOn) {
-            val out = falseSpare[falseNext]?.takeIf { it.width == w && !it.isRecycled }
+            val out = falseSpare[falseNext]?.takeIf { it.width == w && it.height == h && !it.isRecycled }
                     ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { falseSpare[falseNext] = it }
             falseNext = 1 - falseNext
             for (i in pixels.indices) pixels[i] = band(luma[i] * 100 / 255, luma[i])
             out.setPixels(pixels, 0, w, 0, 0, w, h)
-            falseColor = out
+            if (loop.current(gen)) falseColor = out
         } else falseColor = null
     }
 
@@ -475,9 +545,12 @@ class OverlayDrawer {
         /** How long a tap's marker stays on the picture. */
         const val TAP_MARK_MS = 1500L
 
-        /** The focus-assist copy's size: enough detail for edges, cheap enough at 8 copies a second. */
+        /** The focus-assist copy's long side: enough detail for edges, cheap enough at 8 copies a
+         *  second; the short side follows the picture's shape (#383). */
         const val PEAK_W = 480
         const val PEAK_H = 270
+        /** The false-colour copy's long side. */
+        const val FALSE_LONG = 192
 
         /** Debug test hook (engine_peaking): the engine's focus peaking as before 1.1.0, for the
          *  before/after measurement of #298. */

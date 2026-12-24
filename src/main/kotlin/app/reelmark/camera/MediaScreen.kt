@@ -205,17 +205,23 @@ internal class MediaScreen(private val a: CineActivity) {
         selected.clear()
         selecting = false
         refreshViews()
+        // the clips that stay, to know whether a take's last part goes (#379)
+        val deleting = s.filter { !it.photo }.map { it.name }.toSet()
+        val staying = all.filter { !it.photo && it.name !in deleting }.map { it.name }
         IO.execute {
             val needAsk = ArrayList<Uri>()
             val gone = ArrayList<String>()
+            val asked = ArrayList<String>()   // takes whose clip waits for the system's confirmation
             for (c in s) {
                 // every file of the item: a clip, or all of a photo's (#302)
+                var waiting = false
                 for (u in c.uris) {
                     try {
                         if (a.contentResolver.delete(u, null, null) > 0)
                             gone.add(u.toString())
                     } catch (_: RecoverableSecurityException) {
                         needAsk.add(u)
+                        waiting = true
                     } catch (e: Exception) {
                         Log.w(TAG, "delete failed", e)
                     }
@@ -224,16 +230,12 @@ internal class MediaScreen(private val a: CineActivity) {
                     Log.i(TAG, "deleted the photo ${c.name}: ${c.uris.size} file(s) (#302)")
                     continue
                 }
-                // and its track mode files (#297)
-                for (tu in trackFilesOf(a.contentResolver, c.name)) {
-                    try {
-                        a.contentResolver.delete(tu, null, null)
-                    } catch (_: RecoverableSecurityException) {
-                        needAsk.add(tu)
-                    } catch (e: Exception) {
-                        Log.w(TAG, "track file delete failed", e)
-                    }
-                    Log.i(TAG, "deleted ${c.name}'s track file $tu (#297)")
+                // and its take's track mode files, with the take's last part (#297, #379): not while
+                // the clip waits for the system's confirmation (a cancel keeps the clip and its track)
+                val take = TrackRules.Names.takeOf(c.name)
+                if (TrackRules.Names.deleteWith(take, staying)) {
+                    if (waiting) asked += take
+                    else deleteTrack(take)
                 }
                 // and its proxy, which Media never shows (#239)
                 for (pu in proxiesOf(a.contentResolver, c.name)) {
@@ -251,6 +253,7 @@ internal class MediaScreen(private val a: CineActivity) {
             a.ui.post {
                 if (needAsk.isNotEmpty()) {
                     pendingDelete = needAsk
+                    pendingTracks = asked
                     try {
                         a.startIntentSenderForResult(MediaStore.createDeleteRequest(a.contentResolver, needAsk).intentSender,
                                 REQ_DELETE, null, 0, 0, 0)
@@ -277,6 +280,10 @@ internal class MediaScreen(private val a: CineActivity) {
             val asked = pendingDelete
             if (res == Activity.RESULT_OK && asked != null)
                 ClipNotes.removeAll(asked.map { it.toString() })   // one save (#89)
+            // the confirmed takes' track files go now (#379)
+            val tracks = pendingTracks
+            if (res == Activity.RESULT_OK && tracks.isNotEmpty()) IO.execute { tracks.forEach { deleteTrack(it) } }
+            pendingTracks = emptyList()
             pendingDelete = null
             reload()
             return
@@ -682,6 +689,21 @@ internal class MediaScreen(private val a: CineActivity) {
         }
     }
 
+    /** Takes whose track files go once the system's delete confirmation comes back (#379). */
+    private var pendingTracks: List<String> = emptyList()
+
+    /** Deletes [take]'s track files (background thread); logs only what was really deleted (#379). */
+    private fun deleteTrack(take: String) {
+        for (tu in trackFilesOf(a.contentResolver, take)) {
+            try {
+                if (a.contentResolver.delete(tu, null, null) > 0)
+                    Log.i(TAG, "deleted $take's track file $tu (#297)")
+            } catch (e: Exception) {
+                Log.w(TAG, "track file delete failed", e)
+            }
+        }
+    }
+
     /** Debug test hook (media_delete_clip, #297): the newest clip is deleted without the dialog, its
      *  proxy and track mode files with it. */
     fun deleteNewestClipForTest(tries: Int = 20) {
@@ -821,10 +843,10 @@ internal class MediaScreen(private val a: CineActivity) {
         private fun trackFilesOf(cr: ContentResolver, clipName: String): List<Uri> {
             if (clipName.isEmpty()) return emptyList()
             val base = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            val stem = clipName.substringBeforeLast('.', clipName)
+            val stem = TrackRules.Names.takeOf(clipName)
             val where = MediaStore.Files.FileColumns.RELATIVE_PATH + " LIKE ? AND (" + MediaStore.Files.FileColumns.DISPLAY_NAME + " = ? OR " +
                     MediaStore.Files.FileColumns.DISPLAY_NAME + " = ?)"
-            val args = arrayOf(Environment.DIRECTORY_DOCUMENTS + "/" + MotionTrack.FOLDER + "%", stem + "_track.csv", stem + "_lens.json")
+            val args = arrayOf(Environment.DIRECTORY_DOCUMENTS + "/" + MotionTrack.FOLDER + "%", TrackRules.Names.csv(stem), TrackRules.Names.json(stem))
             val out = ArrayList<Uri>()
             try {
                 cr.query(base, arrayOf(MediaStore.Files.FileColumns._ID), where, args, null)?.use { c ->

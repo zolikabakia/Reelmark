@@ -365,15 +365,31 @@ class CineAppInterface internal constructor(private val activity: CineActivity, 
         /** An older fix may win only if it is at most this much older than the newest (#141). */
         const val CLOSE_IN_TIME_MS = 30_000L
 
-        /** Clip name: date and time, or reel / scene / take from the slate. */
+        /** Clip name: date and time, or reel / scene / take from the slate; down to the millisecond and
+         *  never the same twice (1.1.1, #380: two shots in one second had the same name, so a JPEG of
+         *  one and the DNG of the other made one tile, deleted together; a take's track files and its
+         *  stills could meet another's, #379). */
+        @Synchronized
         fun clipName(): String {
             val now = Date()
-            if (Prefs.str(Prefs.FILENAME) == "reel") {
-                return String.format(Locale.US, "%s%03d_S%02d_T%02d_%s", Prefs.str(Prefs.S_CAMERA),
+            val base = if (Prefs.str(Prefs.FILENAME) == "reel") {
+                String.format(Locale.US, "%s%03d_S%02d_T%02d_%s", Prefs.str(Prefs.S_CAMERA),
                         Prefs.integer(Prefs.S_REEL), Prefs.integer(Prefs.S_SCENE), Prefs.integer(Prefs.S_TAKE),
-                        SimpleDateFormat("HHmmss", Locale.US).format(now))
-            }
-            return "RM_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(now)
+                        SimpleDateFormat("HHmmss_SSS", Locale.US).format(now))
+            } else "RM_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(now)
+            return uniqueName(base)
+        }
+
+        private var lastBase = ""
+        private var repeats = 0
+
+        /** [base], or base_2, base_3 ... when the last name had the same base (the same millisecond). */
+        @Synchronized
+        internal fun uniqueName(base: String): String {
+            if (base == lastBase) return base + "_" + (++repeats + 1)
+            lastBase = base
+            repeats = 0
+            return base
         }
 
         /** Positions come from the GPS receiver only: the network and fused providers send nearby

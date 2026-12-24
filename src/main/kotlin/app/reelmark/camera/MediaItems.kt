@@ -34,13 +34,27 @@ object MediaItems {
         else -> f.mime.substringAfter('/').uppercase()
     }
 
-    /** The shots of [files], newest first: files with the same base name are one shot. */
-    fun group(files: List<PhotoFile>): List<Shot> = files.groupBy { baseOf(it.name) }.map { (base, fs) ->
-        val sorted = fs.sortedBy { if (isDng(it)) 1 else 0 }
-        val main = sorted.first()
-        val kinds = sorted.map { formatOf(it) }.distinct()
-        val label = if (kinds.size == 2 && "RAW" in kinds) "RAW + " + kinds.first { it != "RAW" } else kinds.joinToString(" + ")
-        Shot(base, sorted, main, label)
+    /** Files of one shot are added within this many seconds of each other (#380). */
+    const val SHOT_SECONDS = 2L
+
+    /** The shots of [files], newest first: files with the same base name, added within
+     *  [SHOT_SECONDS] of each other, are one shot (#380: older names were unique only to the second,
+     *  so two shots could share one). */
+    fun group(files: List<PhotoFile>): List<Shot> = files.groupBy { baseOf(it.name) }.flatMap { (base, fs) ->
+        // split a name's files where they are further apart in time than one shot takes
+        val byTime = fs.sortedBy { it.added }
+        val runs = ArrayList<MutableList<PhotoFile>>()
+        for (f in byTime) {
+            val run = runs.lastOrNull()
+            if (run != null && f.added - run.last().added <= SHOT_SECONDS) run += f else runs += mutableListOf(f)
+        }
+        runs.map { run ->
+            val sorted = run.sortedBy { if (isDng(it)) 1 else 0 }
+            val main = sorted.first()
+            val kinds = sorted.map { formatOf(it) }.distinct()
+            val label = if (kinds.size == 2 && "RAW" in kinds) "RAW + " + kinds.first { it != "RAW" } else kinds.joinToString(" + ")
+            Shot(base, sorted, main, label)
+        }
     }.sortedByDescending { it.added }
 
     /** Whether an item ([photo] or a clip, [good] take) is shown under [filter] ([goodOnly]: the

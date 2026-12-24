@@ -18,7 +18,7 @@ logic of a well-known cinema camera app, with its own name, icon, look and wordi
 > what changed is in [CHANGELOG.md](CHANGELOG.md). Needs Android 11 or newer. Tested on the Android
 > emulator (Android 15, 4K and 1080p screens, a back camera and a three-lens front camera) and on a
 > real phone through `tools/phone-test.sh` (three runs so far; see [docs/PHONE-TESTING.md](docs/PHONE-TESTING.md)).
-> What is still open, and what only a phone can show, is in [ISSUES(75).md](ISSUES(75).md).
+> What is still open, and what only a phone can show, is in [ISSUES(93).md](ISSUES(93).md).
 
 ## Download
 

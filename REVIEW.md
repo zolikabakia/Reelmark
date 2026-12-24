@@ -86,3 +86,5 @@ Cycle 14 (2026-12-23), the first full read of 0.4.0-0.5.2 (photo mode, direct ta
 Cycle 15 (2026-12-23) verified 23 fixes, found #338, #340, #345 and #349 fixed only in part, and added #354-#365 (4 Medium, 8 Low; no High). Its tooling review also listed what 1.0 needs (real-phone run 4 on the newest build, release notes, docs brought up to date, 1.0 published as a full release).
 
 Cycle 16 (2026-12-23), on 1.0.0, verified 7 fixes, found #354, #359 and #362 fixed only in part, and added #367-#370 (1 High: a full-size RAW bracket can exhaust the Java heap since #354's copy; 3 Low).
+
+Validation of 1.1.0 (2026-12-24), before cycle 17: three separate checks of the 1.1.0 rows verified #65, #301, #302 and #372, found #297, #298, #299 and #300 fixed only in part, and added #375-#396 (3 High: direct takes record no poses, the lens JSON is wrong for 16:9 streams, the focus-assist and false-colour masks are unrotated in landscape; 9 Medium; 10 Low). Cycle 17 starts once these are fixed and verified.

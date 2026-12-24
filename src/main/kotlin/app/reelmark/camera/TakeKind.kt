@@ -80,6 +80,24 @@ object TakeKind {
         return last + steps * pace
     }
 
+    /** One camera frame at a fractional rate (#299; 1.1.1, #394): kept or not, and its stamp. Given
+     *  the next frame's due time [due] and the last stamp [last] (both -1 at the start), returns the
+     *  new due time and the stamp, or null when the frame is left out. After a stall the stamp may
+     *  take several steps; the due time then starts again one step after that stamp, so keeping and
+     *  stamping stay on one grid and the picture stays within half a frame of real time. Pure;
+     *  unit-tested. */
+    fun paceFrame(due: Long, last: Long, ts: Long, pace: Long): LongArray? {
+        val keepDue = lapseKeep(due, ts, pace, pace / 2) ?: return null
+        var stamp = paceStamp(last, ts, pace)
+        val steps = if (last < 0 || pace <= 0) 1L else (stamp - last) / pace
+        if (steps > 1) {
+            // after a stall: the grid slot nearest the real time, and the keeping from there
+            stamp = last + maxOf(2L, Math.round((ts - last).toDouble() / pace)) * pace
+            return longArrayOf(stamp + pace, stamp)
+        }
+        return longArrayOf(keepDue, stamp)
+    }
+
     /** The whole rates that have a fractional one. */
     val FRACTIONAL_BASES = setOf(24, 30, 48, 60, 120)
 

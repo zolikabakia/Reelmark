@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(75).md](ISSUES(75).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(93).md](ISSUES(93).md); the rules for
 both lists are there.
 
 
@@ -306,3 +306,7 @@ both lists are there.
 | 364 | Camera | Lens taps are refused for as long as earlier photos are still being saved or fused (Low) | 2026-12-23 | 2026-12-23 | Cycle 16: capturingIn leaves out SAVING; the test fails reverted; a save needs nothing from the open camera (RAW copied out, stack FBO, HDR from JPEG bytes). |
 | 349 | Tools | phone-test's checks.txt reports FAIL for clips the phone can't make by design (Low) | 2026-12-23 | 2026-12-23 | Cycle 16: completed by #357 (verified). |
 | 357 | Tools | phone-test marks the failures it was written to catch as SKIP (Medium) | 2026-12-23 | 2026-12-23 | Cycle 16: SelfTest writes lens_high_speed, lens_hlg10, lens_ten_bit; four full fake-adb runs give FAIL when the lens lists the feature and SKIP when it doesn't (run 4's checks.txt still owed). |
+| 65 | Speed | Overlay drawing allocates every frame and reads the preview back on the UI thread (Low) | 2026-12-24 | 2026-12-24 | Cycle 17 (1.1.0 validation): false colour and focus assist copy the preview on the rm-analysis thread; the engine's UI-thread copy only for histogram/zebra; overlay rects and filter reused (#396 is a smaller leftover). |
+| 301 | Feature | Colour profiles through the camera's tone curve (Standard, Flat, Log low, Log, Log strong) with a matching view LUT. Asked 2026-12-23. | 2026-12-24 | 2026-12-24 | Cycle 17 (1.1.0 validation): LogStrength curves strictly increasing and smooth at the toe, camera curve x increasing, GPU matches CPU, the view LUT reaches only the screen unless 'look recorded'; the strength-table and view-LUT tests fail reverted (#386 holds the style/profile interactions). |
+| 302 | Media | Photos aren't listed in Media (Low) | 2026-12-24 | 2026-12-24 | Cycle 17 (1.1.0 validation): Media groups photos by base name (processed picture first), keys never collide with clips, delete/share take every file; the grouping and filter tests fail reverted. |
+| 372 | Tools | A cable pulled during the screen step still leaves the rotation forced, with no commands printed (Low) | 2026-12-24 | 2026-12-24 | Cycle 17 (1.1.0 validation): the screen step clears rot_auto only when both adb calls answer, the EXIT trap retries and prints both commands; build/r22_372.sh with a stub adb passed. |

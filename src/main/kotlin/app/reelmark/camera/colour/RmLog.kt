@@ -122,9 +122,15 @@ object ColourProfile {
      *  stays a look in the clip under Standard and Flat. */
     fun settings(p: P, colourMode: String, lut: String): Map<String, String> = buildMap {
         when (p) {
-            P.STANDARD, P.FLAT -> {
-                put("color", if (p == P.FLAT) "flat" else "rec709")
+            P.STANDARD -> {
+                put("color", "rec709")
                 if (colourMode == "log") put("colour_mode", "none")
+            }
+            // Flat is the camera's own flat picture as it is: no look over it (#386: a look applied
+            // to a flat picture decoded as sRGB, or the RM Log curve winning while the row said Flat)
+            P.FLAT -> {
+                put("color", "flat")
+                if (colourMode != "none") put("colour_mode", "none")
             }
             else -> {
                 put("color", "rec709")
@@ -135,12 +141,24 @@ object ColourProfile {
         }
     }
 
-    /** The profile the settings amount to now. */
+    /** The profile the settings amount to now: [colourMode] is the mode really in use. A look in
+     *  the clip is made from the standard picture or RM Log, never the flat curve, so it shows as
+     *  Standard (#386). */
     fun current(colourMode: String, color: String, strength: String): P = when {
         colourMode == "log" -> when (LogStrength.of(strength)) { LogStrength.LOW -> P.LOG_LOW; LogStrength.STRONG -> P.LOG_STRONG; else -> P.LOG }
+        colourMode == "look" -> P.STANDARD
         color == "flat" -> P.FLAT
         else -> P.STANDARD
     }
+
+    /** The profile row (#386): from the mode in use, so with HLG (no look or log, [blocked]) it
+     *  never says Log while nothing is recorded as log. */
+    fun shown(storedMode: String, blocked: Boolean, color: String, strength: String): P =
+            current(if (blocked) "none" else storedMode, color, strength)
+
+    /** Whether the camera is asked for its own flat curve: only with no look or log in use; with
+     *  them the picture is the standard one or RM Log (#386). */
+    fun cameraFlat(planActive: Boolean, color: String): Boolean = !planActive && color == "flat"
 }
 
 /** Transfer functions of open standards, used to convert the camera's other outputs to RM Log. */

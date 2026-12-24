@@ -211,13 +211,21 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
      *  straight from the camera, whose frames the app doesn't see, counts from its start (#297). */
     fun firstFrameStampNs(): Long {
         val s = recording ?: return 0L
-        return s.target?.firstStampNs?.takeIf { it > 0 } ?: if (s.spec.direct) startNanos else 0L
+        return clock.zero(s.target?.firstStampNs ?: 0L, s.spec.direct)
     }
 
-    @Volatile private var startNanos = 0L
+    /** The take's zero and pauses in monotonic ns, started by both kinds of take (#375, #381). */
+    private val clock = app.reelmark.camera.TrackRules.TakeClock()
 
     /** Time paused so far in the take recording now, ms (pauses left out of the clip, #297). */
     fun pausedTotalMs(): Long = pausedTotal
+
+    /** The same in ns, on the frames' clock (#381). */
+    fun pausedTotalNs(): Long = clock.pausedTotalNs
+
+    /** The number of the clip's frame showing at monotonic [ns], from the frames' stamps; -1 for a
+     *  take straight from the camera (the app doesn't see its frames) (#381). */
+    fun frameAtNs(ns: Long): Long = recording?.target?.ring?.frameAt(ns) ?: -1L
 
     /** The take is paused (0.5.1): one clip, its recorders paused together, the time left out. */
     @Volatile var isPaused = false
@@ -245,6 +253,8 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
                     s.pmr?.pause()
                 }
                 pausedAt = SystemClock.uptimeMillis()
+                clock.pause(System.nanoTime())
+                s.target?.counting = false
                 isPaused = true
                 Log.i(TAG, "take paused at ${pausedAt - startUptime - pausedTotal} ms")
                 ui.post { listener.onPaused(true) }
@@ -270,6 +280,8 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
                     s.pmr?.resume()
                 }
                 pausedTotal += SystemClock.uptimeMillis() - pausedAt
+                clock.resume(System.nanoTime())
+                s.target?.counting = true
                 isPaused = false
                 Log.i(TAG, "take resumed (paused ${pausedTotal} ms in all)")
                 ui.post { listener.onPaused(false) }
@@ -418,17 +430,23 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             s.ptarget?.active = true
             startedWithProxy = s.ptarget != null
             s.uri?.let { s.parts += it }
-            recording = s
-            lastStartedSpec = s.spec
-            isRecording = true
-            startUptime = SystemClock.uptimeMillis()
-            startNanos = System.nanoTime()
-            isPaused = false
-            pausedTotal = 0
-            pendingName = clipName
-            val ms = startUptime - pressUptime
-            ui.post { listener.onStarted(ms) }
+            began(s, pressUptime, clipName)
         }
+    }
+
+    /** A take began (both kinds, #375): its state, its clock for track mode, then the screen told. */
+    private fun began(s: Slot, pressUptime: Long, clipName: String) {
+        recording = s
+        lastStartedSpec = s.spec
+        isRecording = true
+        startUptime = SystemClock.uptimeMillis()
+        clock.start(System.nanoTime())
+        isPaused = false
+        pausedTotal = 0
+        pendingName = clipName
+        val ms = startUptime - pressUptime
+        if (s.spec.direct) Log.i(TAG, "direct take started ${s.spec}")
+        ui.post { listener.onStarted(ms) }
     }
 
     /** A direct take (#261, #162): the encoder starts, then the camera starts feeding its surface
@@ -453,16 +471,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         }
         s.uri?.let { s.parts += it }
         startedWithProxy = false
-        recording = s
-        isRecording = true
-        startUptime = SystemClock.uptimeMillis()
-        isPaused = false
-        pausedTotal = 0
-        pendingName = clipName
-        val ms = startUptime - pressUptime
-        lastStartedSpec = s.spec
-        Log.i(TAG, "direct take started ${s.spec}")
-        ui.post { listener.onStarted(ms) }
+        began(s, pressUptime, clipName)
     }
 
     fun stop() {
@@ -820,8 +829,12 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             s.uri = u
             val pfd = context.contentResolver.openFileDescriptor(u, "rw") ?: error("no file for the clip")
             s.pfd = pfd
+            // no roll-over for WebM (no 4 GB limit): it stops, saved, near the free space (#393)
+            var webmMax = maxOf(1_000_000L, freeBytes() - STORAGE_RESERVE)
+            if (testMaxBytes > 0) webmMax = minOf(webmMax, testMaxBytes)
             val w = WebmWriter(pfd.fileDescriptor, spec.width, spec.height, spec.fps, spec.bitrate, spec.audio, spec.audioSource,
-                    spec.channels, spec.audioBitrate, spec.mic)
+                    spec.channels, spec.audioBitrate, spec.mic, webmMax, { why -> h.post { if (recording?.webm != null) finish(why) } },
+                    webmFailConfigureForTest.also { webmFailConfigureForTest = false })
             s.webm = w
             w.prepare()
             val surface = w.surface ?: error("no encoder surface")
@@ -1286,6 +1299,9 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
          *  off), a start that fails, a proxy that fails to start, a small size limit for the
          *  proxy's pieces (0 = off, #108), and a first attempt at the next part that fails (#130). */
         @Volatile var testMaxBytes = 0L
+
+        /** Debug test hook (vp9_fail_configure, #392): the next VP9 encoder's set-up fails. */
+        @Volatile var webmFailConfigureForTest = false
         @Volatile var testFreeBytes = -1L
         @Volatile var testFailStart = false
         @Volatile var testFailProxyStart = false

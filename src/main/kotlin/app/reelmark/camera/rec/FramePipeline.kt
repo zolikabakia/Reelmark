@@ -58,6 +58,10 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
          *  clock: a take's time zero for track mode (#297). */
         @Volatile var firstStampNs = 0L
             internal set
+        /** The last frames' stamps, for track mode's frame numbers (#381); not counted while the
+         *  take is paused ([counting] off: the recorder drops those frames). */
+        val ring = app.reelmark.camera.TrackRules.FrameRing(512)
+        @Volatile var counting = true
         /** During a long exposure this target shows the stack instead of the live picture (#273). */
         @Volatile var showStack = false
 
@@ -87,10 +91,12 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
         /** The presentation time for the camera frame at [ts], or -1 when this target skips it. */
         internal fun stamp(ts: Long): Long {
             if (lapseNs <= 0L && paceNs > 0L) {
-                // a frame arriving up to half an interval early still counts: camera jitter never drops one
-                lapseDue = app.reelmark.camera.TakeKind.lapseKeep(lapseDue, ts, paceNs, paceNs / 2) ?: return -1L
-                // after a gap (a pause, a stall) the stamps take the real time up again
-                lapseStamp = app.reelmark.camera.TakeKind.paceStamp(lapseStamp, ts, paceNs)
+                // a frame arriving up to half an interval early still counts: camera jitter never drops
+                // one; after a gap (a pause, a stall) the stamps take the real time up again, and the
+                // keeping starts again from that stamp, one grid for both (#394)
+                val r = app.reelmark.camera.TakeKind.paceFrame(lapseDue, lapseStamp, ts, paceNs) ?: return -1L
+                lapseDue = r[0]
+                lapseStamp = r[1]
                 return lapseStamp
             }
             if (lapseNs <= 0L) return ts
@@ -882,6 +888,7 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
                 continue
             }
             if (t.frames == 0L) t.firstStampNs = outTs   // the clip's time zero, for track mode (#297)
+            if (t.counting) t.ring.add(outTs)
             if (t.frames++ == 0L)
                 t.onFirstFrame?.invoke()
         }

@@ -23,8 +23,8 @@ android {
         // throughout (#27); Android 8-10 would need a second code path for each.
         minSdk 30
         targetSdk 35
-        versionCode 20
-        versionName '1.1.5'   // the re-fixes of #420 (#446) and #99 (#447)
+        versionCode 21
+        versionName '1.1.6'   // review cycle 18's fixes (#445, #448-#454, #456-#460)
         // JPEG XL stills: libjxl (vendored in third_party/libjxl) built by ndk-build for phones
         // (arm64, 32-bit armeabi-v7a) and the emulator (x86_64); no CMake and no download needed
         externalNativeBuild {

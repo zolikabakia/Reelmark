@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(73).md](ISSUES(73).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(80).md](ISSUES(80).md); the rules for
 both lists are there.
 
 
@@ -387,3 +387,4 @@ both lists are there.
 | 420 | Media | A huge or HDR picture can crash the viewer (Low) | 2026-12-24 | 2026-12-24 | Cycle 18 (1.1.5 validation): completed by #446 (verified); the 200 MP shot and an Ultra HDR JPEG are phone-only. |
 | 446 | Media | A picture decoded at more than 8 bits can still crash the viewer (Low) | 2026-12-24 | 2026-12-24 | Cycle 18 (1.1.5 validation): deep-colour pictures budgeted at 8 bytes a pixel, byteCount checked (and shrunk to 8888) before drawing; the unit tests fail with the fix reverted (traced); a phone HEIC is phone-only. |
 | 447 | Camera | The #99 path is likely skipped when the request template carries a crop region (Low) | 2026-12-24 | 2026-12-24 | Cycle 18 (1.1.5 validation): viewableRectSource: app zoom crop first, then the pre-correction array only when correction is really off, null-safe; listed in ATTRIBUTION.md; the test fails reverted; the tap-to-focus edge check is phone-only. |
+

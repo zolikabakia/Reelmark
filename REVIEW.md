@@ -100,3 +100,5 @@ Cycle 17 (2026-12-24), on 1.1.3: four reviews added #432-#444 (7 Medium, 6 Low; 
 Validation of 1.1.4 (2026-12-24): three separate checks verified 26 fixes; #420 and #99 hold only in part (re-fix rows #446, #447); #442 completed by Claude for multi-commit pushes; #448-#453 filed for cycle 18.
 
 Validation of 1.1.5 (2026-12-24): #446 and #447 verified, completing #420 and #99 (their phone checks stay open). Cycle 18 starts.
+
+Cycle 18 (2026-12-24), on 1.1.5: four reviews added #454-#460 (2 Medium: the exposure tap judged in the wrong coordinates, the release 403 when workflow files change during a version build (#455, fixed by Claude); 5 Low). The fix round takes the whole list: #445, #448-#454, #456-#460.

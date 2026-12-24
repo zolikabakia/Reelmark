@@ -160,10 +160,13 @@ internal class OnboardingScreen(private val a: CineActivity, done: () -> Unit) {
             val g = granted(i)
             row.setChecked(g)
             // granted (e.g. in the system settings): not blocked any more, so a later revoke gets
-            // the system dialog again instead of the settings offer (#122)
-            val key = blockedKey(perms(i)[0])
-            if (g && Prefs.sp.getBoolean(key, false))
-                Prefs.sp.edit().remove(key).apply()
+            // the system dialog again instead of the settings offer (#122); each of the row's
+            // permissions on its own (1.1.6, #453: only the first's mark was cleared, so photos
+            // blocked once offered the settings for good)
+            val clear = blockedToClear(i, Build.VERSION.SDK_INT) { a.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+                    .filter { Prefs.sp.getBoolean(it, false) }
+            if (clear.isNotEmpty())
+                Prefs.sp.edit().apply { clear.forEach { remove(it) } }.apply()
         }
         val ok = a.hasCameraPermission()
         go.background = GradientDrawable().apply {
@@ -262,6 +265,11 @@ internal class OnboardingScreen(private val a: CineActivity, done: () -> Unit) {
         )
 
         private fun blockedKey(p: String) = "blocked_$p"
+
+        /** The 'blocked' marks to forget for row [i] (#453): one for each of its permissions that is
+         *  granted now. Pure; unit-tested. */
+        fun blockedToClear(i: Int, sdk: Int, granted: (String) -> Boolean): List<String> =
+                perms(i, sdk).filter(granted).map { blockedKey(it) }
 
         /** The permissions each row asks for. Location asks for precise and approximate
          *  together: Android then offers the choice, or the upgrade from approximate to precise. */

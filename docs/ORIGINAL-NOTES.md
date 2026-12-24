@@ -1,7 +1,7 @@
 # How the original app behaves (clean-room notes)
 
-Notes from using the original video-camera app (version 1.0.1) on the 4K emulator phone
-"Blackmagic", on 2026-12-22. Only what was visible on screen was used: nothing inside the app was
+Notes from using the original video-camera app (version 1.0.1) on the project's 4K AVD (local
+name in $REELMARK_AVD), on 2026-12-22. Only what was visible on screen was used: nothing inside the app was
 opened or read. Everything here is described in our own words; Reelmark copies none of the
 original's text, icons, artwork or name.
 

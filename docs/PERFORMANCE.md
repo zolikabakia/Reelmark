@@ -1,7 +1,14 @@
 # Performance
 
-Measured on the Android emulator "Blackmagic" (Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
+Measured on the project's 4K AVD (local name in $REELMARK_AVD; Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
 RAM), debug build, back camera unless noted.
+
+## 1.1.6 (2026-12-24): nothing redraws behind Media and Settings (#445)
+
+Frames drawn in 5 idle seconds (`dumpsys gfxinfo`, `build/r29_tabs.py`, twice each): the camera 226
+and 240, Media 0 and 0, Settings 0 and 0 (both ~237 before: the camera's picture, the histogram and
+the meters kept redrawing under them). The camera stays open behind the other tabs, so the way back
+costs nothing: the picture is live in the first screenshot after the tap (`build/r29_return.py`).
 
 ## 1.1.4 (2026-12-24): review cycle 17's fixes
 

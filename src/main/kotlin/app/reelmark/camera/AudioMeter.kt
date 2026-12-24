@@ -229,6 +229,9 @@ internal class AudioMeter(
             val peak = DoubleArray(2)
             val sq = DoubleArray(2)
             val db = FloatArray(2)
+            // the loudest sample since the last report (1.1.6, #452): Peak shows every block's peak,
+            // not only the reporting block's (2 of 3 10 ms blocks' transients were never shown)
+            val held = DoubleArray(2)
             var n = 0
             var skippedTotal = 0L
             var sinceReportMs = 0.0
@@ -259,6 +262,7 @@ internal class AudioMeter(
                     val more = reader.readNow(spare, 0, spare.size)
                     if (more <= 0) break
                     if (total + more > backlog) {
+                        held.fill(0.0)   // older than the backlog (#452)
                         peak.fill(0.0)
                         sq.fill(0.0)
                         total = 0
@@ -278,13 +282,16 @@ internal class AudioMeter(
                 }
                 // the length really read, as the ballistics' time (#438)
                 val ms = total * 1000.0 / (RATE * ch)
-                for (c in 0..1)
-                    db[c] = bal[c].next(peak[c], sqrt(sq[c] / maxOf(1, total / ch)), ms)
+                for (c in 0..1) {
+                    held[c] = maxOf(held[c], peak[c])
+                    db[c] = bal[c].next(held[c], sqrt(sq[c] / maxOf(1, total / ch)), ms)
+                }
                 n++
                 sinceReportMs += ms
                 if (sinceReportMs >= 29.5 || skipped > 0) {   // ~33 updates a second; at once after a backlog
                     sink.onLevels(db[0], db[1])
                     sinceReportMs = 0.0
+                    held.fill(0.0)
                 }
             }
             return n

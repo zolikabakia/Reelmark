@@ -11,10 +11,10 @@ themselves; a separate review or the person checks the proof and moves it.
 
 | | Count |
 |---|---|
-| Open | 9 |
-| Fixed in part | 2 |
-| Fixed, not yet verified by a separate check | 62 |
-| Total here | 73 |
+| Open | 2 |
+| Fixed in part | 3 |
+| Fixed, not yet verified by a separate check | 75 |
+| Total here | 80 |
 
 Review cycle 1 (2026-12-22, four medium-depth reviews of Reelmark's own code, its engine changes, tools and build; see [REVIEW.md](REVIEW.md)) added #27-#74: 4 High, 19 Medium, 25 Low.
 
@@ -183,7 +183,11 @@ Review cycle 18 (1.1.4 validation) (2026-12-24) verified 26 fixes (moved to FIXE
 
 1.1.5 (2026-12-24, the re-fixes of #420 and #99): #446 (a picture decoded at more than 8 bits budgeted at 8 bytes a pixel and its size checked before it is drawn) and #447 (with lens correction off, a template's crop region no longer hides the pre-correction frame; the branch logged) fixed, so #420 and #99 are fixed again; #448-#453 are left for the next cycle. Each has a unit test (Release115Test, 3 tests) checked to fail with its fix reverted (build/r28_revert.py, 3 reverts); #446 has a dated emulator run with a 16-bit PNG and a 10-bit AVIF at 8000 px. Counted by each row's latest status: 9 open, 3 fixed in part (#151, #157, #365), 65 fixed but not verified. Version 1.1.5 (code 20). **Test phone only:** #447's branch with lens correction off, and a 10-bit HEIC from the phone's camera in the viewer.
 
-Review cycle 18 (1.1.5 validation) (2026-12-24) verified 4 fixes (moved to FIXED.md), found 0 fixed only in part, and added #454-#453: 0 High, 0 Medium, 0 Low.
+Review cycle 18 (1.1.5 validation) (2026-12-24) verified 4 fixes (moved to FIXED.md), found 0 fixed only in part, and added nothing new: 0 High, 0 Medium, 0 Low.
+
+Review cycle 18 (2026-12-24) verified 0 fixes (moved to FIXED.md), found 0 fixed only in part, and added #454-#460: 0 High, 2 Medium, 5 Low.
+
+1.1.6 (2026-12-24, review cycle 18's findings): the Medium ones first: #448 (an open panel never covers the tools on a short screen), #452 (Peak shows every block's transient) and #454 (the upper-half exposure tap judged in the picture box); then #445 (nothing redraws behind Media and Settings), #449, #450, #451, #453, #456, #457, #458, #459 and #460 (no maker's name in tracked files: the launcher takes the AVD from $REELMARK_AVD, else the first AVD listed) are fixed. #25 (phone only), #303 (the person's decision) and #455 (fixed before) were left as asked. Each rule has a unit test (Release116Test, 8 tests) checked to fail with its fix reverted (build/r29_revert.py, output in build/r29_revert.txt); the layout, tab, tap and proxy fixes have dated emulator runs (build/r29_runs.py, build/r29_tabs.py, build/r29_return.py, shots/r29/). Counted by each row's latest status: 2 open (#25, #303), 3 fixed in part (#151, #157, #365), 75 fixed but not verified. Version 1.1.6 (code 21). **Test phone only:** the Peak meter against a clap, the exposure tap with Flip and an unmirrored front lens, a camera stamping frames on a clock of its own after a pause, the battery saved while browsing Media, a short screen with three-button navigation, and a wall-clock change during metering.
 
 ## Work list
 
@@ -254,14 +258,21 @@ Review cycle 18 (1.1.5 validation) (2026-12-24) verified 4 fixes (moved to FIXED
 | 373 | Docs | README's 1.0 text still had outdated claims (Low). Found 2026-12-23, review cycle 16. | Fixed 2026-12-23 (outside the builder): README says 18 looks and picture styles, 'else HEVC, then H.264', and about 0.06-0.2 s. To verify: the next push's Build run and a read of the file. |
 | 374 | Docs | The release notes pointed at an issue file that is gone, and their #numbers auto-link to GitHub issues (Low). Found 2026-12-23, review cycle 16. | Fixed 2026-12-23 (outside the builder): CHANGELOG names the issue list generically and writes finding numbers in backticks. To verify: the next push's Build run and a read of the file. |
 | 409 | Tools | phone-test.sh fails from Git Bash on Windows and when an emulator is also attached (Low). Found 2026-12-24, review cycle 17 (1.1.1 validation). | Fixed 2026-12-24 (commit 039516a, by Claude): MSYS path rewriting turned off and a phone named in ANDROID_SERIAL accepted. To verify: phone run 4 from Git Bash with the emulator attached got past the self-test. |
-| 442 | Build | A version push can still be skipped or released from a later commit (Medium). Found 2026-12-24, review cycle 17. | Fixed 2026-12-24 (by Claude): each push to main gets its own concurrency group (run id), the release job too, and only the commit that set versionName publishes it (fetch-depth 2, parent compared); a parallel create that loses is tolerated. To verify: push three commits within one build; none is cancelled and each version is released from its own commit. Completed 2026-12-24 after the 1.1.4 check: the release step compares versionName with the branch before the push (github.event.before, via the contents API), so a bump in any commit of a multi-commit push publishes; header comment updated. To verify: a two-commit push with the bump in the first releases it. |
-| 445 | Power | The camera keeps drawing the screen behind the Media and Settings tabs (Low). Found 2026-12-24, 1.1.4 work (checking #419). | Open |
-| 448 | Layout | Upright 16:9 on short screens, an open panel covers part of the tools row (Medium). Found 2026-12-24, review cycle 18 (1.1.4 validation). | Open |
-| 449 | Layout | The storage card may show through an open tools panel sideways with the screen locked (Low). Found 2026-12-24, review cycle 18 (1.1.4 validation). | Open |
-| 450 | Layout | In very narrow windows the rotate and hide buttons disappear with no other way to reach them (Low). Found 2026-12-24, review cycle 18 (1.1.4 validation). | Open |
-| 451 | Recording | The proxy's sound extractor leaks when making a proxy fails (Low). Found 2026-12-24, review cycle 18 (1.1.4 validation). | Open |
-| 452 | Audio | Peak (PPM) misses transients between reports (Medium). Found 2026-12-24, review cycle 18 (1.1.4 validation). | Open |
-| 453 | Onboarding | A cleared photos permission block is never forgotten (Low). Found 2026-12-24, review cycle 18 (1.1.4 validation). | Open |
+| 442 | Build | A version push can still be skipped or released from a later commit (Medium). Found 2026-12-24, review cycle 17. | Fixed 2026-12-24 (by Claude): each push to main gets its own concurrency group (run id), the release job too, and only the push that set versionName publishes it (compared with the branch before the push); a parallel create that loses is tolerated. To verify: push three commits within one build; none is cancelled and each version is released from its own commit. Completed 2026-12-24 after the 1.1.4 check: the release step compares versionName with the branch before the push (github.event.before, via the contents API), so a bump in any commit of a multi-commit push publishes; header comment updated. To verify: a two-commit push with the bump in the first releases it. |
+| 445 | Power | The camera keeps drawing the screen behind the Media and Settings tabs (Low). Found 2026-12-24, 1.1.4 work (checking #419). | Fixed 2026-12-24 (1.1.6): the camera stays open behind Media and Settings (a quick return), but there its picture box is hidden (a TextureView keeps its surface, so the camera and pipeline go on), the histogram and meters hide with the camera screen (showTab refreshes the screen), and the ticker leaves the timecode, readouts, battery and storage card alone while another tab covers them. To verify: emulator 2026-12-24 (build/r29_tabs.py): frames drawn in 5 idle seconds: Media 0 and 0, Settings 0 and 0, the camera 226 and 240 (Media and Settings drew ~237 before); back on the camera (build/r29_return.py, shots/r29/return_small.png) the picture is live in the first screenshot after the tap and 193 frames are drawn in the next 2.3 s. **Test phone:** the battery saved while browsing Media. |
+| 448 | Layout | Upright 16:9 on short screens, an open panel covers part of the tools row (Medium). Found 2026-12-24, review cycle 18 (1.1.4 validation). | Fixed 2026-12-24 (1.1.6): upright with a 16:9 clip the room under the tools fits an open panel in both states (the larger of the storage card's room and the panel's), so on a short screen the picture gives way instead of the panel being pulled up over the tools (ControlRules.uprightRows). To verify: Release116Test.anOpenPanelLeavesTheToolsClearOnAShortScreen (fails with its fix reverted, build/r29_revert.py; output in build/r29_revert.txt); emulator 2026-12-24 (build/r29_runs.py short; 1080x1920 at 420 dpi with three-button navigation; shots/r29/sheet_448_fit_1080x1920.png and sheet_448_bars_1080x1920.png): the frame-rate, tools and ISO panels open below the tools row, nothing moves. **Test phone:** a short screen with three-button navigation. |
+| 449 | Layout | The storage card may show through an open tools panel sideways with the screen locked (Low). Found 2026-12-24, review cycle 18 (1.1.4 validation). | Fixed 2026-12-24 (1.1.6): any change of panel (opened, closed, or one panel for another, whose heights differ) lays the screen out again, turned or not; with the storage card stepping aside under an open panel (1.1.4) it can't show through. The cited crop was from a run before that change. To verify: emulator 2026-12-24 (build/r29_runs.py turned; the phone turned both ways with tools/emu.py turn, the screen kept upright by the rotate button; shots/r29/sheet_449_turned.png): the frame-rate and ISO panels opened by a tap and shot at once and 1.5 s later: no storage card over a panel in any of the 8 shots. |
+| 450 | Layout | In very narrow windows the rotate and hide buttons disappear with no other way to reach them (Low). Found 2026-12-24, review cycle 18 (1.1.4 validation). | Fixed 2026-12-24 (1.1.6): in a very narrow window between the bars the rotate and hide buttons take the storage card's place (mode 3), the card stepping aside, instead of being hidden (ControlRules.barsRoundButtons); the card is placed once per layout. To verify: Release116Test.aVeryNarrowWindowKeepsTheRoundButtonsInTheCardsPlace (fails with its fix reverted, build/r29_revert.py; output in build/r29_revert.txt) (at 260 dp: two ~36 dp buttons side by side in the card's place). |
+| 451 | Recording | The proxy's sound extractor leaks when making a proxy fails (Low). Found 2026-12-24, review cycle 18 (1.1.4 validation). | Fixed 2026-12-24 (1.1.6): the proxy's sound extractor is released in finally (once, whether the proxy is made or fails). To verify: emulator 2026-12-24 (build/r29_runs.py proxy; `--ez proxy_part_fail true`, a debug hook that fails the proxy just after its sound is opened): 'proxy ... failed' then 'proxy sound extractor released (#451)' 3 ms later. |
+| 452 | Audio | Peak (PPM) misses transients between reports (Medium). Found 2026-12-24, review cycle 18 (1.1.4 validation). | Fixed 2026-12-24 (1.1.6): the idle meter keeps the loudest sample since the last report across its 10 ms passes (dropped after a backlog), so Peak shows every block's transient, not only the reporting block's. To verify: Release116Test.aLoudSampleInTheFirstOfThreeBlocksShowsInPeak (fails with its fix reverted, build/r29_revert.py; output in build/r29_revert.txt). **Test phone:** a clap against the Peak meter. |
+| 453 | Onboarding | A cleared photos permission block is never forgotten (Low). Found 2026-12-24, review cycle 18 (1.1.4 validation). | Fixed 2026-12-24 (1.1.6): on refresh each of the row's permissions that is granted forgets its 'blocked' mark (OnboardingScreen.blockedToClear), not only the first's, so after photos were blocked, allowed in Settings and revoked, a tap brings the system dialog again. To verify: Release116Test.aGrantedPhotosPermissionForgetsItsBlock (fails with its fix reverted, build/r29_revert.py; output in build/r29_revert.txt). **Test phone:** block photos, allow them in Settings, revoke, tap the row. |
+| 454 | Touch | The upper-half exposure tap is judged in the camera view's coordinates, not the picture box's (Medium). Found 2026-12-24, review cycle 18. | Fixed 2026-12-24 (1.1.6): the tap is first turned into the picture box's coordinates (TouchRules.boxPoint: the camera view's place in the box, its 180-degree turn and mirror undone), then judged by the person's top. To verify: Release116Test.theTapIsJudgedInThePictureBox (fails with its fix reverted, build/r29_revert.py; output in build/r29_revert.txt); emulator 2026-12-24 (build/r29_runs.py tap; Tap = Exposure, a 16:9 clip upright, `--es tap_action exposure`): a tap near the picture's top was at y 1016 in the camera view (the lower half by the old test) and 184 in the box: upper half; near the bottom 1029 in the box: lower half. **Test phone:** the tap with Flip and with an unmirrored front lens. |
+| 455 | Build | Release creation fails when a workflow change lands on main during a version build; v1.1.3 was never released (Medium). Found 2026-12-24, review cycle 18. | Fixed 2026-12-24 (by Claude): cause found by the cycle 18 review; the release step now prints the cause and the manual command on failure, Claude no longer pushes workflow changes while a version builds, and 1.1.4 was published by hand from CI's APKs (1.1.3 is superseded by 1.1.4 and left unreleased). To verify: the next version release publishes from CI. |
+| 456 | Audio | The meter's timing uses the wall clock, so a clock change freezes the peak marker or drops the needle (Low). Found 2026-12-24, review cycle 18. | Fixed 2026-12-24 (1.1.6): the meters are timed on the uptime clock, and the peak hold is a pure rule that also lets go when the time read is before the peak's (Hud.Meters.peakReleases). To verify: Release116Test.thePeakHoldLetsGoWhateverTheClock (fails with its fix reverted, build/r29_revert.py; output in build/r29_revert.txt). **Test phone:** the clock changed while the meter runs. |
+| 457 | Audio | The WebM take's level readout can lose a block and read low (Low). Found 2026-12-24, review cycle 18. | Fixed 2026-12-24 (1.1.6): a WebM take's level is one synchronized accumulator (WebmTiming.LevelSum: add() and take() of peak, sum of squares and sample count together), so no block is lost between a read and its reset and the rms is always one block set's. To verify: Release116Test.theWebmLevelCountsEveryBlock (fails with its fix reverted, build/r29_revert.py; output in build/r29_revert.txt) (100,000 blocks added while another thread takes: all counted, every take's rms right). |
+| 458 | Recording | After a resume, a camera with an unusual timestamp clock never gets frames into a WebM take again (Low). Found 2026-12-24, review cycle 18. | Fixed 2026-12-24 (1.1.6): the resume gate compares with the monotonic resume time only (the frames reach it moved to that clock), and applies only when the frame is within 2 s of it; otherwise it is dropped and the frame kept (FramePipeline.StampRule). To verify: Release116Test.framesOnAnotherClockAreKeptAfterAResume (fails with its fix reverted, build/r29_revert.py; output in build/r29_revert.txt); the 1.1.4 resume tests still pass. **Test phone:** a camera that stamps frames on a clock of its own, paused and resumed in a VP9 take. |
+| 459 | Docs | README links docs/phone-runs, which is ignored and not in the repository (Low). Found 2026-12-24, review cycle 18. | Fixed 2026-12-24 (1.1.6): README no longer links the ignored docs/phone-runs folder; it says each run's files are kept locally and its results summarised in the issue list and CHANGELOG. To verify: `git grep -n "](docs/phone-runs"` finds nothing; `git check-ignore docs/phone-runs` still says it is ignored. |
+| 460 | Clean room | The original maker's name appears in tracked files as the emulator's AVD name (Low). Found 2026-12-24, review cycle 18. | Fixed 2026-12-24 (1.1.6): the launcher takes the AVD from $REELMARK_AVD, else the first AVD that `emulator -list-avds` prints (ReelmarkLauncher.pickAvd; no name built in), and the docs call it 'the project's 4K AVD (local name in $REELMARK_AVD)' (BUILDING.md, docs/EMULATOR.md, docs/ORIGINAL-NOTES.md, docs/PERFORMANCE.md); CLAUDE.md was updated by Claude; the upstream engine is untouched. To verify: `git grep -i` on the maker's name finds nothing in tracked files; build/r29_pickavd.jsh (output in build/r29_pickavd.txt): the variable when set, else the first listed AVD, null with none. |
 
 ## Reference folder
 
@@ -763,9 +774,9 @@ Run 3 tested 0.5.0 on the test phone (docs/phone-runs/2026-12-23-phone-run3, git
 
 ## 1.1.4 work findings in full
 
-### - [ ] 445. The camera keeps drawing the screen behind the Media and Settings tabs (Low)
+### - [x] 445. The camera keeps drawing the screen behind the Media and Settings tabs (Low)
 
-- **Status:** Open
+- **Status:** Fixed 2026-12-24 (1.1.6): the camera stays open behind Media and Settings (a quick return), but there its picture box is hidden (a TextureView keeps its surface, so the camera and pipeline go on), the histogram and meters hide with the camera screen (showTab refreshes the screen), and the ticker leaves the timecode, readouts, battery and storage card alone while another tab covers them. To verify: emulator 2026-12-24 (build/r29_tabs.py): frames drawn in 5 idle seconds: Media 0 and 0, Settings 0 and 0, the camera 226 and 240 (Media and Settings drew ~237 before); back on the camera (build/r29_return.py, shots/r29/return_small.png) the picture is live in the first screenshot after the tap and 193 frames are drawn in the next 2.3 s. **Test phone:** the battery saved while browsing Media.
 - **Found:** 2026-12-24, 1.1.4 work (checking #419)
 
 `CineActivity.showTab`: the camera is kept open behind the other tabs on purpose (a quick return), and
@@ -779,54 +790,54 @@ when idle; camera-ready on return measured (docs/PERFORMANCE.md).
 
 ## Review cycle 18 (1.1.4 validation) findings in full
 
-### - [ ] 448. Upright 16:9 on short screens, an open panel covers part of the tools row (Medium)
+### - [x] 448. Upright 16:9 on short screens, an open panel covers part of the tools row (Medium)
 
-- **Status:** Open
+- **Status:** Fixed 2026-12-24 (1.1.6): upright with a 16:9 clip the room under the tools fits an open panel in both states (the larger of the storage card's room and the panel's), so on a short screen the picture gives way instead of the panel being pulled up over the tools (ControlRules.uprightRows). To verify: Release116Test.anOpenPanelLeavesTheToolsClearOnAShortScreen (fails with its fix reverted, build/r29_revert.py; output in build/r29_revert.txt); emulator 2026-12-24 (build/r29_runs.py short; 1080x1920 at 420 dpi with three-button navigation; shots/r29/sheet_448_fit_1080x1920.png and sheet_448_bars_1080x1920.png): the frame-rate, tools and ISO panels open below the tools row, nothing moves. **Test phone:** a short screen with three-button navigation.
 - **Found:** 2026-12-24, review cycle 18 (1.1.4 validation)
 
 `ControlRules.kt:192`: Since #432 the room under the tools is 2 x gap + 70 dp; on a short screen (e.g. 1080x1920 at 420 with 3-button navigation) the panel is pulled up by bottom - panelH and covers ~23 dp of the 52 dp tools row.
 
 **Fix:** Reserve the panel's room under the tools in both states (shrink the picture or set a minimum lower gap). **Test:** Unit test of uprightRows at ~731 dp tall: open panel top >= tools bottom and rows equal open/closed; emulator sheet at 1080x1920/420.
 
-### - [ ] 449. The storage card may show through an open tools panel sideways with the screen locked (Low)
+### - [x] 449. The storage card may show through an open tools panel sideways with the screen locked (Low)
 
-- **Status:** Open
+- **Status:** Fixed 2026-12-24 (1.1.6): any change of panel (opened, closed, or one panel for another, whose heights differ) lays the screen out again, turned or not; with the storage card stepping aside under an open panel (1.1.4) it can't show through. The cited crop was from a run before that change. To verify: emulator 2026-12-24 (build/r29_runs.py turned; the phone turned both ways with tools/emu.py turn, the screen kept upright by the rotate button; shots/r29/sheet_449_turned.png): the frame-rate and ISO panels opened by a tap and shot at once and 1.5 s later: no storage card over a panel in any of the 8 shots.
 - **Found:** 2026-12-24, review cycle 18 (1.1.4 validation)
 
 `shots/r27/crop_tools_t1.png; CineActivity.kt panel relayout`: The crop cited for #429 shows the card over the panel's second icon row (the full shot hides it): either a mid-animation frame or the layout not redone when a panel opens while labels are turned.
 
 **Fix:** Make sure opening or closing a panel always relayouts, turned or not. **Test:** Shots right after opening a panel, sideways and locked.
 
-### - [ ] 450. In very narrow windows the rotate and hide buttons disappear with no other way to reach them (Low)
+### - [x] 450. In very narrow windows the rotate and hide buttons disappear with no other way to reach them (Low)
 
-- **Status:** Open
+- **Status:** Fixed 2026-12-24 (1.1.6): in a very narrow window between the bars the rotate and hide buttons take the storage card's place (mode 3), the card stepping aside, instead of being hidden (ControlRules.barsRoundButtons); the card is placed once per layout. To verify: Release116Test.aVeryNarrowWindowKeepsTheRoundButtonsInTheCardsPlace (fails with its fix reverted, build/r29_revert.py; output in build/r29_revert.txt) (at 260 dp: two ~36 dp buttons side by side in the card's place).
 - **Found:** 2026-12-24, review cycle 18 (1.1.4 validation)
 
 `CineActivity.kt:3891-3893`: Mode 3 (#426) hides the orientation lock and hide-controls buttons entirely.
 
 **Fix:** Move them elsewhere (the timecode row or a menu) instead of hiding. **Test:** Unit test: at ~300 dp the placement gives a usable spot.
 
-### - [ ] 451. The proxy's sound extractor leaks when making a proxy fails (Low)
+### - [x] 451. The proxy's sound extractor leaks when making a proxy fails (Low)
 
-- **Status:** Open
+- **Status:** Fixed 2026-12-24 (1.1.6): the proxy's sound extractor is released in finally (once, whether the proxy is made or fails). To verify: emulator 2026-12-24 (build/r29_runs.py proxy; `--ez proxy_part_fail true`, a debug hook that fails the proxy just after its sound is opened): 'proxy ... failed' then 'proxy sound extractor released (#451)' 3 ms later.
 - **Found:** 2026-12-24, review cycle 18 (1.1.4 validation)
 
 `rec/ClipRecorder.kt:1231, 1275-1276`: feed?.release() runs only on success; check(frames > 0) or any throw skips it.
 
 **Fix:** Release it in finally. **Test:** Emulator: fail_proxy_start hook, no leaked extractor (or code check).
 
-### - [ ] 452. Peak (PPM) misses transients between reports (Medium)
+### - [x] 452. Peak (PPM) misses transients between reports (Medium)
 
-- **Status:** Open
+- **Status:** Fixed 2026-12-24 (1.1.6): the idle meter keeps the loudest sample since the last report across its 10 ms passes (dropped after a backlog), so Peak shows every block's transient, not only the reporting block's. To verify: Release116Test.aLoudSampleInTheFirstOfThreeBlocksShowsInPeak (fails with its fix reverted, build/r29_revert.py; output in build/r29_revert.txt). **Test phone:** a clap against the Peak meter.
 - **Found:** 2026-12-24, review cycle 18 (1.1.4 validation)
 
 `AudioMeter.kt:250-251, 285-287`: peak/sq are reset every pass but a report goes out only every ~30 ms, so with 10 ms delivery the peaks of 2 of 3 blocks are never shown and PPM has no hold; this may add to the person's 'meter behind/missing' impression.
 
 **Fix:** Keep a running maximum across passes until the report, then reset. **Test:** Unit test: a loud sample in the first of three 10 ms blocks shows in the next Peak report.
 
-### - [ ] 453. A cleared photos permission block is never forgotten (Low)
+### - [x] 453. A cleared photos permission block is never forgotten (Low)
 
-- **Status:** Open
+- **Status:** Fixed 2026-12-24 (1.1.6): on refresh each of the row's permissions that is granted forgets its 'blocked' mark (OnboardingScreen.blockedToClear), not only the first's, so after photos were blocked, allowed in Settings and revoked, a tap brings the system dialog again. To verify: Release116Test.aGrantedPhotosPermissionForgetsItsBlock (fails with its fix reverted, build/r29_revert.py; output in build/r29_revert.txt). **Test phone:** block photos, allow them in Settings, revoke, tap the row.
 - **Found:** 2026-12-24, review cycle 18 (1.1.4 validation)
 
 `OnboardingScreen.kt:160-166`: Only the videos permission's blocked key is cleared on grant; after photos are blocked, allowed in Settings and revoked later, a tap offers Settings instead of the system dialog.
@@ -835,3 +846,67 @@ when idle; camera-ready on return measured (docs/PERFORMANCE.md).
 
 ## Review cycle 18 (1.1.5 validation) findings in full
 
+## Review cycle 18 findings in full
+
+### - [x] 454. The upper-half exposure tap is judged in the camera view's coordinates, not the picture box's (Medium)
+
+- **Status:** Fixed 2026-12-24 (1.1.6): the tap is first turned into the picture box's coordinates (TouchRules.boxPoint: the camera view's place in the box, its 180-degree turn and mirror undone), then judged by the person's top. To verify: Release116Test.theTapIsJudgedInThePictureBox (fails with its fix reverted, build/r29_revert.py; output in build/r29_revert.txt); emulator 2026-12-24 (build/r29_runs.py tap; Tap = Exposure, a 16:9 clip upright, `--es tap_action exposure`): a tap near the picture's top was at y 1016 in the camera view (the lower half by the old test) and 184 in the box: upper half; near the bottom 1029 in the box: lower half. **Test phone:** the tap with Flip and with an unmirrored front lens.
+- **Found:** 2026-12-24, review cycle 18
+
+`CineActivity.kt:3298; TouchRules.kt:64-69; ui/PreviewHost.kt onMeasure`: The event comes from the engine's camera view, which PreviewHost scales up, centres and crops (and may flip by rotation 180 or mirror by scaleX -1), but the test compares with previewHost's half sizes. With an always-landscape clip held upright every tap counts as the lower half (exposure can only go down); Flip or an unmirrored front lens swap the halves; FILL shifts the line.
+
+**Fix:** Convert to box coordinates first (add the view's left/top, undo mirror and 180 rotation) in a pure TouchRules.boxPoint, then upperHalf. **Test:** Unit test: host 1080x608, view 1080x1920 at top -656, tap at view y 700 gives upper; with rotation 180 lower; turned 90 with scaleX -1 at x 900 lower. Emulator: Tap=Exposure, always-landscape upright: top tap gives +0.5.
+
+### - [x] 455. Release creation fails when a workflow change lands on main during a version build; v1.1.3 was never released (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 18
+
+`.github/workflows/build.yml release job (gh release create --target $GITHUB_SHA)`: GITHUB_TOKEN can never hold the workflows permission, so GitHub refuses (HTTP 403 'Resource not accessible by integration') to create a tag at a commit whose .github/workflows differ from main's tip. Workflow edits (#442) pushed while 1.1.3 and 1.1.4 built made both releases fail; 1.1.4 was published by hand.
+
+**Fix:** Don't push workflow changes while a version builds; on failure print a clear hint with the manual command; publish missed versions with the owner's login. **Test:** Push a version commit, then (while it builds) a commit that only edits a workflow comment: without the rule/hint the release fails silently with 403.
+
+### - [x] 456. The meter's timing uses the wall clock, so a clock change freezes the peak marker or drops the needle (Low)
+
+- **Status:** Fixed 2026-12-24 (1.1.6): the meters are timed on the uptime clock, and the peak hold is a pure rule that also lets go when the time read is before the peak's (Hud.Meters.peakReleases). To verify: Release116Test.thePeakHoldLetsGoWhateverTheClock (fails with its fix reverted, build/r29_revert.py; output in build/r29_revert.txt). **Test phone:** the clock changed while the meter runs.
+- **Found:** 2026-12-24, review cycle 18
+
+`ui/Hud.kt:184-200`: Meters.set uses System.currentTimeMillis for dt and the 1.5 s peak hold; setting the clock back freezes the peak marker for that long, forward drops the needle at once.
+
+**Fix:** Use SystemClock.uptimeMillis/elapsedRealtime, or pass the time in. **Test:** Pure hold helper: now 600000 ms before peakAt still lets the peak go after 1.5 s of real time; emulator: adb shell date shift.
+
+### - [x] 457. The WebM take's level readout can lose a block and read low (Low)
+
+- **Status:** Fixed 2026-12-24 (1.1.6): a WebM take's level is one synchronized accumulator (WebmTiming.LevelSum: add() and take() of peak, sum of squares and sample count together), so no block is lost between a read and its reset and the rms is always one block set's. To verify: Release116Test.theWebmLevelCountsEveryBlock (fails with its fix reverted, build/r29_revert.py; output in build/r29_revert.txt) (100,000 blocks added while another thread takes: all counted, every take's rms right).
+- **Found:** 2026-12-24, review cycle 18
+
+`rec/WebmWriter.kt:181-188, 303-313`: amplitude/sumSq/samplesSince are separately volatile; a block added between the meter's read and reset is wiped, and the rms can mix k blocks of squares with k+1 of samples (~1.8 dB low).
+
+**Fix:** A small synchronized accumulator with add() and take(). **Test:** Unit test: one thread adds 100k blocks while another takes; all samples are counted and every take's sq/n is right.
+
+### - [x] 458. After a resume, a camera with an unusual timestamp clock never gets frames into a WebM take again (Low)
+
+- **Status:** Fixed 2026-12-24 (1.1.6): the resume gate compares with the monotonic resume time only (the frames reach it moved to that clock), and applies only when the frame is within 2 s of it; otherwise it is dropped and the frame kept (FramePipeline.StampRule). To verify: Release116Test.framesOnAnotherClockAreKeptAfterAResume (fails with its fix reverted, build/r29_revert.py; output in build/r29_revert.txt); the 1.1.4 resume tests still pass. **Test phone:** a camera that stamps frames on a clock of its own, paused and resumed in a VP9 take.
+- **Found:** 2026-12-24, review cycle 18
+
+`rec/FramePipeline.kt:137-143, 912-916; rec/ClipRecorder.kt:284`: Frames whose ts stays on an unknown base (not moved to monotonic) are always below the stored resume time, so after the first pause every frame is skipped and the picture freezes; comparing with the boot-clock resume time can also misfire by a frame or two.
+
+**Fix:** Compare with the monotonic resume time only, and accept the gate only when ts is within ~2 s of it; otherwise clear it and keep the frame. **Test:** StampRule unit test: release(mono 10 s, boot 12 s) then stamps on a clock from 0 are kept; release(m, m+30 ms) and stamp(m+20 ms) gives m+20 ms.
+
+### - [x] 459. README links docs/phone-runs, which is ignored and not in the repository (Low)
+
+- **Status:** Fixed 2026-12-24 (1.1.6): README no longer links the ignored docs/phone-runs folder; it says each run's files are kept locally and its results summarised in the issue list and CHANGELOG. To verify: `git grep -n "](docs/phone-runs"` finds nothing; `git check-ignore docs/phone-runs` still says it is ignored.
+- **Found:** 2026-12-24, review cycle 18
+
+`README.md:20; .gitignore`: The #444 line links a folder that git ignores, so the link is a 404 on GitHub.
+
+**Fix:** Say run results are kept locally and summarised in the issue list and CHANGELOG; drop the link. **Test:** git ls-files docs/phone-runs is empty while README links it.
+
+### - [x] 460. The original maker's name appears in tracked files as the emulator's AVD name (Low)
+
+- **Status:** Fixed 2026-12-24 (1.1.6): the launcher takes the AVD from $REELMARK_AVD, else the first AVD that `emulator -list-avds` prints (ReelmarkLauncher.pickAvd; no name built in), and the docs call it 'the project's 4K AVD (local name in $REELMARK_AVD)' (BUILDING.md, docs/EMULATOR.md, docs/ORIGINAL-NOTES.md, docs/PERFORMANCE.md); CLAUDE.md was updated by Claude; the upstream engine is untouched. To verify: `git grep -i` on the maker's name finds nothing in tracked files; build/r29_pickavd.jsh (output in build/r29_pickavd.txt): the variable when set, else the first listed AVD, null with none.
+- **Found:** 2026-12-24, review cycle 18
+
+`docs/EMULATOR.md:3,23; docs/ORIGINAL-NOTES.md:4; docs/PERFORMANCE.md:3; CLAUDE.md:51; launcher/ReelmarkLauncher.java:23,193`: ATTRIBUTION.md and ORIGINAL-NOTES.md say none of the original's name is used, yet the AVD name (the maker's name) is in public docs and the launcher's default.
+
+**Fix:** Let the launcher take the AVD from $REELMARK_AVD or the first AVD that emulator -list-avds gives, and call it 'the project's 4K AVD' in docs; Claude updates CLAUDE.md. **Test:** git grep -i on the maker's name returns no hits outside upstream engine code.

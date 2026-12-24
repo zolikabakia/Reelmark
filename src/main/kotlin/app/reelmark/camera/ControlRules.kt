@@ -141,8 +141,9 @@ object ControlRules {
      *  holds the histogram (from [vl], [sideW] wide), the storage card ([sw] wide, centred on [cx])
      *  and the meters; [gap] is the room on each side of the card, [sideRoom] the room beside the
      *  picture. Returns mode (0: both in the left gap, 1: a column beside the picture, 2: one in
-     *  each gap, the battery giving way), the buttons' size, and the left button's and the right
-     *  button's x in the strip (unused in mode 1): never over the storage card or the histogram. */
+     *  each gap, the battery giving way; 3: in the storage card's place, the card hidden, #450), the
+     *  buttons' size, and the left button's and the right button's x in the strip (unused in mode 1):
+     *  never over the storage card or the histogram. */
     fun barsRoundButtons(vl: Float, sideW: Float, cx: Float, sw: Float, gap: Float, sideRoom: Float, bs: Float, d: Float,
                          metersL: Float = Float.MAX_VALUE): FloatArray {
         val gapL = vl + 12 * d + sideW            // the left gap starts after the histogram
@@ -159,12 +160,16 @@ object ControlRules {
             cardL - gapL >= 2 * minS + 8 * d -> pair((cardL - gapL - 8 * d) / 2)
             else -> {
                 // one each side of the card, as big as both gaps allow, clear of the meters; with no
-                // room for even a small one (a narrow window), mode 3: hidden, never over anything (#426)
+                // room for even a small one (a narrow window), mode 3: the two take the storage card's
+                // place, which steps aside, so they are never over anything (#426) and still there to
+                // reach (1.1.6, #450: they were hidden, the screen lock and hide out of reach)
                 val leftRoom = cardL - gapL
                 val rightRoom = minOf(gap, metersL - 6 * d - cardR)
                 val s = minOf(bs, leftRoom, rightRoom)
-                if (s < minS) floatArrayOf(3f, 0f, 0f, 0f)
-                else floatArrayOf(2f, s, gapL + maxOf(0f, (leftRoom - s) / 2), cardR + maxOf(0f, (rightRoom - s) / 2))
+                if (s < minS) {
+                    val cs = maxOf(0f, minOf(bs, (cardR - cardL - 8 * d) / 2))
+                    floatArrayOf(3f, cs, cx - cs - 4 * d, cx + 4 * d)
+                } else floatArrayOf(2f, s, gapL + maxOf(0f, (leftRoom - s) / 2), cardR + maxOf(0f, (rightRoom - s) / 2))
             }
         }
     }
@@ -180,9 +185,13 @@ object ControlRules {
     fun uprightRows(top: Float, bottom: Float, pictureMax: Float, controlsH: Float, storageRoom: Float, panelH: Float,
                     panelOpen: Boolean, maxGap: Float, minPicture: Float, d: Float): FloatArray {
         val avail = bottom - top
-        var pvH = minOf(pictureMax, avail - controlsH - storageRoom - 4 * d)
+        // the room under the tools fits the storage card and an open panel, in both states (1.1.6,
+        // #448: on a short screen the panel, pulled up by the bottom, covered the tools row); on a
+        // short screen the picture gives way
+        val under = maxOf(storageRoom, panelH + 6 * d)
+        var pvH = minOf(pictureMax, avail - controlsH - under - 4 * d)
         if (pvH < minPicture) pvH = maxOf(minPicture * 0.8f, avail - controlsH)
-        val free = maxOf(0f, avail - pvH - controlsH - storageRoom)
+        val free = maxOf(0f, avail - pvH - controlsH - under)
         val gap = minOf(free / 3f, maxGap)
         val lead = maxOf(0f, free - 3 * gap) / 2f
         val pictureTop = top + lead + gap

@@ -95,6 +95,11 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
      *  nothing is drawn (1.1.1, #397: a paused WebM take's encoder got frames that were dropped after
      *  encoding, so the frames after the resume referred to missing ones). */
     class StampRule {
+        companion object {
+            /** How near the resume a frame's stamp must be for the resume gate to apply (#458). */
+            const val RESUME_GATE_NS = 2_000_000_000L
+        }
+
         @Volatile var lapseNs = 0L
             private set
         @Volatile private var stepNs = 0L
@@ -102,24 +107,33 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
         @Volatile var held = false
         private var due = -1L      // GL thread
         private var last = -1L     // GL thread
-        /** When the take went on after a pause, on the monotonic and the boot clock (the camera
-         *  stamps frames on one of them); -1 for none (1.1.4, #440). */
+        /** When the take went on after a pause, on the monotonic clock (frames come here moved to
+         *  it); -1 for none (1.1.4, #440). */
         @Volatile private var resumeMono = -1L
-        @Volatile private var resumeBoot = -1L
 
-        /** The pause ends at [monoNs] / [bootNs]: frames exposed before it are left out and the
-         *  first kept frame is stamped no earlier, so the key frame asked for at the resume isn't
-         *  stamped inside the pause and dropped (#440). */
+        /** The pause ends at [monoNs] ([bootNs], the boot clock's, is no longer used: the frames
+         *  reach the rule on the monotonic clock, and judging by the nearer clock misfired by a frame
+         *  or two, #458): frames exposed before it are left out and the first kept frame is stamped
+         *  no earlier, so the key frame asked for at the resume isn't stamped inside the pause and
+         *  dropped (#440). */
+        @Suppress("UNUSED_PARAMETER")
         fun release(monoNs: Long, bootNs: Long) {
             resumeMono = monoNs
-            resumeBoot = bootNs
             held = false
         }
 
-        /** The resume time on the clock of [ts] (whichever is nearer), or -1. */
+        /** The resume time for a frame at [ts], or -1 (1.1.6, #458): only when the frame is within
+         *  [RESUME_GATE_NS] of it. A camera whose stamps stay on a clock of its own (never near the
+         *  monotonic one) would else have every frame after the first pause left out, the picture
+         *  frozen; such a gate is dropped and the frame kept. */
         private fun resumeAt(ts: Long): Long {
-            if (resumeMono < 0) return -1L
-            return if (kotlin.math.abs(ts - resumeBoot) < kotlin.math.abs(ts - resumeMono)) resumeBoot else resumeMono
+            val r = resumeMono
+            if (r < 0) return -1L
+            if (kotlin.math.abs(ts - r) > RESUME_GATE_NS) {
+                resumeMono = -1L
+                return -1L
+            }
+            return r
         }
 
         fun setLapse(intervalNs: Long, fps: Int) {
@@ -140,7 +154,6 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
             if (r >= 0) {
                 if (ts < r) return -1L   // exposed before the resume: still the pause's (#440)
                 resumeMono = -1L
-                resumeBoot = -1L
             }
             if (lapseNs <= 0L && paceNs > 0L) {
                 // a frame arriving up to half an interval early still counts: camera jitter never drops

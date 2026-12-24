@@ -1200,7 +1200,15 @@ private inner class AudioFeed(part: Uri, private val mux: MediaMuxer, private va
             ex.advance()
         }
 
-        fun release() = try { ex.release() } catch (_: Exception) { }
+        private var released = false
+
+        /** Lets the extractor go; once, whether the proxy was made or failed (#451). */
+        fun release() {
+            if (released) return
+            released = true
+            try { ex.release() } catch (_: Exception) { }
+            if (net.sourceforge.opencamera.BuildConfig.DEBUG) Log.i(TAG, "proxy sound extractor released (#451)")
+        }
     }
 
     private fun makeProxyPart(spec: Spec, part: Uri, proxyName: String, proxyFormat: MediaFormat, pieces: List<File>,
@@ -1210,6 +1218,7 @@ private inner class AudioFeed(part: Uri, private val mux: MediaMuxer, private va
         var dst: Uri? = null
         var out: ParcelFileDescriptor? = null
         var mux: MediaMuxer? = null
+        var feed: AudioFeed? = null   // let go in finally, also when the proxy fails (#451)
         var ok = false
         try {
             val audioFormat = if (spec.audio) withExtractor(part) { a -> track(a, "audio/").takeIf { it >= 0 }?.let { a.getTrackFormat(it) } } else null
@@ -1228,7 +1237,8 @@ private inner class AudioFeed(part: Uri, private val mux: MediaMuxer, private va
             var lastWritten = -1L
             // the sound goes in beside the pictures, in time order (#26: it went in after all the
             // pictures, so a player streaming the proxy waited for the end of the file for its sound)
-            val feed = if (aOut >= 0) AudioFeed(part, m, aOut, audioShiftUs) else null
+            feed = if (aOut >= 0) AudioFeed(part, m, aOut, audioShiftUs) else null
+            if (testProxyPartFail) error("test hook (#451): the proxy fails with its sound open")
             for ((j, piece) in pieces.withIndex()) {
                 val ex = MediaExtractor()
                 try {
@@ -1272,6 +1282,7 @@ private inner class AudioFeed(part: Uri, private val mux: MediaMuxer, private va
             check(frames > 0) { "no proxy picture for $proxyName" }
             feed?.rest()
             feed?.release()
+            feed = null
             m.stop()
             if (testProxyDelayMs > 0) {   // test hook (#244): time to delete the clip in Media meanwhile
                 Log.i(TAG, "proxy $proxyName held ${testProxyDelayMs} ms before it is published (test)")
@@ -1289,6 +1300,7 @@ private inner class AudioFeed(part: Uri, private val mux: MediaMuxer, private va
         } catch (e: Exception) {
             Log.e(TAG, "proxy $proxyName failed", e)
         } finally {
+            feed?.release()
             try {
                 mux?.release()
             } catch (_: RuntimeException) {
@@ -1390,6 +1402,8 @@ private inner class AudioFeed(part: Uri, private val mux: MediaMuxer, private va
         @Volatile var testFailNextPart = false
         /** Test hook (proxy_delay_ms, #244): each proxy file waits this long before it is published. */
         @Volatile var testProxyDelayMs = 0L
+        /** Debug test hook (#451): making a proxy file fails just after its sound is opened. */
+        @Volatile var testProxyPartFail = false
 
         /** Whether a take must stop (or get no next part) for want of space (#241): the [reserve]
          *  must stay free, and so must the bytes of the proxy pieces recorded so far

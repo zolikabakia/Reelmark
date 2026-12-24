@@ -663,6 +663,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // any launch (the desktop launcher's checks): the first-run screen counts as seen, so a
         // fresh install with its permissions granted (adb install -g) goes straight to the camera
         if (intent.getBooleanExtra("skip_onboarding", false) && hasCameraPermission()) Prefs.put(Prefs.ONBOARDED, true)
+        // any launch (debug): the tap action (off | focus | focus_exposure | shutter | hide_ui |
+        // exposure), for the #454 check
+        if (BuildConfig.DEBUG) intent.getStringExtra("tap_action")?.let { Prefs.put(Prefs.TAP_ACTION, TouchRules.Tap.of(it).key) }
         // any launch (debug): pictures decoded at more than 8 bits for the viewer (1.1.5, #446): the
         // files pushed into the app's testpics folder published, and a 10-bit AVIF that wide written
         if (BuildConfig.DEBUG && intent.getBooleanExtra("test_pictures", false)) {
@@ -764,6 +767,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             ClipRecorder.testProxyMaxBytes = getLongExtra("proxy_max_bytes", 0)
             ClipRecorder.testFailNextPart = getBooleanExtra("fail_next_part", false)
             ClipRecorder.testProxyDelayMs = getLongExtra("proxy_delay_ms", 0)   // #244
+            ClipRecorder.testProxyPartFail = getBooleanExtra("proxy_part_fail", false)   // #451
             FramePipeline.failForTest = getBooleanExtra("fail_gl", false)
             FramePipeline.badShaderForTest = getBooleanExtra("bad_shader", false)
             FramePipeline.delayForTestMs = getLongExtra("gl_delay_ms", 0)
@@ -1448,6 +1452,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         tab = t
         ui.post { updateGlyphTurn() }
         tabs.setCurrent(tabBar(t, photo.on))
+        // the camera stays open behind Media and Settings (a quick return), but its picture box is
+        // hidden there: its frames no longer redraw the screen ~47 times a second while the person
+        // browses (1.1.6, #445). A TextureView keeps its surface while invisible, so the camera,
+        // its session and the GPU pipeline go on and the picture is back at once
+        previewHost.visibility = if (t == TAB_CAMERA) View.VISIBLE else View.INVISIBLE
         // Back on the camera: a reopen asked for from another tab (Reset, a preset, a resolution
         // change in Settings) closed the camera but couldn't open it while the preview was hidden
         // (the engine skips opening a background preview), so open it now
@@ -1480,9 +1489,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         } else {
             settings?.view()?.visibility = View.GONE
         }
-        root.requestLayout()
+        // the histogram and meters hide with the camera screen (#445: covered, they still redrew)
+        refreshAll()
         refreshAccessibilityCover()
-        refreshButtons()
     }
 
     /** The views hidden from TalkBack while another screen covers them, and how each was (#250). */
@@ -2655,19 +2664,21 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         override fun run() {
             val rec = recState == RecState.RECORDING
             val fps = Prefs.integer(Prefs.FPS)
-            timecode.set(if (rec) recorder.elapsedMs() else lastClipMs, fps, rec)
-            if (histogram.visibility == View.VISIBLE)
+            // what only the camera screen shows waits while Media or Settings covers it (#445)
+            val shown = tab == TAB_CAMERA
+            if (shown) timecode.set(if (rec) recorder.elapsedMs() else lastClipMs, fps, rec)
+            if (shown && histogram.visibility == View.VISIBLE)
                 histogram.set(preview.histogram)
             if (rec)
                 watchFrames(fps)   // the meter has its own thread during a take (#417)
             val now = SystemClock.uptimeMillis()
             if (now - lastSlow > 1000) {
                 lastSlow = now
-                refreshStorage(rec)
+                if (shown || rec) refreshStorage(rec)
                 if (rec)
                     guardStorage()
-                refreshBattery()
-                if (!panel.isDragging)
+                if (shown) refreshBattery()
+                if (shown && !panel.isDragging)
                     refreshReadouts()
                 if (!isRecording && now - lastPrepare > 30_000) {
                     lastPrepare = now
@@ -3295,7 +3306,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }
         if (!tapped) return   // a swipe: the engine ignores it too
         val tap = TouchRules.Tap.of(Prefs.str(Prefs.TAP_ACTION))
-        val upper = TouchRules.upperHalf(event.x, event.y, previewHost.width.toFloat(), previewHost.height.toFloat(), glyphTarget)   // the person's top (#436)
+        // the person's top (#436), judged in the picture box: the event is in the camera view's
+        // own coordinates, and that view is scaled, cropped, maybe turned or mirrored in the box (#454)
+        val cv = preview.view
+        val bp = if (cv != null) TouchRules.boxPoint(event.x, event.y, cv.width.toFloat(), cv.height.toFloat(), cv.left.toFloat(),
+                cv.top.toFloat(), cv.rotation, cv.scaleX) else floatArrayOf(event.x, event.y)
+        val upper = TouchRules.upperHalf(bp[0], bp[1], previewHost.width.toFloat(), previewHost.height.toFloat(), glyphTarget)
         when (TouchRules.tap(Prefs.bool(Prefs.TOUCH_ON), tap, aeAfLocked, upper)) {
             TouchRules.Act.FOCUS -> {
                 // the engine focuses (and meters, unless focus only) on the tapped point
@@ -3317,6 +3333,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             }
             TouchRules.Act.EV_UP, TouchRules.Act.EV_DOWN -> {
                 Preview.reelmark_touch_consumed = true
+                Log.i(TAG, "exposure tap at ${event.x.roundToInt()},${event.y.roundToInt()} in the camera view, " +
+                        "${bp[0].roundToInt()},${bp[1].roundToInt()} in the picture box: ${if (upper) "upper" else "lower"} half (#454)")
                 evByHalfStop(if (upper) 1 else -1)
             }
             else -> Preview.reelmark_touch_consumed = true
@@ -3883,7 +3901,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 place(histogram, vl + 6 * d, vt + vh - botH - 4 * d, vl + 6 * d + sideW, vt + vh - 4 * d, m)
                 place(meters, vl + vw - 6 * d - sideW, vt + vh - botH - 4 * d, vl + vw - 6 * d, vt + vh - 4 * d, m)
                 val sw = minOf(190 * d, vw * 0.26f)
-                place(storage, cx - sw / 2, vt + vh - botH - 4 * d, cx + sw / 2, vt + vh - 4 * d, m)
+                // the storage card is placed once, below: in a very narrow window between the bars the
+                // round buttons take its place (#450)
+                var storageShown = true
                 if (barsMode) {
                     // between the bars (#387): the battery and the round buttons in the bottom strip's
                     // gaps beside the storage card, or beside the picture where the strip is too full
@@ -3895,8 +3915,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                     val s2 = rb2[1]
                     val by2 = vt + vh - botH - 4 * d + (botH - s2) / 2
                     if (rb2[0] == 3f) {
-                        place(rotateBtn, 0f, 0f, 0f, 0f, m)   // no room: hidden, never over the card (#426)
-                        place(hideBtn, 0f, 0f, 0f, 0f, m)
+                        // no room beside the card: in its place, the card stepping aside (#426, #450)
+                        storageShown = false
+                        place(rotateBtn, rb2[2], by2, rb2[2] + s2, by2 + s2, m)
+                        place(hideBtn, rb2[3], by2, rb2[3] + s2, by2 + s2, m)
                     } else if (rb2[0] == 1f) {
                         val gx = left + (sideRoom - bs) / 2
                         val my = (top + bottom) / 2
@@ -3931,6 +3953,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                     place(pauseBtn, pauseR - bs, midY - bs / 2, pauseR, midY + bs / 2, m)
                     placeWrap(toast, cx, vt + topH + 8 * d, m)
                 }
+                if (storageShown) place(storage, cx - sw / 2, vt + vh - botH - 4 * d, cx + sw / 2, vt + vh - 4 * d, m)
+                else place(storage, 0f, 0f, 0f, 0f, m)
             }
             onboarding?.let { place(it.view(), 0f, 0f, w, h, m) }
         }

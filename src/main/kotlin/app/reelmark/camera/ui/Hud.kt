@@ -180,9 +180,10 @@ object Hud {
 
         private var lastSetMs = 0L
 
-        /** Levels in dBFS (-90 = silence). */
+        /** Levels in dBFS (-90 = silence). Timed on the uptime clock (1.1.6, #456: on the wall clock a
+         *  clock set back froze the peak marker and one set forward dropped the needle at once). */
         fun set(leftDb: Float, rightDb: Float) {
-            val now = System.currentTimeMillis()
+            val now = android.os.SystemClock.uptimeMillis()
             val dt = if (lastSetMs == 0L) 30.0 else (now - lastSetMs).toDouble()
             lastSetMs = now
             var change = false
@@ -194,7 +195,7 @@ object Hud {
                     level[i] = nl
                     change = true
                 }
-                if (v >= peak[i] || now - peakAt[i] > 1500) {
+                if (peakReleases(v, peak[i], peakAt[i], now)) {
                     peak[i] = v
                     peakAt[i] = now
                     change = true
@@ -291,6 +292,14 @@ object Hud {
             /** The needle from [prev] towards a quieter [v] after [dtMs] (rising at once): a quarter of
              *  the way per 30 ms, as it fell per call at the idle meter's 33 calls a second (1.1.4,
              *  #441: the take meter calls less often, so its tails hung on). Pure; unit-tested. */
+            /** The peak marker's hold (#456): a louder level takes it at once, else it lets go after
+             *  1.5 s, or at once if the time read is before the peak's (a clock that went back
+             *  never freezes it). Pure; unit-tested. */
+            fun peakReleases(v: Float, peak: Float, peakAtMs: Long, nowMs: Long): Boolean =
+                    v >= peak || nowMs - peakAtMs > PEAK_HOLD_MS || nowMs < peakAtMs
+
+            const val PEAK_HOLD_MS = 1500L
+
             fun fall(prev: Float, v: Float, dtMs: Double): Float {
                 if (v >= prev) return v
                 val k = 1 - Math.pow(0.75, dtMs.coerceIn(0.0, 1000.0) / 30.0)

@@ -58,6 +58,21 @@ object TouchRules {
         else -> y < h / 2
     }
 
+    /** A tap at ([x], [y]) in the engine's camera view's own coordinates, in the picture box's
+     *  (1.1.6, #454): the view ([viewW] x [viewH]) sits at ([left], [top]) in the box, scaled up,
+     *  centred and cropped, and may be turned 180 degrees ([rotationDeg], Flip) or mirrored
+     *  ([scaleX] < 0, a front lens shown unmirrored); both about its centre. Pure; unit-tested. */
+    fun boxPoint(x: Float, y: Float, viewW: Float, viewH: Float, left: Float, top: Float, rotationDeg: Float, scaleX: Float): FloatArray {
+        var px = x
+        var py = y
+        if (scaleX < 0) px = viewW - px
+        if (Math.round(((rotationDeg % 360f) + 360f) % 360f) == 180) {
+            px = viewW - px
+            py = viewH - py
+        }
+        return floatArrayOf(left + px, top + py)
+    }
+
     /** A tap on the picture; [upperHalf]: it was in the picture's upper half. */
     fun tap(touchOn: Boolean, tap: Tap, locked: Boolean, upperHalf: Boolean = true): Act = when {
         !touchOn -> Act.NOTHING

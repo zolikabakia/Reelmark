@@ -1,7 +1,7 @@
 # The test phone
 
-An Android emulator, "Blackmagic" (`F:\Android\avd\Blackmagic.avd`), Android 15, screen
-2160x3840 at 640 dpi, device `emulator-5554`. (`emulator-5562` is another program's service,
+An Android emulator, the project's 4K AVD (local name in $REELMARK_AVD; its folder is
+`F:\Android\avd\<that name>.avd`), Android 15, screen 2160x3840 at 640 dpi, device `emulator-5554`. (`emulator-5562` is another program's service,
 not a phone.)
 
 ## Cameras
@@ -20,7 +20,7 @@ ANDROID_HOME must point at `F:\Android\Sdk` in the same process (the user-wide v
 old SDK):
 
 ```
-cmd /c "set ANDROID_HOME=F:\Android\Sdk&& start "" F:\Android\Sdk\emulator\emulator.exe -avd Blackmagic -writable-system"
+cmd /c "set ANDROID_HOME=F:\Android\Sdk&& start "" F:\Android\Sdk\emulator\emulator.exe -avd %REELMARK_AVD% -writable-system"
 ```
 
 Add `-no-snapshot-load` for a cold boot. The window is sized so the phone's height reaches the

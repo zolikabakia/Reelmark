@@ -9,6 +9,31 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.1.6 (2026-12-24)
+
+Fixes from review cycle 18:
+
+- **An open panel never covers the tools** on a short screen held upright with a 16:9 clip (`#448`):
+  the room under the tools fits a panel whether one is open or not; with the phone turned and the
+  screen locked, the storage card never shows through a panel (`#449`).
+- **Peak shows every transient** (`#452`): the meter keeps the loudest sound since its last update,
+  so a short clap no longer slips between two updates.
+- **'Upper half brighter' means the half of the picture that is up** (`#454`), also with a clip whose
+  shape differs from the screen's, with Flip and with the front lens shown unmirrored.
+- **Less drawing behind Media and Settings** (`#445`): the camera stays ready behind them but no
+  longer redraws the screen while you browse, so the return is just as quick and the battery lasts.
+- In a very narrow window the screen lock and hide buttons take the storage card's place instead of
+  disappearing (`#450`); a proxy that can't be made lets go of its sound reader (`#451`); the first-run
+  screen asks again for photos after they were blocked, allowed and revoked (`#453`).
+- The meter's peak marker and fall no longer depend on the phone's clock (`#456`); a VP9 take's level
+  never loses a block (`#457`); after a pause, a camera that stamps its frames on a clock of its own
+  keeps recording pictures (`#458`).
+- Docs and tools: README no longer links a folder that isn't in the repository (`#459`); the desktop
+  launcher takes the emulator from `$REELMARK_AVD`, else the first one listed, and the docs no longer
+  carry the emulator's local name (`#460`).
+
+Known limits: as for 1.1.0 below.
+
 ## 1.1.5 (2026-12-24)
 
 Re-fixes of two 1.1.4 changes that a separate check found to hold only in part:

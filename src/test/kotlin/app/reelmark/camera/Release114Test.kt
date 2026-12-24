@@ -50,7 +50,7 @@ class Release114Test {
         val gap = r[2] - (r[0] + r[1])
         assertEquals("the gap between picture and controls at most 48 dp", 48 * d, gap, 0.01f)
         val lead = r[0] - top - gap
-        val tail = bottom - (r[3] + 70 * d)
+        val tail = bottom - (r[3] + maxOf(70 * d, 124 * d + 6 * d))   // the room under the tools (#448)
         assertEquals("what is left centres the block", lead, tail, 0.5f)
     }
 
@@ -200,10 +200,10 @@ class Release114Test {
         rule.setPace(pace)
         rule.stamp(1_000 * ms)
         rule.held = true
-        // the boot clock is the frames' clock here; the resume a third of a frame past a grid slot,
-        // so the stall rule's nearest slot for the first frame lies before it
+        // the frames reach the rule on the monotonic clock (#458); the resume a third of a frame past a
+        // grid slot, so the stall rule's nearest slot for the first frame lies before it
         val resume = 1_000 * ms + 240 * pace + 10 * ms
-        rule.release(resume - 7_000 * ms, resume)
+        rule.release(resume, resume + 7_000 * ms)
         assertEquals(-1L, rule.stamp(resume - 10 * ms))
         val first = rule.stamp(resume + 1 * ms)
         assertTrue("paced, still never before the resume ($first)", first >= resume)

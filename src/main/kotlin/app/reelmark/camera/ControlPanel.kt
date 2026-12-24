@@ -103,12 +103,14 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
     fun close() = open(Mode.NONE)
 
     private fun open(m: Mode) {
-        val wasOpen = isOpen
+        val was = mode
         mode = m
         subTool = -1
         refresh()
-        // the pause button moves beside an open panel sideways (#339)
-        if (wasOpen != isOpen) a.relayout()
+        // the pause button moves beside an open panel sideways (#339); the storage card steps aside
+        // under an open panel (#432): any change of panel, opened, closed or another one, lays the
+        // screen out again, turned or not (1.1.6, #449)
+        if (was != m) a.relayout()
         a.refreshReadouts()
         a.refreshTools()
     }

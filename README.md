@@ -17,9 +17,9 @@ logic of a well-known cinema camera app, with its own name, icon, look and wordi
 > **Status: 1.0.** The current version is on the [Releases page](https://github.com/zolikabakia/Reelmark/releases);
 > what changed is in [CHANGELOG.md](CHANGELOG.md). Needs Android 11 or newer. Tested on the Android
 > emulator (Android 15, 4K and 1080p screens, a back camera and a three-lens front camera) and on a
-> real phone through `tools/phone-test.sh` (each run's results are in [docs/phone-runs/](docs/phone-runs/); see
-> [docs/PHONE-TESTING.md](docs/PHONE-TESTING.md)).
-> What is still open, and what only a phone can show, is in [ISSUES(73).md](ISSUES(73).md).
+> real phone through `tools/phone-test.sh` (see [docs/PHONE-TESTING.md](docs/PHONE-TESTING.md); each
+> run's files are kept locally, and its results are summarised in the issue list and CHANGELOG.md).
+> What is still open, and what only a phone can show, is in [ISSUES(80).md](ISSUES(80).md).
 
 ## Download
 

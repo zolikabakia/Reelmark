@@ -67,7 +67,6 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
     private var writes = 0
     /** The sound's own timeline (#388, #398, #399). */
     private val timeline = WebmTiming.SoundTimeline(RATE, channels)
-    @Volatile private var amplitude = 0
     private var videoThread: Thread? = null
     private var soundThread: Thread? = null
     /** Whether the clip has its sound (an Opus encoder was found). */
@@ -174,22 +173,15 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
         pauses.resume(System.nanoTime() / 1000)
     }
 
-    /** The loudest sample since the last call (0..32767), for the meters. */
-    fun maxAmplitude(): Int = amplitude.also { amplitude = 0 }
+    /** The sound's level since the meter last read it, added and taken as one (1.1.6, #457). */
+    private val level = WebmTiming.LevelSum()
 
-    @Volatile private var sumSq = 0.0
-    @Volatile private var samplesSince = 0L
+    /** The loudest sample since the last call (0..32767), for the meters. */
+    fun maxAmplitude(): Int = level.takePeak()
 
     /** The sound's peak and rms (0..1) since the last call (#431): the take's VU meter averages the
      *  real level, as the idle meter does. */
-    fun levels(): DoubleArray {
-        val p = amplitude / 32767.0
-        val rms = app.reelmark.camera.AudioMeter.rmsOf(sumSq, samplesSince)
-        amplitude = 0
-        sumSq = 0.0
-        samplesSince = 0
-        return doubleArrayOf(p, rms)
-    }
+    fun levels(): DoubleArray = level.take().let { doubleArrayOf(it[0], it[1]) }
 
     /** Ends the clip: the encoders finish, the file is closed. Throws if nothing was written. */
     fun stop() {
@@ -308,9 +300,7 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
                         val v = a / 32768.0
                         sq += v * v
                     }
-                    if (peak > amplitude) amplitude = peak
-                    sumSq += sq
-                    samplesSince += n
+                    level.add(peak, sq, n.toLong())
                     val first = frames
                     frames += n / channels
                     // the microphone's own clock where it gives it, else the read's end less its length
@@ -649,6 +639,34 @@ object WebmTiming {
             correctionUs = (anchorNs + firstFrame * 1_000_000_000L / rate) / 1000 - s0Us
             fromFallback = false
         }
+    }
+
+    /** A WebM take's sound level between two meter reads (1.1.6, #457): the peak, the sum of squares
+     *  and the sample count added and taken together, so a block added between the meter's read and
+     *  its reset is never lost and the rms never mixes one block's squares with another's count (it
+     *  read up to ~1.8 dB low). Unit-tested. */
+    class LevelSum {
+        private var peak = 0
+        private var sumSq = 0.0
+        private var n = 0L
+
+        @Synchronized fun add(blockPeak: Int, blockSumSq: Double, samples: Long) {
+            if (blockPeak > peak) peak = blockPeak
+            sumSq += blockSumSq
+            n += samples
+        }
+
+        /** The peak (0..1), the rms (0..1) and the sample count since the last take; then empty. */
+        @Synchronized fun take(): DoubleArray {
+            val out = doubleArrayOf(peak / 32767.0, app.reelmark.camera.AudioMeter.rmsOf(sumSq, n), n.toDouble())
+            peak = 0
+            sumSq = 0.0
+            n = 0
+            return out
+        }
+
+        /** The peak since the last take (0..32767), the rest kept. */
+        @Synchronized fun takePeak(): Int = peak.also { peak = 0 }
     }
 
     /** How long the sound waits for the microphone's clock at most (#424). */

@@ -20,8 +20,9 @@ import java.util.List;
  *  Device: $EMU_SERIAL, else an attached emulator (emulator-5554 first; emulator-5562 is never
  *  used). A real phone is never chosen by itself, only named in $EMU_SERIAL: nothing is
  *  installed on a phone that happens to be plugged in. With no emulator running, the launcher
- *  starts the "Blackmagic" emulator ($REELMARK_AVD to choose another) with a hidden window, so it
- *  never takes focus, and waits for its cameras.
+ *  starts the project's 4K AVD (its local name in $REELMARK_AVD; without it, the first AVD that
+ *  `emulator -list-avds` prints) with a hidden window, so it never takes focus, and waits for its
+ *  cameras.
  *
  *  The self-test is the app's own (SelfTest.kt): it opens the camera as a person would, steps
  *  through the lenses (move), records a short take (act) and reads the readouts back (hud), and
@@ -177,6 +178,18 @@ public final class ReelmarkLauncher {
      *  takes focus or covers anything; -qt-hide-window keeps the GPU drawing, unlike
      *  -no-window), and waits until it has booted and its cameras are up. The emulator keeps
      *  running afterwards, so the next check is quick. Returns its serial, or null. */
+    /** The AVD to start (1.1.6, #460): [env] ($REELMARK_AVD, the project's 4K AVD's local name)
+     *  when set, else the first AVD in [list] (what `emulator -list-avds` prints; lines with spaces
+     *  are the emulator's own notes, not names); null for none. No name is built in. */
+    static String pickAvd(String env, String list) {
+        if (env != null && !env.isBlank())
+            return env.trim();
+        for (String a : list.split("\\R"))
+            if (!a.isBlank() && !a.trim().contains(" "))
+                return a.trim();
+        return null;
+    }
+
     static String startEmulator() throws Exception {
         File sdk = sdk();
         if (sdk == null)
@@ -184,18 +197,14 @@ public final class ReelmarkLauncher {
         File exe = new File(sdk, "emulator/emulator.exe");
         if (!exe.exists())
             exe = new File(sdk, "emulator/emulator");
-        String avd = System.getenv("REELMARK_AVD");
-        if (avd == null) {
+        String env = System.getenv("REELMARK_AVD");
+        String list = "";
+        if (env == null || env.isBlank()) {
             ProcessBuilder lb = new ProcessBuilder(exe.getPath(), "-list-avds");
             lb.environment().put("ANDROID_HOME", sdk.getPath());
-            String list = new String(lb.start().getInputStream().readAllBytes(), "UTF-8");
-            for (String a : list.split("\\R"))
-                if (a.trim().equals("Blackmagic")) avd = "Blackmagic";
-            if (avd == null) {
-                for (String a : list.split("\\R"))
-                    if (!a.isBlank() && !a.contains(" ")) { avd = a.trim(); break; }
-            }
+            list = new String(lb.start().getInputStream().readAllBytes(), "UTF-8");
         }
+        String avd = pickAvd(env, list);
         if (avd == null)
             return null;
         System.out.println("No device connected: starting the emulator " + avd + " (hidden window)...");

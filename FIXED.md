@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(78).md](ISSUES(78).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(73).md](ISSUES(73).md); the rules for
 both lists are there.
 
 
@@ -414,3 +414,10 @@ both lists are there.
 | 469 | Photo | The photo shutter stays dead after the camera closes during a capture (Medium) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.2.0 validation): completed by #473 (verified). |
 | 473 | Photo | A long exposure interrupted by the camera closing leaves AE lock on for good and drops the stacked frames (Medium) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.2.0 validation): closePlan gives AE lock back and saves the stacked frames (or says nothing was saved); the tests fail reverted (build/r32_revert.txt); emulator: 84 frames saved and ae_lock false (a real AE-lock lens is phone-only). |
 | 474 | Tools | phone-test.sh's new 1.1.x checks read the whole run's log, not their own step (Low) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.2.0 validation): each 1.1.x check reads only the lines after its step's count; build/r32_revert474.txt shows the flip. |
+| 479 | Layout | Landscape camera screen is cluttered and covers the picture (Medium) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.2.1 validation): completed by #481, #484, #485 (verified); thumb reach and daylight reading phone-only. |
+| 480 | Overlay | The level's horizon turns wrongly: it jumps or points the wrong way while the labels turn (Medium) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.2.1 validation): completed by #482, #483 (verified); a slow turn by hand is phone-only. |
+| 481 | Layout | Sideways on a phone, an open panel still covers part of the picture (Medium) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.2.1 validation): landscapePanel keeps the panel in the left column (phone) or the strip under the picture (tablet); panel sheets show no panel over the picture; verified by a separate check; the cited unit tests fail with the fix reverted (build/r34_revert.txt). |
+| 482 | Overlay | The level's horizon line tilts the wrong way (High) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.2.1 validation): the line is drawn at the screen roll, clockwise for a counter-clockwise phone; derived independently from Android's sensor axes for every rotation, mid-turn, locked upright, Flip and mirror; the test's expected values come from an independent model; verified by a separate check; the cited unit tests fail with the fix reverted (build/r34_revert.txt); level_pair.png frames (a real horizon by hand is phone-only). |
+| 483 | Overlay | With the mirror the level's bubble flips sides, and with Flip the tilt bar flips up-down (Low) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.2.1 validation): bubble from world-up along the person's horizontal, mapped through the box's Flip/mirror; tilt bar along the person's down; verified by a separate check; the cited unit tests fail with the fix reverted (build/r34_revert.txt) (front lens phone-only). |
+| 484 | Layout | The landscape info column runs off the bottom on short windows (Low) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.2.1 validation): rows shrink to fit the column; verified by a separate check; the cited unit tests fail with the fix reverted (build/r34_revert.txt). |
+| 485 | Layout | The frame-rate panel's bitrate note clips on phones, and the 'Controls shown' toast sits on the picture sideways (Low) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.2.1 validation): chip text fits with room to spare, toasts placed in the side column or strip; verified by a separate check; the cited unit tests fail with the fix reverted (build/r34_revert.txt) (#486, #487). |

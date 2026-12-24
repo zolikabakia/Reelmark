@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(80).md](ISSUES(80).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(72).md](ISSUES(72).md); the rules for
 both lists are there.
 
 
@@ -387,4 +387,15 @@ both lists are there.
 | 420 | Media | A huge or HDR picture can crash the viewer (Low) | 2026-12-24 | 2026-12-24 | Cycle 18 (1.1.5 validation): completed by #446 (verified); the 200 MP shot and an Ultra HDR JPEG are phone-only. |
 | 446 | Media | A picture decoded at more than 8 bits can still crash the viewer (Low) | 2026-12-24 | 2026-12-24 | Cycle 18 (1.1.5 validation): deep-colour pictures budgeted at 8 bytes a pixel, byteCount checked (and shrunk to 8888) before drawing; the unit tests fail with the fix reverted (traced); a phone HEIC is phone-only. |
 | 447 | Camera | The #99 path is likely skipped when the request template carries a crop region (Low) | 2026-12-24 | 2026-12-24 | Cycle 18 (1.1.5 validation): viewableRectSource: app zoom crop first, then the pre-correction array only when correction is really off, null-safe; listed in ATTRIBUTION.md; the test fails reverted; the tap-to-focus edge check is phone-only. |
-
+| 445 | Power | The camera keeps drawing the screen behind the Media and Settings tabs (Low) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.6 validation): preview hidden and the ticker skips drawing off the camera tab; emulator gfxinfo shows 0 frames on Media/Settings (battery effect phone-only). |
+| 448 | Layout | Upright 16:9 on short screens, an open panel covers part of the tools row (Medium) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.6 validation): room under the tools is max(storage, panel) in both states; verified by a separate check; the cited unit test fails with the fix reverted (build/r29_revert.txt); sheet_448 at 1080x1920 (#462 for even shorter screens). |
+| 449 | Layout | The storage card may show through an open tools panel sideways with the screen locked (Low) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.6 validation): any panel mode change relayouts; sheet_449 turned shows no card over a panel. |
+| 450 | Layout | In very narrow windows the rotate and hide buttons disappear with no other way to reach them (Low) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.6 validation): mode 3 puts the lock/hide buttons in the card's place; verified by a separate check; the cited unit test fails with the fix reverted (build/r29_revert.txt). |
+| 451 | Recording | The proxy's sound extractor leaks when making a proxy fails (Low) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.6 validation): feed released in finally; read in the code (no unit test). |
+| 452 | Audio | Peak (PPM) misses transients between reports (Medium) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.6 validation): a running maximum held until each report; verified by a separate check; the cited unit test fails with the fix reverted (build/r29_revert.txt). |
+| 453 | Onboarding | A cleared photos permission block is never forgotten (Low) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.6 validation): every granted permission's blocked key cleared; verified by a separate check; the cited unit test fails with the fix reverted (build/r29_revert.txt). |
+| 456 | Audio | The meter's timing uses the wall clock, so a clock change freezes the peak marker or drops the needle (Low) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.6 validation): uptimeMillis for dt and the peak hold, peak released if the clock is behind; verified by a separate check; the cited unit test fails with the fix reverted (build/r29_revert.txt). |
+| 457 | Audio | The WebM take's level readout can lose a block and read low (Low) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.6 validation): LevelSum with synchronized add/take; verified by a separate check; the cited unit test fails with the fix reverted (build/r29_revert.txt). |
+| 458 | Recording | After a resume, a camera with an unusual timestamp clock never gets frames into a WebM take again (Low) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.6 validation): resume gate on the monotonic clock only and dropped beyond 2 s; verified by a separate check; the cited unit test fails with the fix reverted (build/r29_revert.txt). |
+| 459 | Docs | README links docs/phone-runs, which is ignored and not in the repository (Low) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.6 validation): README no longer links the ignored folder. |
+| 460 | Clean room | The original maker's name appears in tracked files as the emulator's AVD name (Low) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.6 validation): git grep finds the maker's name nowhere in tracked files; the launcher picks the AVD from $REELMARK_AVD or -list-avds (the name stays in git history: the person's call, with #303). |

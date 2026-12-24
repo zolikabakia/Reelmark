@@ -49,6 +49,9 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
         @Volatile var applyLut = false
         /** This target gets the colour pipeline at all (the LUT preview and clip targets do). */
         @Volatile var colour = false
+        /** A conversion of its own instead of the pipeline's (1.1.8, #471: an HLG take's proxy is
+         *  converted to Rec.709 SDR); null: the pipeline's, with [colour]. */
+        @Volatile var convertOverride: ColourPlan.Convert? = null
         /** Frames that really reached the encoder (#131). */
         @Volatile var frames = 0L
             internal set
@@ -450,7 +453,7 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
     /** The current frame drawn at [w] x [hgt] with [tex] mapping and, with [colour], the colour
      *  pipeline ([applyLut]: with the LUT): a still. Null if the pipeline isn't working or the
      *  GPU took longer than two seconds. Any thread but the GL thread. */
-    fun grab(w: Int, hgt: Int, tex: FloatArray, colour: Boolean, applyLut: Boolean): Bitmap? {
+    fun grab(w: Int, hgt: Int, tex: FloatArray, colour: Boolean, applyLut: Boolean, conv: ColourPlan.Convert? = null): Bitmap? {
         if (!isOk || w <= 0 || hgt <= 0)
             return null
         // the copy's memory is found here, on the caller's (the still) thread, never on the GL
@@ -466,7 +469,7 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
         val posted = h.post {
             var handedOn = false
             try {
-                if (grabOnGl(w, hgt, tex, colour, applyLut, true)) {
+                if (grabOnGl(w, hgt, tex, colour, applyLut, true, conv)) {
                     if (es3) {
                         // OpenGL ES 3: the read goes into a pixel buffer without waiting (#178);
                         // it is copied out only once the GPU has finished it (a fence, checked
@@ -692,7 +695,8 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
 
     /** Draws the frame into the stills' framebuffer (left bound for the read); [flip]: upside
      *  down, so GL's bottom-first rows come out top-first and nothing is flipped on the CPU (#178). */
-    private fun grabOnGl(w: Int, hgt: Int, tex: FloatArray, colour: Boolean, applyLut: Boolean, flip: Boolean): Boolean {
+    private fun grabOnGl(w: Int, hgt: Int, tex: FloatArray, colour: Boolean, applyLut: Boolean, flip: Boolean,
+                         conv: ColourPlan.Convert? = null): Boolean {
         EGL14.eglMakeCurrent(dpy, pbuffer, pbuffer, ctx)
         val ids = IntArray(1)
         if (grabFb == 0) {
@@ -713,7 +717,7 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
         GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, grabTex, 0)
         if (GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) != GLES20.GL_FRAMEBUFFER_COMPLETE)
             return false
-        draw(w, hgt, tex, colour, applyLut, flip)
+        draw(w, hgt, tex, colour, applyLut, flip, conv)
         return true
     }
 
@@ -799,15 +803,15 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
 
     /** The colour program for the current conversion, LUT and interpolation (compiled once). A
      *  shader the GPU refuses falls back to the plain picture (logged once). */
-    private fun colourProg(applyLut: Boolean): Prog? {
+    private fun colourProg(applyLut: Boolean, conv: ColourPlan.Convert = convert): Prog? {
         val lut = applyLut && lutTex != 0
-        val key = programKey(convert, lut, interp, lut3d, strength) ?: return plain
+        val key = programKey(conv, lut, interp, lut3d, strength) ?: return plain
         return programs.getOrPut(key) {
             // after the warm-up every program should already be here: say so if one isn't (#189)
             if (warmedUp) Log.w(TAG, "colour program $key compiled after the warm-up")
             try {
                 prog(link(compile(GLES20.GL_VERTEX_SHADER, ColourShader.vertex(lut3d)),
-                        compile(GLES20.GL_FRAGMENT_SHADER, ColourShader.fragment(lut3d, convert, lut, interp, strength))))
+                        compile(GLES20.GL_FRAGMENT_SHADER, ColourShader.fragment(lut3d, conv, lut, interp, strength))))
             } catch (e: RuntimeException) {
                 Log.e(TAG, "colour shader $key refused; drawing the plain picture", e)
                 null
@@ -862,8 +866,9 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
     }
 
     /** One draw of the current frame into the bound surface or framebuffer. */
-    private fun draw(w: Int, hgt: Int, tex: FloatArray, colour: Boolean, applyLut: Boolean, flip: Boolean = false) {
-        val p = (if (colour) colourProg(applyLut) else plain) ?: return
+    private fun draw(w: Int, hgt: Int, tex: FloatArray, colour: Boolean, applyLut: Boolean, flip: Boolean = false,
+                     conv: ColourPlan.Convert? = null) {
+        val p = (if (conv != null) colourProg(applyLut && colour, conv) else if (colour) colourProg(applyLut) else plain) ?: return
         GLES20.glViewport(0, 0, w, hgt)
         GLES20.glUseProgram(p.id)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -941,7 +946,7 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
             }
             val d0 = if (t.frames == 0L) System.nanoTime() else 0L
             if (t.showStack && stacking) drawStack(t.width, t.height, stackView(t.width, t.height), false)
-            else draw(t.width, t.height, t.tex, t.colour, t.applyLut)
+            else draw(t.width, t.height, t.tex, t.colour, t.applyLut, conv = t.convertOverride)
             timedDraws++
             if (d0 != 0L && net.sourceforge.opencamera.BuildConfig.DEBUG)
                 Log.i(TAG, String.format(java.util.Locale.US, "first draw of a %dx%d target (LUT %b): %.1f ms",
@@ -1200,7 +1205,8 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
         /** What the warm-up draws: every conversion and interpolation, with the LUT (a look
          *  target, the LUT preview) and without it (a 'Log in clip' clip target, #189). */
         fun warmCombos(): List<WarmCombo> = ColourPlan.Convert.entries.flatMap { c ->
-            Lut.Interp.entries.flatMap { i -> listOf(true, false).map { WarmCombo(c, i, it) } }
+            // HLG to Rec.709 is never followed by a LUT (#471)
+            Lut.Interp.entries.flatMap { i -> (if (c == ColourPlan.Convert.HLG_TO_709) listOf(false) else listOf(true, false)).map { WarmCombo(c, i, it) } }
         }
 
         /** The LUT texture is 10 bits a channel (RGB10_A2): only on OpenGL ES 3 with 10-bit

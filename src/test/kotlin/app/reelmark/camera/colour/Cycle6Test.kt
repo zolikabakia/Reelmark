@@ -66,6 +66,7 @@ class Cycle6Test {
         for (lut3d in listOf(true, false)) {
             val warmed = FramePipeline.warmCombos().mapNotNull { FramePipeline.programKey(it.convert, it.lut, it.interp, lut3d) }.toSet()
             for (c in ColourPlan.Convert.entries) for (i in Lut.Interp.entries) for (lut in listOf(true, false)) {
+                if (c == ColourPlan.Convert.HLG_TO_709 && lut) continue   // never drawn with a LUT (#471)
                 val key = FramePipeline.programKey(c, lut, i, lut3d) ?: continue   // the plain program is always there
                 assertTrue("$key is warmed up", key in warmed)
             }

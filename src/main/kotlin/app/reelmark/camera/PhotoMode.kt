@@ -346,6 +346,29 @@ internal class PhotoMode(private val a: CineActivity) {
         a.refreshShutter()
     }
 
+    /** The camera closed while a press was being taken (1.1.8, #469: Power, Home or the screen
+     *  going off during a long exposure, burst or bracket, or Settings reopening the camera): no
+     *  completion or error comes for it, so the press ends here; pictures already in hand are still
+     *  saved. Without it the shutter stayed dead until the app was killed. */
+    fun onCameraClosed() = a.ui.post {
+        val before = state
+        val after = stateAfterClose(before)
+        if (after == before) return@post
+        a.ui.removeCallbacks(tick)
+        a.ui.removeCallbacks(nextInterval)
+        a.ui.removeCallbacks(stackTimeUp)
+        if (before == State.STACKING) {
+            a.pipelineOrNull()?.stopStack()
+            a.colour.showStack(false)
+        }
+        state = after
+        intervalCapturing = false
+        Log.w(TAG, "photo: the camera closed during the press (${before.name}); the shutter is free again (#469)")
+        a.showToast(if (before == State.INTERVAL) "Interval pictures stopped after $intervalTaken: the camera closed"
+                    else "The camera closed before the picture was finished")
+        a.refreshShutter()
+    }
+
     fun onError() = a.ui.post {
         Log.w(TAG, "photo: the camera didn't take the picture")
         a.showToast("The picture wasn't taken")
@@ -527,6 +550,11 @@ internal class PhotoMode(private val a: CineActivity) {
 
     companion object {
         private const val TAG = "Reelmark"
+
+        /** The state after the camera closes (#469): a press being taken (a countdown, a capture, an
+         *  interval run, a stack) ends; saving what is in hand goes on; idle stays idle. Pure;
+         *  unit-tested. */
+        fun stateAfterClose(s: State): State = if (capturingIn(s)) State.IDLE else s
 
         /** Whether [s] keeps the lens from changing (#364). Pure; unit-tested. */
         fun capturingIn(s: State): Boolean = s == State.COUNTDOWN || s == State.CAPTURING || s == State.INTERVAL || s == State.STACKING

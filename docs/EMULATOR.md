@@ -4,6 +4,16 @@ An Android emulator, the project's 4K AVD (local name in $REELMARK_AVD; its fold
 `F:\Android\avd\<that name>.avd`), Android 15, screen 2160x3840 at 640 dpi, device `emulator-5554`. (`emulator-5562` is another program's service,
 not a phone.)
 
+Set `REELMARK_AVD` once to that AVD's name (`emulator -list-avds` lists the names), so the
+commands here, the scripts and the desktop launcher all find it (1.1.8, #466):
+
+- Windows: `setx REELMARK_AVD <name>`; terminals opened afterwards have it.
+- Git Bash or Linux: `export REELMARK_AVD=<name>` in `~/.bashrc`.
+
+Without it the launcher starts the only AVD installed, and with several it refuses and says how to
+set it, rather than starting whichever sorts first (perhaps without the 4K screen and the extra
+front lenses).
+
 ## Cameras
 
 | Id | Facing | Lenses | Limits Reelmark uses |

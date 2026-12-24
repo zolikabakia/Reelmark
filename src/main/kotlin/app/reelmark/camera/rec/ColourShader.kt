@@ -47,6 +47,13 @@ object ColourShader {
                 " return rmlog3(mix(hi, lo, step(c, vec3(0.04045)))); }\n")
         sb.append("float hlg(float c){ return c <= 0.5 ? c * c / 3.0 : (exp((c - 0.55991073) / 0.17883277) + 0.28466892) / 12.0; }\n")
         sb.append("vec3 fromHlg(vec3 c){ return rmlog3(vec3(hlg(c.r), hlg(c.g), hlg(c.b)) * ${f(ColourPlan.HLG_SCALE)}); }\n")
+        // HLG to Rec.709 SDR (#471): as Transfer.hlgTo709
+        val m = app.reelmark.camera.colour.Transfer.BT2020_TO_709
+        sb.append("float oetf709(float x){ return x < 0.018 ? 4.5 * x : 1.099 * pow(x, 0.45) - 0.099; }\n")
+        sb.append("vec3 hlgTo709(vec3 c){ vec3 l = vec3(hlg(c.r), hlg(c.g), hlg(c.b)) * ${f(ColourPlan.HLG_SCALE)};" +
+                " vec3 o = clamp(vec3(dot(vec3(${f(m[0])}, ${f(m[1])}, ${f(m[2])}), l), dot(vec3(${f(m[3])}, ${f(m[4])}, ${f(m[5])}), l)," +
+                " dot(vec3(${f(m[6])}, ${f(m[7])}, ${f(m[8])}), l)), 0.0, 1.0);" +
+                " return vec3(oetf709(o.r), oetf709(o.g), oetf709(o.b)); }\n")
         if (tex3d) {
             sb.append("vec3 node(vec3 i){ return TEX(uLut, (i + 0.5) / uN).rgb; }\n")
         } else {
@@ -91,6 +98,7 @@ object ColourShader {
         when (convert) {
             ColourPlan.Convert.FROM_SRGB -> sb.append(" c = fromSrgb(c);")
             ColourPlan.Convert.FROM_HLG -> sb.append(" c = fromHlg(c);")
+            ColourPlan.Convert.HLG_TO_709 -> sb.append(" c = hlgTo709(c);")
             ColourPlan.Convert.NONE -> Unit
         }
         if (lut) sb.append(if (normal) " c = lut(c);" else " c = lut(toRmLog(c));")

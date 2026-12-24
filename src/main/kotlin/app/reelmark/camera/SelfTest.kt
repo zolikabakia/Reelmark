@@ -87,6 +87,13 @@ internal class SelfTest(private val a: CineActivity, private val path: String) {
                 a.recorder.pause()
                 later(a.testPauseMs) { a.recorder.resume() }
             }
+            // half way, the LUT in use asked to be deleted (#470): it must stay until the stop
+            if (a.testLutDeleteMidTake) later(hold / 2) {
+                val id = Prefs.str(Prefs.LUT)
+                val deleted = a.deleteLut(id)
+                Log.i("SelfTest", "LUT delete during the take: $id ${if (deleted) "deleted" else "kept"}; in use now ${Prefs.str(Prefs.LUT)}, " +
+                        "uploaded ${a.colour.lutUploaded()} (#470)")
+            }
             // half way: the state and the running timecode (a failing proxy must not stop them, #78)
             later(hold / 2) {
                 val midState = stateName(a.recState)

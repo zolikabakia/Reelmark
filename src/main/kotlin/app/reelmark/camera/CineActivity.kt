@@ -43,6 +43,7 @@ import app.reelmark.camera.rec.FramePipeline
 import app.reelmark.camera.rec.StillWriter
 import app.reelmark.camera.colour.ColourProfile
 import app.reelmark.camera.rec.SurfaceTags
+import app.reelmark.camera.ui.AnalysisRules
 import app.reelmark.camera.ui.GlyphTurn
 import app.reelmark.camera.ui.Hud
 import app.reelmark.camera.ui.Icons
@@ -211,6 +212,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** Record test: a pause this long a third of the way into the take (0.5.1). */
     internal var testPauseMs = 0L
     internal var testPauses = 1
+    internal var testLutDeleteMidTake = false
     internal var testDoublePress = false
     internal var testProxyOnAtPress = false
     internal var testProxyRace = false
@@ -666,6 +668,22 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // any launch (debug): the tap action (off | focus | focus_exposure | shutter | hide_ui |
         // exposure), for the #454 check
         if (BuildConfig.DEBUG) intent.getStringExtra("tap_action")?.let { Prefs.put(Prefs.TAP_ACTION, TouchRules.Tap.of(it).key) }
+        // any launch (debug): a .cube in the app's files imported and put in use (1.1.8, #470)
+        if (BuildConfig.DEBUG) intent.getStringExtra("lut_import_file")?.let { name ->
+            val f = java.io.File(getExternalFilesDir(null), plainName(name) ?: "")
+            ui.postDelayed({   // once the LUT folder is ready
+                Thread({
+                    val msg = LutLibrary.import(this, android.net.Uri.fromFile(f)) { id -> Prefs.put(Prefs.LUT, id); Log.i(TAG, "test LUT imported: $id") }
+                    Log.i(TAG, "test LUT import: $msg")
+                }, "rm-lut-test").start()
+            }, 3000)
+        }
+        // any launch (debug): an HLG take's proxy and stills converted even on this SDR session (1.1.8,
+        // #471), and a check of the GPU's conversion against Transfer.hlgTo709 on one frame
+        if (BuildConfig.DEBUG) {
+            ClipRecorder.forceHlgDerivedForTest = intent.getBooleanExtra("force_hlg_derived", false)
+            if (intent.getBooleanExtra("hlg_convert_check", false)) ui.postDelayed({ stills.hlgConvertCheckForTest() }, 6000)
+        }
         // any launch (debug): Flip on or off (1.1.7, #461: the exposure tap with Flip); record tests
         // also take it below
         if (BuildConfig.DEBUG && intent.hasExtra("flip")) Prefs.put(Prefs.FLIP, intent.getBooleanExtra("flip", false))
@@ -828,6 +846,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             testHoldMs = getLongExtra("hold_ms", 2500)
             testPauseMs = getLongExtra("pause_ms", 0)   // 0.5.1
             testPauses = getIntExtra("pauses", 1).coerceIn(1, 4)   // 1.1.4 (#440): more than one pause in a take
+            testLutDeleteMidTake = getBooleanExtra("lut_delete_mid_take", false)   // 1.1.8 (#470)
             testDoublePress = getBooleanExtra("double_press", false)
             testProxyOnAtPress = getBooleanExtra("proxy_on_at_press", false)   // #230
             testProxyRace = getBooleanExtra("proxy_race", false)   // #236
@@ -1014,9 +1033,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         val vuChosen = Prefs.str(Prefs.METER).startsWith("vu")
         // VU needs the sound's rms: a WebM take gives it; MediaRecorder gives only its peak, so an
         // MP4 take's meter shows Peak (a peak taken as a sine's rms read 9-15 dB hot for speech, #431)
-        val rmsKnown = recorder.levels()[1] >= 0
-        val bal = AudioMeter.Ballistics(vuChosen && rmsKnown)
-        if (vuChosen && !rmsKnown) Log.i(TAG, "meter during the take: Peak (the recorder gives no average level, #431)")
+        // decided from the take's kind, not by reading (and so draining) its levels (#463)
+        val webm = recorder.takeIsWebm()
+        val bal = AudioMeter.Ballistics(AudioMeter.takeVu(vuChosen, webm))
+        if (vuChosen && !webm) Log.i(TAG, "meter during the take: Peak (the recorder gives no average level, #431)")
         Thread({
             var last = SystemClock.elapsedRealtimeNanos()
             var since = last
@@ -1033,9 +1053,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 val now = SystemClock.elapsedRealtimeNanos()
                 val dt = (now - last) / 1e6   // the reading's real length
                 last = now
-                val lv = recorder.levels()
-                takeDb = bal.next(lv[0], AudioMeter.takeRms(lv[0], lv[1]), dt)
-                if (takeMeterPending.compareAndSet(false, true)) ui.post(showTakeLevel)
+                // a WebM poll with no new sound is skipped, not shown as silence (#472)
+                AudioMeter.takeReading(bal, recorder.levels(), dt)?.let { db ->
+                    takeDb = db
+                    if (takeMeterPending.compareAndSet(false, true)) ui.post(showTakeLevel)
+                }
                 polls++
                 sum += dt
                 if (dt > longest) longest = dt
@@ -1460,6 +1482,15 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // browses (1.1.6, #445). A TextureView keeps its surface while invisible, so the camera,
         // its session and the GPU pipeline go on and the picture is back at once
         previewHost.visibility = if (t == TAB_CAMERA) View.VISIBLE else View.INVISIBLE
+        // the focus assist / false colour copies and the level stop there too, and start again on the
+        // way back (the copies at the next draw) (1.1.8, #468)
+        if (AnalysisRules.runs(true, t == TAB_CAMERA, resumed)) {
+            if (wasTab != TAB_CAMERA) { ui.removeCallbacks(startLevelLater); ui.post(startLevelLater) }
+        } else {
+            overlay.pause()
+            ui.removeCallbacks(startLevelLater)
+            stopLevel()
+        }
         // Back on the camera: a reopen asked for from another tab (Reset, a preset, a resolution
         // change in Settings) closed the camera but couldn't open it while the preview was hidden
         // (the engine skips opening a background preview), so open it now
@@ -1835,6 +1866,21 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     }
 
     private fun visibleIf(b: Boolean) = if (b) View.VISIBLE else View.GONE
+
+    /** Deletes an imported LUT (Settings > Manage LUTs); the one in use waits for the take to stop
+     *  (1.1.8, #470). Returns whether it was deleted. */
+    internal fun deleteLut(id: String): Boolean {
+        LutLibrary.deleteRefusal(id, Prefs.str(Prefs.LUT), isRecording)?.let {
+            Log.i(TAG, "LUT $id not deleted: $it (#470)")
+            showToast(it)
+            return false
+        }
+        if (Prefs.str(Prefs.LUT) == id) Prefs.put(Prefs.LUT, "b:rm709")
+        LutLibrary.delete(id)
+        colour.forget(id)   // a new file of this name loads afresh (#186)
+        Log.i(TAG, "LUT $id deleted")
+        return true
+    }
 
     private fun setTextIfChanged(v: TextView, t: String) {
         if (v.text.toString() != t)
@@ -3143,7 +3189,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     internal fun levelNow(): Pair<Double, Double>? =
             if (overlay.levelKnown) Math.round(overlay.levelRoll * 10) / 10.0 to Math.round(overlay.levelTilt * 10) / 10.0 else null
 
-    private val startLevelLater = Runnable { if (resumed) startLevel() }
+    private val startLevelLater = Runnable { if (AnalysisRules.runs(true, tab == TAB_CAMERA, resumed)) startLevel() }
 
     private fun startLevel() {
         val sm = getSystemService(android.hardware.SensorManager::class.java) ?: return

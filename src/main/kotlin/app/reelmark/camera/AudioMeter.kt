@@ -161,6 +161,21 @@ internal class AudioMeter(
         /** The rms of [n] samples whose squares (0..1 full scale) add up to [sumSq] (#431). */
         fun rmsOf(sumSq: Double, n: Long): Double = if (n <= 0) 0.0 else Math.sqrt(sumSq / n)
 
+        /** A take's meter averages (VU) only where the recorder measures the rms (1.1.8, #463): a WebM
+         *  take; an MP4 take's MediaRecorder gives only a peak, so its meter shows Peak. Pure. */
+        fun takeVu(vuChosen: Boolean, webm: Boolean): Boolean = vuChosen && webm
+
+        /** One take-meter reading (1.1.8, #472): [levels] = peak, rms (-1: none) and, from a WebM
+         *  take, how many ms of sound they cover; [pollMs] the poll's real length. A WebM poll with no
+         *  new sound (0 ms) is skipped (it read as silence: VU pumped low, Peak dipped); the
+         *  ballistics get the sound's own length where it is known. Null: nothing to show. Pure;
+         *  unit-tested. */
+        fun takeReading(bal: Ballistics, levels: DoubleArray, pollMs: Double): Float? {
+            val ms = if (levels.size > 2) levels[2] else pollMs
+            if (levels.size > 2 && ms <= 0.0) return null
+            return bal.next(levels[0], takeRms(levels[0], levels[1]), ms)
+        }
+
         /** The rms a take's meter averages (#431): the recorder's own when it measures one (a WebM
          *  take: [rms] >= 0), else the peak's sine equivalent (MediaRecorder gives only a peak).
          *  Pure; unit-tested. */

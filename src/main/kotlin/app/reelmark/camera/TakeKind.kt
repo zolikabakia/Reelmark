@@ -53,6 +53,19 @@ object TakeKind {
     /** The high-speed rates a lens's list offers above [normalMax] (120, 240 ...). */
     fun highSpeedRates(hsFps: List<Int>, normalMax: Int): List<Int> = hsFps.filter { it > normalMax }.distinct().sorted()
 
+    /** The conversion what an HLG take derives (its proxy, its stills) gets when the look or log
+     *  isn't already converting the picture (1.1.8, #471): with the session in HLG10 the camera's
+     *  pixels are HLG, and the proxy is tagged BT.709 and stills sRGB, so they are turned into
+     *  Rec.709 SDR (they looked flat and pale); else nothing. Pure; unit-tested. */
+    fun derivedConvert(codec: app.reelmark.camera.rec.Formats.VideoCodec?, sessionRange: Long,
+                       planConvert: app.reelmark.camera.colour.ColourPlan.Convert = app.reelmark.camera.colour.ColourPlan.Convert.NONE):
+            app.reelmark.camera.colour.ColourPlan.Convert = when {
+        planConvert != app.reelmark.camera.colour.ColourPlan.Convert.NONE -> planConvert
+        sessionRange == RANGE_HLG10 && (codec == null || codec == app.reelmark.camera.rec.Formats.VideoCodec.HDR_HLG) ->
+            app.reelmark.camera.colour.ColourPlan.Convert.HLG_TO_709
+        else -> app.reelmark.camera.colour.ColourPlan.Convert.NONE
+    }
+
     /** Camera dynamic range profiles (DynamicRangeProfiles): HLG10, HDR10, HDR10+. */
     const val RANGE_HLG10 = 2L
     const val RANGE_HDR10 = 4L

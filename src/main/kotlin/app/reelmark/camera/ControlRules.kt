@@ -182,6 +182,7 @@ object ControlRules {
      *  panel closing at the record press moved the record button mid-take). The spare height is
      *  spread over three gaps of at most [maxGap] (a tablet's would be ~140 dp), what is left
      *  centring the block. Pure; unit-tested. */
+    @Suppress("UNUSED_PARAMETER")   // minPicture: no longer a floor the picture is grown to (#462)
     fun uprightRows(top: Float, bottom: Float, pictureMax: Float, controlsH: Float, storageRoom: Float, panelH: Float,
                     panelOpen: Boolean, maxGap: Float, minPicture: Float, d: Float): FloatArray {
         val avail = bottom - top
@@ -189,8 +190,10 @@ object ControlRules {
         // #448: on a short screen the panel, pulled up by the bottom, covered the tools row); on a
         // short screen the picture gives way
         val under = maxOf(storageRoom, panelH + 6 * d)
-        var pvH = minOf(pictureMax, avail - controlsH - under - 4 * d)
-        if (pvH < minPicture) pvH = maxOf(minPicture * 0.8f, avail - controlsH)
+        // on a very short screen (or split screen) the picture shrinks, never grows past the room
+        // left for the tools and the panel (1.1.8, #462: a fallback that ignored that room grew
+        // it, and the panel covered the tools again)
+        val pvH = maxOf(0f, minOf(pictureMax, avail - controlsH - under - 4 * d))
         val free = maxOf(0f, avail - pvH - controlsH - under)
         val gap = minOf(free / 3f, maxGap)
         val lead = maxOf(0f, free - 3 * gap) / 2f

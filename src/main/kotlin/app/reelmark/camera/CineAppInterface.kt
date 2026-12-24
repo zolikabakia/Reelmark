@@ -188,6 +188,12 @@ class CineAppInterface internal constructor(private val activity: CineActivity, 
 
     override fun onCaptureStarted() = activity.photo.onCaptureStarted()
 
+    /** The engine closed the camera (#469): a press being taken in the Photo mode ends. */
+    override fun cameraClosed() {
+        super.cameraClosed()
+        activity.photo.onCameraClosed()
+    }
+
     override fun onPictureCompleted() {
         if (activity.photo.on && !activity.stills.wantRaw) activity.photo.onCompleted()
     }

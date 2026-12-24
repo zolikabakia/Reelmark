@@ -9,6 +9,29 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.1.8 (2026-12-24)
+
+Fixes from review cycle 19:
+
+- **The photo shutter works again after the camera closes mid-capture** (`#469`): pressing Power or
+  Home, or the screen going off, during a long exposure, burst or bracket no longer leaves the shutter
+  dead until the app is restarted; Settings that reopen the camera wait until the picture is taken.
+- **An HLG take's proxy and stills look right** (`#471`): they are turned into standard (Rec.709)
+  colour instead of carrying HLG pixels marked as standard, which looked flat and pale.
+- **The LUT in use can't be deleted during a take** (`#470`), so a take is never graded with two
+  looks; delete it once the take has stopped.
+- **The meter during a take** reads steadily: a VP9 take's meter no longer dips at polls that
+  bring no new sound (`#472`), always averages (VU) when VU is chosen (`#463`), and uses one full
+  scale (`#464`).
+- **Less work behind Media and Settings** (`#468`): focus assist, false colour and the level pause
+  there.
+- On a very short or split screen held upright, an open panel stays clear of the tools (`#462`).
+- The phone test covers 1.1.x: the viewer, a clap during an MP4 and a VP9 take, and the turned labels
+  (`#465`); the desktop launcher no longer guesses among several emulators, and the docs say how to
+  name the project's one (`#466`).
+
+Known limits: as for 1.1.0 below.
+
 ## 1.1.7 (2026-12-24)
 
 Re-fix of a 1.1.6 change that a separate check found not working:

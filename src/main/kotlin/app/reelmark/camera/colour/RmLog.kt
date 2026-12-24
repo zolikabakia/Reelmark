@@ -173,6 +173,27 @@ object Transfer {
         else -> 1.099 * x.pow(0.45) - 0.099
     }
 
+    /** HLG to Rec.709 SDR (1.1.8, #471), what an HLG take's proxy and stills get, as the GPU does it
+     *  (ColourShader): scene light by the BT.2100 inverse OETF with reference white (75 % HLG) at
+     *  1.0, BT.2020 to BT.709 primaries, clipped to 0..1, then the BT.709 OETF. Pure; unit-tested. */
+    fun hlgTo709(r: Double, g: Double, b: Double): DoubleArray {
+        val s = ColourPlan.HLG_SCALE
+        val lr = hlgToLinear(r) * s
+        val lg = hlgToLinear(g) * s
+        val lb = hlgToLinear(b) * s
+        val m = BT2020_TO_709
+        return doubleArrayOf(
+                rec709((m[0] * lr + m[1] * lg + m[2] * lb).coerceIn(0.0, 1.0)),
+                rec709((m[3] * lr + m[4] * lg + m[5] * lb).coerceIn(0.0, 1.0)),
+                rec709((m[6] * lr + m[7] * lg + m[8] * lb).coerceIn(0.0, 1.0)))
+    }
+
+    /** Linear BT.2020 to BT.709 primaries (ITU-R BT.2087), rows. */
+    val BT2020_TO_709 = doubleArrayOf(
+            1.6605, -0.5876, -0.0728,
+            -0.1246, 1.1329, -0.0083,
+            -0.0182, -0.1006, 1.1187)
+
     /** ITU-R BT.2100 HLG inverse OETF: code value to normalised scene light (0..1, where 1 is the
      *  HLG peak, about 12 times reference white). */
     fun hlgToLinear(v: Double): Double {

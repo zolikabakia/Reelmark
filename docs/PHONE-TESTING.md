@@ -107,6 +107,13 @@ bash tools/phone-test.sh
   the torch (on, then off: does the light go out?), AE lock (on, move from a bright to a dark area,
   off: does the brightness follow again?) and Settings > Correct lens distortion (off and on).
   Type what you saw, for example `torch ok, ae ok`, and press Enter.
+- Since 1.1.8 a 1.1.x step (about 3 minutes) also asks for you: it opens Media's viewer on a
+  clip, a VP9 clip, a photo and a RAW + JPEG shot by itself (screenshots in `screens/viewer-*.png`);
+  then two 12 s takes, MP4 and VP9: **clap twice** near the phone during each and say whether the
+  level meter jumped at once (the meter's own timing goes into `meter-log.txt` and `checks.txt`);
+  then hold the phone **sideways** when asked, with Reelmark's rotate button keeping its screen
+  upright, and say whether the labels turned to read level (`screens/turned-labels.png`).
+  `bash tools/phone-test.sh --list-checks` lists every check a run writes, without a phone.
 - If Android asks for anything on the phone during the run, allow it.
 
 At the end it prints something like:

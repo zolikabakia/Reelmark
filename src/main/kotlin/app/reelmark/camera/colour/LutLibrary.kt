@@ -166,6 +166,12 @@ object LutLibrary {
         return f
     }
 
+    /** Why deleting LUT [id] must wait (1.1.8, #470): it is the one in use ([inUse]) and a take is
+     *  being recorded ([recording]): the switch to RM 709 would grade the rest of the take
+     *  differently while its notes name the deleted LUT. Null: it may go. Pure; unit-tested. */
+    fun deleteRefusal(id: String, inUse: String, recording: Boolean): String? =
+            if (recording && id == inUse) "Stop recording to delete the LUT in use" else null
+
     fun delete(id: String): Boolean {
         val f = fileOf(id) ?: return false
         generation.incrementAndGet()   // its table is never handed out again (#186)

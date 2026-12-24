@@ -522,9 +522,12 @@ internal class SettingsScreen(private val a: CineActivity) {
         return label
     }
 
+    /** Settings that reopen the camera wait for a take, and for a picture being taken (1.1.8,
+     *  #469: a preset, Reset or a photo format change closed the camera mid-capture). */
     private fun refuseWhileRecording(): Boolean {
         if (a.isRecording) a.showToast("Stop recording to change this")
-        return a.isRecording
+        else if (a.photo.capturing) a.showToast("Wait for the picture to be taken")
+        return a.isRecording || a.photo.capturing
     }
 
     private fun openChoices(item: Item, key: String) {
@@ -771,10 +774,7 @@ internal class SettingsScreen(private val a: CineActivity) {
                 if (!e.builtIn) row.setOnClickListener {
                     dialog().setTitle("Delete ${e.title}?").setMessage("The LUT file is removed from Reelmark. Clips keep its name in their notes.")
                             .setPositiveButton("Delete") { _, _ ->
-                                if (Prefs.str(Prefs.LUT) == e.id) Prefs.put(Prefs.LUT, "b:rm709")
-                                LutLibrary.delete(e.id)
-                                a.colour.forget(e.id)   // a new file of this name loads afresh (#186)
-                                openLuts()
+                                if (a.deleteLut(e.id)) openLuts()   // not the one in use during a take (#470)
                             }.setNegativeButton("Cancel", null).show()
                 }
             }
@@ -912,7 +912,7 @@ internal class SettingsScreen(private val a: CineActivity) {
     }
 
     private fun apply(p: JSONObject?) {
-        if (p == null || a.isRecording) return
+        if (p == null || refuseWhileRecording()) return
         a.photo.cancel()
         // the preset's mode first, so the mode being left keeps its own settings (#273)
         Presets.modeOf(p)?.let { ModeSettings.switchTo(it) }

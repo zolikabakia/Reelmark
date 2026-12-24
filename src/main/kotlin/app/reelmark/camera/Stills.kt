@@ -2,6 +2,9 @@ package app.reelmark.camera
 
 import android.os.SystemClock
 import android.util.Log
+import app.reelmark.camera.colour.ColourPlan
+import app.reelmark.camera.colour.Transfer
+import app.reelmark.camera.rec.ClipRecorder
 import app.reelmark.camera.rec.Formats
 import app.reelmark.camera.rec.FramePipeline
 import app.reelmark.camera.rec.StillWriter
@@ -30,6 +33,53 @@ internal class Stills(private val a: CineActivity) {
 
     /** Stills still being encoded and saved (the record test waits for them, A4). */
     fun pendingCount() = pending.get()
+
+    /** Debug check (hlg_convert_check, 1.1.8, #471): one frame grabbed plain and through the GPU's HLG
+     *  to Rec.709 conversion; the plain one converted on the CPU by Transfer.hlgTo709 must match the
+     *  GPU's within a level or two. The emulator has no HLG, so its SDR picture stands in for HLG
+     *  code values: what is checked is the conversion's arithmetic on the GPU. */
+    fun hlgConvertCheckForTest() {
+        val pl = a.pipelineOrNull() ?: return Unit.also { Log.w(TAG, "HLG to Rec.709 check (#471): no pipeline") }
+        val sideways = (a.currentLens?.sensorOrientation ?: 90) % 180 == 90
+        val nw = if (sideways) pl.inputHeight else pl.inputWidth
+        val nh = if (sideways) pl.inputWidth else pl.inputHeight
+        val rot = a.recordRotation()
+        val w = 320
+        val h = maxOf(2, (320L * (if (rot % 180 == 90) nw else nh) / maxOf(1, if (rot % 180 == 90) nh else nw)).toInt())
+        io.execute {
+            val map = FramePipeline.mapping(nw, nh, rot, false, w, h)
+            val plain = pl.grab(w, h, map, false, false)
+            val gpu = pl.grab(w, h, map, false, false, ColourPlan.Convert.HLG_TO_709)
+            if (plain == null || gpu == null) {
+                Log.w(TAG, "HLG to Rec.709 check (#471): no grab")
+                return@execute
+            }
+            var sum = 0.0
+            var worst = 0
+            var meanPlain = 0.0
+            var meanGpu = 0.0
+            var meanCpu = 0.0
+            val n = w * h
+            for (y in 0 until h) for (x in 0 until w) {
+                val p = plain.getPixel(x, y)
+                val g = gpu.getPixel(x, y)
+                val c = Transfer.hlgTo709(((p shr 16) and 255) / 255.0, ((p shr 8) and 255) / 255.0, (p and 255) / 255.0)
+                val cpu = intArrayOf((c[0] * 255 + 0.5).toInt(), (c[1] * 255 + 0.5).toInt(), (c[2] * 255 + 0.5).toInt())
+                val gg = intArrayOf((g shr 16) and 255, (g shr 8) and 255, g and 255)
+                for (k in 0..2) {
+                    val d = kotlin.math.abs(cpu[k] - gg[k])
+                    sum += d
+                    if (d > worst) worst = d
+                }
+                meanPlain += (((p shr 8) and 255)) / n.toDouble()
+                meanGpu += gg[1] / n.toDouble()
+                meanCpu += cpu[1] / n.toDouble()
+            }
+            Log.i(TAG, String.format(java.util.Locale.US,
+                    "HLG to Rec.709 check (#471): %d pixels, GPU against CPU: mean %.2f, worst %d levels; green means: plain %.1f, GPU %.1f, CPU %.1f",
+                    n, sum / (3.0 * n), worst, meanPlain, meanGpu, meanCpu))
+        }
+    }
 
     fun shoot() {
         if (busy) return
@@ -88,7 +138,11 @@ internal class Stills(private val a: CineActivity) {
             // out of memory with a large still during a 4K take (#176)
             val t0 = SystemClock.uptimeMillis()
             val bmp = try {
-                pl.grab(w, h, FramePipeline.mapping(nw, nh, rot, mirror, w, h), plan.active, applyLut)
+                // a still from an HLG session is written as sRGB: turned into Rec.709 SDR first when no
+                // look or log converts it (1.1.8, #471)
+                val conv = if (plan.active) null else ClipRecorder.derivedConvertNow(null).takeIf { it != ColourPlan.Convert.NONE }
+                if (conv != null) Log.i(TAG, "still ${fmt.title} converted from HLG to Rec.709 SDR (#471)")
+                pl.grab(w, h, FramePipeline.mapping(nw, nh, rot, mirror, w, h), plan.active, applyLut, conv)
             } catch (e: Throwable) {
                 Log.w(TAG, "still ${fmt.title} ${w}x$h: grab failed: $e")
                 null

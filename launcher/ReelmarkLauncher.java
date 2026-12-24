@@ -178,16 +178,38 @@ public final class ReelmarkLauncher {
      *  takes focus or covers anything; -qt-hide-window keeps the GPU drawing, unlike
      *  -no-window), and waits until it has booted and its cameras are up. The emulator keeps
      *  running afterwards, so the next check is quick. Returns its serial, or null. */
-    /** The AVD to start (1.1.6, #460): [env] ($REELMARK_AVD, the project's 4K AVD's local name)
-     *  when set, else the first AVD in [list] (what `emulator -list-avds` prints; lines with spaces
-     *  are the emulator's own notes, not names); null for none. No name is built in. */
+    /** The AVDs [list] names (what `emulator -list-avds` prints; lines with spaces are the
+     *  emulator's own notes, not names). */
+    static java.util.List<String> avdNames(String list) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (String a : list.split("\\R"))
+            if (!a.isBlank() && !a.trim().contains(" "))
+                out.add(a.trim());
+        return out;
+    }
+
+    /** Why no AVD can be chosen (1.1.8, #466): $REELMARK_AVD ([env]) unset and several AVDs in
+     *  [list], so taking the first would start whichever sorts first, maybe without the 4K screen
+     *  and the lens overlay; null when one can be chosen. */
+    static String avdRefusal(String env, String list) {
+        if (env != null && !env.isBlank())
+            return null;
+        java.util.List<String> names = avdNames(list);
+        if (names.size() <= 1)
+            return null;
+        return "Several AVDs are installed (" + String.join(", ", names) + ") and REELMARK_AVD is not set, so the launcher "
+                + "doesn't guess. Set it once to the project's 4K AVD: on Windows `setx REELMARK_AVD <name>` (a new "
+                + "terminal then has it), in Git Bash or Linux `export REELMARK_AVD=<name>` in ~/.bashrc. See docs/EMULATOR.md.";
+    }
+
+    /** The AVD to start (1.1.6, #460; 1.1.8, #466): [env] ($REELMARK_AVD, the project's 4K AVD's
+     *  local name) when set, else the only AVD in [list]; null for none, or when several are
+     *  installed and none is named ([avdRefusal] says why). No name is built in. */
     static String pickAvd(String env, String list) {
         if (env != null && !env.isBlank())
             return env.trim();
-        for (String a : list.split("\\R"))
-            if (!a.isBlank() && !a.trim().contains(" "))
-                return a.trim();
-        return null;
+        java.util.List<String> names = avdNames(list);
+        return names.size() == 1 ? names.get(0) : null;
     }
 
     static String startEmulator() throws Exception {
@@ -203,6 +225,11 @@ public final class ReelmarkLauncher {
             ProcessBuilder lb = new ProcessBuilder(exe.getPath(), "-list-avds");
             lb.environment().put("ANDROID_HOME", sdk.getPath());
             list = new String(lb.start().getInputStream().readAllBytes(), "UTF-8");
+        }
+        String why = avdRefusal(env, list);
+        if (why != null) {
+            System.out.println(why);
+            return null;
         }
         String avd = pickAvd(env, list);
         if (avd == null)

@@ -6,6 +6,12 @@ import kotlin.math.roundToInt
 /** The rules of the analysis copy behind focus assist and false colour (1.1.1). Plain Kotlin,
  *  unit-tested. */
 object AnalysisRules {
+    /** Whether the camera screen's own work runs (1.1.8, #468): focus assist and false colour copies
+     *  while [toolOn], and the level, only with the camera tab shown ([cameraTab]) and the app in
+     *  front ([resumed]); behind Media and Settings they stop (the copies read a hidden picture,
+     *  the gravity sensor sent 120 events a second). Pure; unit-tested. */
+    fun runs(toolOn: Boolean, cameraTab: Boolean, resumed: Boolean): Boolean = toolOn && cameraTab && resumed
+
     /** Whether a view transform turns the content a quarter (90 or 270 degrees): its skew terms
      *  outweigh its scale terms ([m] = android.graphics.Matrix values, MSCALE_X 0, MSKEW_X 1,
      *  MSKEW_Y 3, MSCALE_Y 4). TextureView.getBitmap gives the content without that transform,

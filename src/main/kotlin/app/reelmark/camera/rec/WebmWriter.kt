@@ -176,12 +176,13 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
     /** The sound's level since the meter last read it, added and taken as one (1.1.6, #457). */
     private val level = WebmTiming.LevelSum()
 
-    /** The loudest sample since the last call (0..32767), for the meters. */
+    /** The loudest sample since the last call (0..32768), for the meters. */
     fun maxAmplitude(): Int = level.takePeak()
 
     /** The sound's peak and rms (0..1) since the last call (#431): the take's VU meter averages the
-     *  real level, as the idle meter does. */
-    fun levels(): DoubleArray = level.take().let { doubleArrayOf(it[0], it[1]) }
+     *  real level, as the idle meter does; and how much sound that was, in ms (1.1.8, #472: 0 for
+     *  a poll that came before any new sound, which the meter skips instead of reading silence). */
+    fun levels(): DoubleArray = level.take().let { doubleArrayOf(it[0], it[1], it[2] / maxOf(1, channels) * 1000.0 / RATE) }
 
     /** Ends the clip: the encoders finish, the file is closed. Throws if nothing was written. */
     fun stop() {
@@ -658,16 +659,20 @@ object WebmTiming {
 
         /** The peak (0..1), the rms (0..1) and the sample count since the last take; then empty. */
         @Synchronized fun take(): DoubleArray {
-            val out = doubleArrayOf(peak / 32767.0, app.reelmark.camera.AudioMeter.rmsOf(sumSq, n), n.toDouble())
+            // full scale 32768, as the rms and the idle meter (1.1.8, #464)
+            val out = doubleArrayOf(peak / FULL_SCALE, app.reelmark.camera.AudioMeter.rmsOf(sumSq, n), n.toDouble())
             peak = 0
             sumSq = 0.0
             n = 0
             return out
         }
 
-        /** The peak since the last take (0..32767), the rest kept. */
+        /** The peak since the last take (0..32768), the rest kept. */
         @Synchronized fun takePeak(): Int = peak.also { peak = 0 }
     }
+
+    /** A 16-bit sample's full scale (#464): |-32768| is the largest. */
+    const val FULL_SCALE = 32768.0
 
     /** How long the sound waits for the microphone's clock at most (#424). */
     const val HOLD_US = 150_000L

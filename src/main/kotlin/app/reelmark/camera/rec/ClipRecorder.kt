@@ -310,6 +310,10 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
 
     /** The sound since the last call: its peak and rms (0..1), the rms -1 where the recorder
      *  gives only its peak (MediaRecorder) (#431). */
+    /** The take recording (or prepared for the press) is a WebM one, whose levels carry the rms
+     *  (1.1.8, #463: decided from the take, not by a probe that drained the level sum). */
+    fun takeIsWebm(): Boolean = (recording ?: ready)?.webm != null
+
     fun levels(): DoubleArray {
         val s = recording ?: return doubleArrayOf(0.0, -1.0)
         s.webm?.let { return if (s.spec.audio) it.levels() else doubleArrayOf(0.0, 0.0) }
@@ -418,6 +422,11 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             s.ptarget?.let {
                 it.colour = colour
                 it.applyLut = proxyLut
+                // an HLG take's proxy is tagged BT.709: its HLG picture is turned into Rec.709 SDR
+                // when no look or log is converting it already (1.1.8, #471)
+                val d = derivedConvertNow(s.spec.chosen ?: s.spec.codec)
+                it.convertOverride = if (!colour && d != app.reelmark.camera.colour.ColourPlan.Convert.NONE) d else null
+                if (it.convertOverride != null) Log.i(TAG, "proxy converted from HLG to Rec.709 SDR (#471)")
             }
             if (s.ptarget != null && proxyLut != lut)
                 Log.i(TAG, "proxy ${if (proxyLut) "with" else "without"} the look, clip ${if (lut) "with" else "without"} (#212)")
@@ -1402,6 +1411,17 @@ private inner class AudioFeed(part: Uri, private val mux: MediaMuxer, private va
         @Volatile var testFailNextPart = false
         /** Test hook (proxy_delay_ms, #244): each proxy file waits this long before it is published. */
         @Volatile var testProxyDelayMs = 0L
+        /** Debug test hook (#471): what an HLG take derives is converted even on an SDR session, so
+         *  the emulator (which has no HLG) runs the conversion path. */
+        @Volatile var forceHlgDerivedForTest = false
+
+        /** The conversion an HLG take's proxy and stills get now (#471): from the session's dynamic
+         *  range, or the test hook. */
+        fun derivedConvertNow(codec: Formats.VideoCodec?): app.reelmark.camera.colour.ColourPlan.Convert =
+                app.reelmark.camera.TakeKind.derivedConvert(if (forceHlgDerivedForTest) null else codec,
+                        if (forceHlgDerivedForTest) app.reelmark.camera.TakeKind.RANGE_HLG10
+                        else net.sourceforge.opencamera.cameracontroller.CameraController2.last_session_dynamic_range)
+
         /** Debug test hook (#451): making a proxy file fails just after its sound is opened. */
         @Volatile var testProxyPartFail = false
 

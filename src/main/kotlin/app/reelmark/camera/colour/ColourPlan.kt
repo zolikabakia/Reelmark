@@ -26,7 +26,9 @@ data class ColourPlan(val mode: Mode, val lutId: String?, val interp: Lut.Interp
 
     enum class Source { CURVE, STANDARD, HLG }
 
-    enum class Convert { NONE, FROM_SRGB, FROM_HLG }
+    /** The GPU's first step: none, sRGB or HLG to RM Log, or (1.1.8, #471) HLG to Rec.709 SDR for
+     *  what an HLG take derives (its proxy, its stills), which are tagged SDR. */
+    enum class Convert { NONE, FROM_SRGB, FROM_HLG, HLG_TO_709 }
 
     val active get() = mode != Mode.NONE
 
@@ -86,6 +88,8 @@ data class ColourPlan(val mode: Mode, val lutId: String?, val interp: Lut.Interp
             Convert.FROM_SRGB -> FloatArray(256) { s.encode(Transfer.srgbToLinear(it / 255.0)).toFloat() }
             // HLG's peak is ~12x reference white; reference white (75 % HLG) maps to RM Log's clip
             Convert.FROM_HLG -> FloatArray(256) { s.encode(Transfer.hlgToLinear(it / 255.0) * HLG_SCALE).toFloat() }
+            // grey only (the table is per channel): the gamut step needs all three (#471)
+            Convert.HLG_TO_709 -> FloatArray(256) { Transfer.rec709((Transfer.hlgToLinear(it / 255.0) * HLG_SCALE).coerceIn(0.0, 1.0)).toFloat() }
         }
 
         /** The table the analysis copy goes through before a LUT (#301): the conversion, then a log

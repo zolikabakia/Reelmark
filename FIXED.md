@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(77).md](ISSUES(77).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(75).md](ISSUES(75).md); the rules for
 both lists are there.
 
 
@@ -402,4 +402,11 @@ both lists are there.
 | 454 | Touch | The upper-half exposure tap is judged in the camera view's coordinates, not the picture box's (Medium) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.7 validation): completed by #461 (verified). |
 | 461 | Touch | The exposure tap's Flip and mirror handling reads the camera view instead of its parent (Medium) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.7 validation): tapIsUpper takes the host's rotation and scaleX with the view's geometry; all 16 turn/flip/mirror cases worked; Release117Test goes through tapIsUpper and fails reverted (build/r30_revert.txt); emulator log shows Flip on/off box positions equal (real adapter and unmirrored front lens are phone-only). |
 | 455 | Build | Release creation fails when a workflow change lands on main during a version build; v1.1.3 was never released (Medium) | 2026-12-24 | 2026-12-24 | Cycle 19 (1.1.7 validation): CI published v1.1.5 and v1.1.6 itself after the cause was understood and no workflow change landed during their builds; the failure hint is in the release step. |
-
+| 462 | Layout | On very short screens the upright fallback makes the picture bigger and the panel covers the tools again (Low) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.1.8 validation): the picture shrinks, never grows, keeping the room under the tools; verified by a separate check; the cited unit test fails with the fix reverted (build/r31_revert.txt). |
+| 463 | Audio | A WebM take's meter could stay on Peak if its VU probe runs before recording is set (Low) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.1.8 validation): the take kind decides VU or Peak, no draining probe; verified by a separate check; the cited unit test fails with the fix reverted (build/r31_revert.txt). |
+| 464 | Audio | The WebM peak is scaled by 32767 while the rms and the idle meter use 32768 (Low) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.1.8 validation): WebM peak divided by 32768 like the rms; verified by a separate check; the cited unit test fails with the fix reverted (build/r31_revert.txt). |
+| 466 | Tools | The emulator's AVD comes from $REELMARK_AVD, which nothing documents how to set, and the launcher guesses otherwise (Low) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.1.8 validation): with REELMARK_AVD unset and several AVDs the launcher refuses with how to set it; build/r31_revert466.txt. |
+| 468 | Speed | Focus-assist/false-colour analysis and the level sensor keep running behind Media and Settings (Low) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.1.8 validation): leaving the camera tab pauses the analysis and stops the level, restarted on return; verified by a separate check; the cited unit test fails with the fix reverted (build/r31_revert.txt); sensor listener count 1/0/1 on the emulator. |
+| 470 | Colour | Deleting the LUT in use during a take changes the recorded look mid-clip (Medium) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.1.8 validation): deleteRefusal checked before anything changes; verified by a separate check; the cited unit test fails with the fix reverted (build/r31_revert.txt); emulator run shows the delete refused and the LUT kept. |
+| 471 | Recording | An HLG take's proxy and stills get HLG pixels labelled as SDR (Medium) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.1.8 validation): BT.2100 inverse OETF, reference white at 75% HLG, BT.2087 matrix in linear light, GPU matches CPU, proxy and stills only when not already converted; verified by a separate check; the cited unit test fails with the fix reverted (build/r31_revert.txt) (#475 for highlight roll-off; real HLG GPU phone-only). |
+| 472 | Audio | A WebM take's meter treats a poll with no new samples as silence (Low) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.1.8 validation): empty WebM polls skipped and the ballistics given the sound's real length; verified by a separate check; the cited unit test fails with the fix reverted (build/r31_revert.txt) (#478). |

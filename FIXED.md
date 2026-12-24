@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(73).md](ISSUES(73).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(79).md](ISSUES(79).md); the rules for
 both lists are there.
 
 
@@ -421,3 +421,4 @@ both lists are there.
 | 483 | Overlay | With the mirror the level's bubble flips sides, and with Flip the tilt bar flips up-down (Low) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.2.1 validation): bubble from world-up along the person's horizontal, mapped through the box's Flip/mirror; tilt bar along the person's down; verified by a separate check; the cited unit tests fail with the fix reverted (build/r34_revert.txt) (front lens phone-only). |
 | 484 | Layout | The landscape info column runs off the bottom on short windows (Low) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.2.1 validation): rows shrink to fit the column; verified by a separate check; the cited unit tests fail with the fix reverted (build/r34_revert.txt). |
 | 485 | Layout | The frame-rate panel's bitrate note clips on phones, and the 'Controls shown' toast sits on the picture sideways (Low) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.2.1 validation): chip text fits with room to spare, toasts placed in the side column or strip; verified by a separate check; the cited unit tests fail with the fix reverted (build/r34_revert.txt) (#486, #487). |
+

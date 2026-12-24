@@ -19,7 +19,7 @@ logic of a well-known cinema camera app, with its own name, icon, look and wordi
 > emulator (Android 15, 4K and 1080p screens, a back camera and a three-lens front camera) and on a
 > real phone through `tools/phone-test.sh` (see [docs/PHONE-TESTING.md](docs/PHONE-TESTING.md); each
 > run's files are kept locally, and its results are summarised in the issue list and CHANGELOG.md).
-> What is still open, and what only a phone can show, is in [ISSUES(73).md](ISSUES(73).md).
+> What is still open, and what only a phone can show, is in [ISSUES(79).md](ISSUES(79).md).
 
 ## Download
 

@@ -11,10 +11,10 @@ themselves; a separate review or the person checks the proof and moves it.
 
 | | Count |
 |---|---|
-| Open | 7 |
+| Open | 13 |
 | Fixed in part | 2 |
 | Fixed, not yet verified by a separate check | 64 |
-| Total here | 73 |
+| Total here | 79 |
 
 Review cycle 1 (2026-12-22, four medium-depth reviews of Reelmark's own code, its engine changes, tools and build; see [REVIEW.md](REVIEW.md)) added #27-#74: 4 High, 19 Medium, 25 Low.
 
@@ -213,6 +213,8 @@ Review cycle 20 (1.2.0 validation) (2026-12-24) verified 4 fixes (moved to FIXED
 
 Review cycle 20 (1.2.1 validation) (2026-12-24) verified 7 fixes (moved to FIXED.md), found 0 fixed only in part, and added #486-#487: 0 High, 0 Medium, 2 Low.
 
+Review cycle 20 (phone orientation test) (2026-12-24) verified 0 fixes (moved to FIXED.md), found 0 fixed only in part, and added #488-#493: 0 High, 5 Medium, 1 Low.
+
 ## Work list
 
 | # | Area | Finding | Status |
@@ -290,6 +292,12 @@ Review cycle 20 (1.2.1 validation) (2026-12-24) verified 7 fixes (moved to FIXED
 | 478 | Docs | Two stale comments after 1.1.8 (Low). Found 2026-12-24, review cycle 20 (1.1.8 validation). | Open |
 | 486 | Layout | In the strip layout a two-line toast can run onto the picture (Low). Found 2026-12-24, review cycle 20 (1.2.1 validation). | Open |
 | 487 | Layout | In the column layout a toast lies over an open panel's top chips (Low). Found 2026-12-24, review cycle 20 (1.2.1 validation). | Open |
+| 488 | Layout | The rotate button locked upright behaves differently from system auto-rotate off, and snaps at about 45 degrees (Medium). Found 2026-12-24, review cycle 20 (phone orientation test). | Open |
+| 489 | Layout | With the screen locked upright and the phone sideways, a round button covers the Photo tab (Medium). Found 2026-12-24, review cycle 20 (phone orientation test). | Open |
+| 490 | Layout | Screen locked upright with the phone sideways wastes most of the screen (Medium). Found 2026-12-24, review cycle 20 (phone orientation test). | Open |
+| 491 | Layout | Screen locked sideways with the phone held upright: the left-column readouts become tiny unreadable vertical text (Medium). Found 2026-12-24, review cycle 20 (phone orientation test). | Open |
+| 492 | Layout | The upright screen's readout labels sit on the picture with no backing and the storage card covers the picture (Medium). Found 2026-12-24, review cycle 20 (phone orientation test). | Open |
+| 493 | Layout | Upright Photo mode leaves the bottom third of the screen empty (Low). Found 2026-12-24, review cycle 20 (phone orientation test). | Open |
 
 ## Reference folder
 
@@ -875,3 +883,59 @@ Run 3 tested 0.5.0 on the test phone (docs/phone-runs/2026-12-23-phone-run3, git
 `CineActivity.kt landscape toast placement`: The toast is placed at tcBottom + 8 dp, where an open panel starts (tcBottom + 6 dp).
 
 **Fix:** Place toasts below the panel, or above the timecode, while a panel is open. **Test:** Sheet with a panel open and a toast shown.
+
+## Review cycle 20 (phone orientation test) findings in full
+
+### - [ ] 488. The rotate button locked upright behaves differently from system auto-rotate off, and snaps at about 45 degrees (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 20 (phone orientation test)
+
+`CineActivity.kt layouts; GlyphTurn; ClipShape`: Test phone 2026-12-24 (phone-results/orient-20261224-204052 (local, not in the repo), step 13-14 vs 6-7): with system auto-rotate off and the phone sideways the clip turns 16:9 and the band layout is used; with Reelmark's rotate button locked upright (auto-rotate on) the tall full preview stays, with turned readouts and the storage card over the picture. The person noted the UI snaps at about 45 degrees and goes back while turning in that mode.
+
+**Fix:** One behaviour for 'screen stays upright' whatever keeps it there (system setting or the rotate button): the same clip-shape rule, layout and label turn; find and remove the 45-degree snap (hysteresis or a relayout racing the turn). **Test:** Unit test that both lock sources give the same clip shape and layout; emulator: rotate_to 0 with auto-rotate on, slow turn in 5-degree steps: no relayout/snap before the turn point, same screen as auto-rotate off.
+
+### - [ ] 489. With the screen locked upright and the phone sideways, a round button covers the Photo tab (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 20 (phone orientation test)
+
+`CineActivity.kt upright layout (turned labels)`: Test phone 2026-12-24 (phone-results/orient-20261224-204052 (local, not in the repo), step 6, 7, 15, 21, 22): a round button (rotate/lock) sits on top of the Photo tab at the bottom left.
+
+**Fix:** Place it in its own slot (top bar next to the timecode, as in the other layouts). **Test:** Sheets of the locked-upright sideways screen in video and photo: nothing on the tab bar.
+
+### - [ ] 490. Screen locked upright with the phone sideways wastes most of the screen (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 20 (phone orientation test)
+
+`CineActivity.kt upright layout with a horizontal clip and turned labels`: Test phone 2026-12-24 (phone-results/orient-20261224-204052 (local, not in the repo), step 6, 7, 21, 22): the 16:9 picture is a small band with large empty areas above it and around the storage card; the turned readouts are cramped.
+
+**Fix:** Use the space: a larger picture (the full width, and the readouts/tools arranged in the freed height in the person's orientation), storage as a small chip. **Test:** Sheets: no empty band taller than ~10% of the screen; picture area at least as large as in the upright 16:9 layout before.
+
+### - [ ] 491. Screen locked sideways with the phone held upright: the left-column readouts become tiny unreadable vertical text (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 20 (phone orientation test)
+
+`CineActivity.kt landscape column with turned labels`: Test phone 2026-12-24 (phone-results/orient-20261224-204052 (local, not in the repo), step 10): with the rotate button locked sideways and the phone upright, the readouts in the narrow left column turn 90 degrees and shrink until unreadable.
+
+**Fix:** When labels turn by 90 in the landscape column, lay the readouts out for the turned direction (a stacked single column at full size, or move them to the wider strip). **Test:** Sheet: rotate_to 1 with the phone upright, readouts at normal size and readable.
+
+### - [ ] 492. The upright screen's readout labels sit on the picture with no backing and the storage card covers the picture (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 20 (phone orientation test)
+
+`CineActivity.kt upright layout; ui/Hud.kt`: Test phone 2026-12-24 (phone-results/orient-20261224-204052 (local, not in the repo), step 1, 4, 5, 8, 16, 17, 20): LENS/FPS/SHUTTER labels vanish on a bright wall, and the storage card and round buttons lie over the picture, the same problem 1.2.0 fixed sideways.
+
+**Fix:** Give the upright screen the same treatment: readouts in a strip outside the picture (or on a dark backing in fill), storage as a small chip outside the picture, buttons in a bar. **Test:** Sheets of the upright screen in every layout and both modes: no text on the bare picture, nothing over it in fit/bars.
+
+### - [ ] 493. Upright Photo mode leaves the bottom third of the screen empty (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 20 (phone orientation test)
+
+`CineActivity.kt upright layout (photo)`: Test phone 2026-12-24 (phone-results/orient-20261224-204052 (local, not in the repo), step 17, 20): under the shutter the screen is empty; the picture could be larger or the controls spread.
+
+**Fix:** Grow the picture or spread the controls so no large empty area remains. **Test:** Sheet of upright Photo: no empty band taller than ~10%.

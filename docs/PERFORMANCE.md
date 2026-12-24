@@ -3,6 +3,46 @@
 Measured on the Android emulator "Blackmagic" (Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
 RAM), debug build, back camera unless noted.
 
+## 1.1.0 (2026-12-24): the feature requests #297-#302
+
+Same emulator, debug build, a fresh cold boot and one warm-up take (`build/r18_coldstart.py`, the
+self-test on both LUT paths, `tools/phototest.py` twice):
+
+| | 1.0.0 | 1.1.0 |
+|---|---|---|
+| Launch, debug build (5 cold starts) | 861, 776, 694, 692, 650 ms (median 694) | 543, 591, 548, 577, 619 ms (median 577) |
+| Camera ready, the same starts | 611-877 ms (median 691) | 538-632 ms (median 544) |
+| Record start, press to first frame (self-test, 3D and tiled LUT paths) | 196, 99 ms (recording started 125, 81) | 76, 151 ms (recording started 39, 116); an earlier run of the same build 93, 76 |
+| Photo, press to capture / to the picture (2 presses, JPEG) | 405, 419 / 608, 609 ms (0.5.3) | 406, 426 / 600, 614 ms |
+
+What 1.1.0 adds to these paths: nothing at start beyond reading three more settings. The engine's
+preview copy (`getBitmap` on the UI thread) now runs only for the histogram and zebra; focus assist
+and false colour have their own copy on a background thread (below). A take with a fractional rate,
+a VP9 take or track mode adds work only while recording. The launch and camera-ready numbers are
+better than 1.0.0's, but within this emulator's spread; record start and shutter lag are unchanged.
+
+**Focus assist and false colour (#298, #65)**, `build/r22_peakperf.py`: gfxinfo over 10 s of
+preview, twice each, the same launch with only the tool changed:
+
+| Tool on | Frames | Janky | Frame time p50 / p90 / p95 | Copy + analysis (background thread) |
+|---|---|---|---|---|
+| None | 490, 473 | 22.9, 27.3 % | 19 / 31 / 32, 18 / 30 / 32 ms | - |
+| Focus assist, Reelmark's (1.1.0) | 493, 466 | 22.3, 29.6 % | 17 / 27 / 32, 17 / 19 / 21 ms | 7.5, 4.5 ms per copy (480x270, every 120 ms) |
+| Focus assist, the engine's (before 1.1.0) | 429, 507 | 34.3, 16.8 % | 26 / 34 / 38, 25 / 34 / 38 ms | (on the engine's preview path) |
+| False colour (its copy now off the UI thread) | 477, 489 | 26.2, 23.5 % | 17 / 21 / 23, 24 / 32 / 34 ms | 5.2, 24.9 ms per copy (192x108, every 150 ms) |
+
+The emulator's janky share moves by 10 points between identical runs, so the frame times are the
+better guide: with Reelmark's focus assist the median frame stays at the no-tool level (17-19 ms),
+while the engine's took 25-26 ms. The analysis copy is timed in debug builds ('analysis (focus
+assist): N ms average over 50 copies, off the UI thread', tag Reelmark). The test phone's numbers
+come from its own run.
+
+**Fractional rates (#299)**, `build/r22_takes.py`: the emulator's camera gives 30 fps at 30, so
+the 29.97 clip had 238 frames, every one 33.367 ms apart (1001/30000 s). At 24 it gives only 16 fps
+(a whole-rate 24 clip had 62.5 ms steps). There the 23.976 clip keeps its frames on the
+1001/24000 s grid, 41.7 or 83.4 ms apart, and its length matches real time (7.908 s for a 7.9 s
+take). A phone that gives 24 fps steps by 41.708 ms throughout.
+
 ## 1.0.0 (2026-12-23): the fix round after review cycle 15
 
 Same emulator, debug build, a fresh cold boot (`build/r18_coldstart.py`, then the self-test):

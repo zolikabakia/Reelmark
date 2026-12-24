@@ -35,15 +35,20 @@ import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-/** The Media tab: Reelmark's clips (Movies/Reelmark), newest first, as a grid of thumbnails.
- *  Header: sidebar toggle, title, import, select and sort. In select mode: share and delete.
+/** The Media tab: Reelmark's clips (Movies/Reelmark) and photos (Pictures/Reelmark, 1.1.0, #302),
+ *  newest first, as a grid of thumbnails. Header: sidebar toggle, title, import, select and sort.
+ *  In select mode: share and delete. A photo is one shot (MediaItems): its RAW + JPEG pair is one
+ *  tile, opened, shared and deleted together.
  */
 internal class MediaScreen(private val a: CineActivity) {
+    /** One tile: a clip, or a photo shot ([photo]) with all its files ([uris]) and what they hold
+     *  ([label]); [id] is unique across both (MediaItems.photoKey). */
     class Clip(val id: Long, val uri: Uri, val name: String, val durationMs: Long, val added: Long,
-               val size: Long, val w: Int, val h: Int)
+               val size: Long, val w: Int, val h: Int, val photo: Boolean = false, val uris: List<Uri> = listOf(uri),
+               val label: String = "", val mime: String = "video/*")
 
     private val header = Header(a)
-    private val grid = GridView(a).apply { contentDescription = "Clips" }   // named for TalkBack (#250)
+    private val grid = GridView(a).apply { contentDescription = "Clips and photos" }   // named for TalkBack (#250)
     private val sidebar = Sidebar(a)
     private val frame = Frame(a)
     private val all = ArrayList<Clip>()
@@ -52,6 +57,8 @@ internal class MediaScreen(private val a: CineActivity) {
     private var selecting = false
     private var sidebarOpen = false
     private var goodOnly = false
+    /** All, clips or photos (#302). */
+    private var filter = MediaItems.Filter.ALL
     private var landscape = false
     private var sort = 0   // 0 newest, 1 oldest, 2 name
     private val thumbs = object : LruCache<Long, Bitmap>(24 * 1024 * 1024) {
@@ -100,6 +107,7 @@ internal class MediaScreen(private val a: CineActivity) {
     fun reload() {
         IO.execute {
             val list = query(a.contentResolver)
+            val photos = queryPhotos(a.contentResolver)   // beside the clips (#302)
             if (list != null && !pruned) {
                 // once per run: notes of clips deleted outside the app go (#89); the last clip
                 // is kept, it may have been saved while this query ran
@@ -111,17 +119,19 @@ internal class MediaScreen(private val a: CineActivity) {
             a.ui.post {
                 all.clear()
                 list?.let { all.addAll(it) }
+                all.addAll(photos)
+                Log.i(TAG, "media: ${list?.size ?: 0} clips, ${photos.size} photos (${photos.sumOf { it.uris.size }} files)")
                 failed.clear()   // a fresh list: thumbnails that failed before get one more try
                 applyFilter()
             }
         }
     }
 
-    private fun isGood(c: Clip) = ClipNotes.isGood(c.uri.toString())   // in memory: no JSON parsing per draw (#40)
+    private fun isGood(c: Clip) = !c.photo && ClipNotes.isGood(c.uri.toString())   // in memory: no JSON parsing per draw (#40)
 
     private fun applyFilter() {
         shown.clear()
-        all.filterTo(shown) { !goodOnly || isGood(it) }
+        all.filterTo(shown) { MediaItems.shows(filter, goodOnly, it.photo, isGood(it)) }
         when (sort) {
             1 -> shown.sortBy { it.added }
             2 -> shown.sortWith { x, y -> x.name.compareTo(y.name, ignoreCase = true) }
@@ -146,11 +156,11 @@ internal class MediaScreen(private val a: CineActivity) {
             refreshViews()
             return
         }
-        val i = Intent(Intent.ACTION_VIEW).setDataAndType(c.uri, "video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val i = Intent(Intent.ACTION_VIEW).setDataAndType(c.uri, c.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         try {
             a.startActivity(i)
         } catch (_: Exception) {
-            a.showToast("No video player found")
+            a.showToast(if (c.photo) "No app found to show this picture" else "No video player found")
         }
     }
 
@@ -159,22 +169,32 @@ internal class MediaScreen(private val a: CineActivity) {
     private fun share() {
         val s = selectedClips()
         if (s.isEmpty()) return
-        val i = if (s.size == 1) {
-            Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, s[0].uri)
+        // every file of a photo shot goes with it: the RAW and its JPEG (#302)
+        val uris = s.flatMapTo(ArrayList()) { it.uris }
+        val i = if (uris.size == 1) {
+            Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
         } else {
-            Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, s.mapTo(ArrayList()) { it.uri })
+            Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
         }
-        i.type = "video/*"
+        i.type = MediaItems.shareType(s.count { it.photo }, s.count { !it.photo })
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        a.startActivity(Intent.createChooser(i, "Share clips"))
+        a.startActivity(Intent.createChooser(i, if (s.all { it.photo }) "Share photos" else "Share"))
     }
 
     private fun delete() {
         val s = selectedClips()
         if (s.isEmpty()) return
+        val photos = s.count { it.photo }
+        val what = when {
+            photos == 0 -> if (s.size == 1) "this clip" else "${s.size} clips"
+            photos == s.size -> if (s.size == 1) "this photo" else "${s.size} photos"
+            else -> "${s.size} items"
+        }
         AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle(if (s.size == 1) "Delete this clip?" else "Delete ${s.size} clips?")
-                .setMessage(if (s.size == 1) "Its proxy copy is deleted too." else "Their proxy copies are deleted too.")   // #239
+                .setTitle("Delete $what?")
+                .setMessage(listOfNotNull(
+                        if (photos < s.size) "A clip's proxy copy is deleted too." else null,   // #239
+                        if (photos > 0) "A photo's files go together (a RAW and its JPEG)." else null).joinToString(" "))   // #302
                 .setPositiveButton("Delete") { _, _ -> doDelete(s) }
                 .setNegativeButton("Cancel", null).show()
     }
@@ -189,13 +209,31 @@ internal class MediaScreen(private val a: CineActivity) {
             val needAsk = ArrayList<Uri>()
             val gone = ArrayList<String>()
             for (c in s) {
-                try {
-                    if (a.contentResolver.delete(c.uri, null, null) > 0)
-                        gone.add(c.uri.toString())
-                } catch (_: RecoverableSecurityException) {
-                    needAsk.add(c.uri)
-                } catch (e: Exception) {
-                    Log.w(TAG, "delete failed", e)
+                // every file of the item: a clip, or all of a photo's (#302)
+                for (u in c.uris) {
+                    try {
+                        if (a.contentResolver.delete(u, null, null) > 0)
+                            gone.add(u.toString())
+                    } catch (_: RecoverableSecurityException) {
+                        needAsk.add(u)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "delete failed", e)
+                    }
+                }
+                if (c.photo) {
+                    Log.i(TAG, "deleted the photo ${c.name}: ${c.uris.size} file(s) (#302)")
+                    continue
+                }
+                // and its track mode files (#297)
+                for (tu in trackFilesOf(a.contentResolver, c.name)) {
+                    try {
+                        a.contentResolver.delete(tu, null, null)
+                    } catch (_: RecoverableSecurityException) {
+                        needAsk.add(tu)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "track file delete failed", e)
+                    }
+                    Log.i(TAG, "deleted ${c.name}'s track file $tu (#297)")
                 }
                 // and its proxy, which Media never shows (#239)
                 for (pu in proxiesOf(a.contentResolver, c.name)) {
@@ -332,7 +370,9 @@ internal class MediaScreen(private val a: CineActivity) {
             val t = when {
                 selecting -> "${selected.size} selected"
                 goodOnly -> "Good takes"
-                else -> "All clips"
+                filter == MediaItems.Filter.CLIPS -> "Clips"
+                filter == MediaItems.Filter.PHOTOS -> "Photos"
+                else -> "All"
             }
             c.drawText(t, h, h / 2 + Theme.dp(7f), title)
             var x = w - h / 2
@@ -414,7 +454,7 @@ internal class MediaScreen(private val a: CineActivity) {
                 }
             }
             override fun label(i: Int) = when {
-                i == 0 -> if (sidebarOpen) "Hide clip lists" else "Clip lists"
+                i == 0 -> if (sidebarOpen) "Hide the lists" else "Lists: all, clips, photos, good takes"
                 selecting -> arrayOf("Share selected clips", "Delete selected clips", "Done selecting")[i - 1]
                 else -> arrayOf("Import a clip", "Select clips", "Sort: " + sortName())[i - 1]
             }
@@ -444,14 +484,12 @@ internal class MediaScreen(private val a: CineActivity) {
             val d = Theme.dp(1f)
             c.drawRect(0f, 0f, w, height.toFloat(), bg)
             c.drawText((Build.MANUFACTURER + " " + Build.MODEL).trim(), 20 * d, 34 * d, dev)
-            val names = arrayOf("All clips", "Good takes")
-            val counts = intArrayOf(all.size, all.count { isGood(it) })
-            for (i in 0..1) {
+            for (i in 0 until LISTS) {
                 val top = 52 * d + i * 64 * d
-                if ((i == 1) == goodOnly)
+                if (listSelected(i))
                     c.drawRoundRect(12 * d, top, w - 12 * d, top + 58 * d, 10 * d, 10 * d, sel)
-                c.drawText(names[i], 24 * d, top + 26 * d, item)
-                c.drawText(counts[i].toString() + if (counts[i] == 1) " clip" else " clips", 24 * d, top + 46 * d, cnt)
+                c.drawText(listName(i), 24 * d, top + 26 * d, item)
+                c.drawText(listCount(i), 24 * d, top + 46 * d, cnt)
             }
         }
 
@@ -463,10 +501,27 @@ internal class MediaScreen(private val a: CineActivity) {
             return true
         }
 
-        /** List [i] chosen (0 all clips, 1 good takes; anything else just closes the sidebar). */
+        /** The lists (#302): all, clips, photos, then the good takes. */
+        private fun listName(i: Int) = if (i < 3) MediaItems.Filter.entries[i].title else "Good takes"
+
+        private fun listSelected(i: Int) = if (i == 3) goodOnly else !goodOnly && filter.ordinal == i
+
+        private fun listCount(i: Int): String {
+            val photos = all.count { it.photo }
+            val clips = all.size - photos
+            return when (i) {
+                0 -> "$clips " + (if (clips == 1) "clip" else "clips") + ", $photos " + (if (photos == 1) "photo" else "photos")
+                1 -> "$clips " + if (clips == 1) "clip" else "clips"
+                2 -> "$photos " + if (photos == 1) "photo" else "photos"
+                else -> all.count { isGood(it) }.let { "$it " + if (it == 1) "clip" else "clips" }
+            }
+        }
+
+        /** List [i] chosen (0 all, 1 clips, 2 photos, 3 good takes; anything else just closes the sidebar). */
         private fun choose(i: Int) {
-            if (i == 0 || i == 1) {
-                goodOnly = i == 1
+            if (i in 0 until LISTS) {
+                goodOnly = i == 3
+                if (i < 3) filter = MediaItems.Filter.entries[i]
                 applyFilter()
             }
             sidebarOpen = false
@@ -474,19 +529,16 @@ internal class MediaScreen(private val a: CineActivity) {
             header.changedNodes()
         }
 
-        // TalkBack: the two clip lists with their counts, the one shown selected (#250)
+        // TalkBack: the lists with their counts, the one shown selected (#250, #302)
         private val nodes = ItemNodes(this, object : ItemNodes.Items {
-            override fun count() = 2
+            override fun count() = LISTS
             override fun bounds(i: Int, out: Rect) {
                 val d = Theme.dp(1f)
                 val top = 52 * d + i * 64 * d
                 out.set((12 * d).toInt(), top.toInt(), (width - 12 * d).toInt(), (top + 58 * d).toInt())
             }
-            override fun label(i: Int): String {
-                val n = if (i == 0) all.size else all.count { isGood(it) }
-                return (if (i == 0) "All clips, " else "Good takes, ") + n + if (n == 1) " clip" else " clips"
-            }
-            override fun selected(i: Int) = (i == 1) == goodOnly
+            override fun label(i: Int): String = listName(i) + ", " + listCount(i)
+            override fun selected(i: Int) = listSelected(i)
             override fun click(i: Int) = choose(i)
         })
 
@@ -577,7 +629,8 @@ internal class MediaScreen(private val a: CineActivity) {
                 r.set(0f, 0f, w, th)
                 c.drawBitmap(b, src, r, bmp)
             }
-            val d = fmtDur(clip.durationMs)
+            // a photo's badge says what it holds ("RAW + JPEG"); a clip's, its length (#302)
+            val d = if (clip.photo) clip.label else fmtDur(clip.durationMs)
             val dw = dur.measureText(d) + Theme.dp(10f)
             r.set(w - dw - Theme.dp(6f), th - Theme.dp(24f), w - Theme.dp(6f), th - Theme.dp(6f))
             c.drawRoundRect(r, Theme.dp(4f), Theme.dp(4f), durBg)
@@ -585,9 +638,9 @@ internal class MediaScreen(private val a: CineActivity) {
             var n = clip.name
             while (name.measureText(n) > w - Theme.dp(34f) && n.length > 4) n = n.dropLast(1)
             c.drawText(n, Theme.dp(8f), th + Theme.dp(20f), name)
-            val s = SlateScreen.clipInfo(clip.uri.toString())
-            var m = (if (clip.h > 0) "${clip.h}p  " else "") + String.format(Locale.US, "%.1f MB", clip.size / 1e6) +
-                    (if (s != null) "  " + SlateScreen.describeClip(s) else "")
+            val s = if (clip.photo) null else SlateScreen.clipInfo(clip.uri.toString())
+            var m = (if (clip.photo && clip.w > 0) "${clip.w}x${clip.h}  " else if (clip.h > 0) "${clip.h}p  " else "") +
+                    String.format(Locale.US, "%.1f MB", clip.size / 1e6) + (if (s != null) "  " + SlateScreen.describeClip(s) else "")
             while (meta.measureText(m) > w - Theme.dp(12f) && m.length > 4) m = m.dropLast(1)
             c.drawText(m, Theme.dp(8f), th + Theme.dp(40f), meta)
             // the take's colour on a line of its own, so it isn't cut off: what the clip and the
@@ -600,8 +653,8 @@ internal class MediaScreen(private val a: CineActivity) {
             if (s != null && s.optBoolean("good"))
                 c.drawText("★", w - Theme.dp(22f), th + Theme.dp(21f), star)
             // what TalkBack reads for the tile (#250): name, length, slate, good take, selected
-            val desc = tileDescription(clip.name, d, if (s != null) SlateScreen.describeClip(s) else "", s?.optBoolean("good") == true,
-                    if (selecting) clip.id in selected else null)
+            val desc = tileDescription(clip.name, if (clip.photo) "photo, " + clip.label else d,
+                    if (s != null) SlateScreen.describeClip(s) else "", s?.optBoolean("good") == true, if (selecting) clip.id in selected else null)
             if (contentDescription != desc) contentDescription = desc
             if (selecting) {
                 val on = clip.id in selected
@@ -617,10 +670,41 @@ internal class MediaScreen(private val a: CineActivity) {
         }
     }
 
+    /** Debug test hook (media_delete_photo, #302): the newest photo shot is deleted, every file of
+     *  it, without the dialog. */
+    fun deleteNewestPhotoForTest() {
+        IO.execute {
+            val p = queryPhotos(a.contentResolver).maxByOrNull { it.added } ?: return@execute
+            a.ui.post {
+                Log.i(TAG, "test: deleting the newest photo ${p.name} (${p.label}): ${p.uris.size} file(s) (#302)")
+                doDelete(listOf(p))
+            }
+        }
+    }
+
+    /** Debug test hook (media_delete_clip, #297): the newest clip is deleted without the dialog, its
+     *  proxy and track mode files with it. */
+    fun deleteNewestClipForTest(tries: Int = 20) {
+        val c = all.filter { !it.photo }.maxByOrNull { it.added }
+        if (c == null) {   // the list loads in the background: wait for it
+            if (tries > 0) a.ui.postDelayed({ deleteNewestClipForTest(tries - 1) }, 500)
+            return
+        }
+        Log.i(TAG, "test: deleting the newest clip ${c.name} (#297)")
+        doDelete(listOf(c))
+    }
+
+    /** Debug test hook (media_filter): the list shown (all, clips, photos). */
+    fun showForTest(f: MediaItems.Filter) {
+        filter = f
+        goodOnly = false
+        applyFilter()
+    }
+
     /** Tiles on screen now (self-test). */
     fun tilesShown() = grid.childCount
 
-    /** Clips in the list (self-test). */
+    /** Items in the list, clips and photos (self-test). */
     fun clipCount() = shown.size
 
     /** Redraws every tile (self-test: redraws must not ask for thumbnails again). */
@@ -676,6 +760,34 @@ internal class MediaScreen(private val a: CineActivity) {
         /** The header's sidebar toggle, as opposed to an action slot (#250). */
         private const val SIDEBAR = -1
 
+        /** The sidebar's lists: all, clips, photos, good takes (#302). */
+        private const val LISTS = 4
+
+        /** Reelmark's photos (Pictures/Reelmark), one item per shot (#302); empty when the query fails. */
+        fun queryPhotos(cr: ContentResolver): List<Clip> {
+            val base = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val cols = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.MIME_TYPE,
+                    MediaStore.Images.Media.DATE_ADDED, MediaStore.Images.Media.SIZE, MediaStore.Images.Media.WIDTH, MediaStore.Images.Media.HEIGHT)
+            val where = MediaStore.Images.Media.RELATIVE_PATH + " LIKE ?"
+            val args = arrayOf(Environment.DIRECTORY_PICTURES + "/" + app.reelmark.camera.rec.StillWriter.FOLDER + "/%")
+            val files = ArrayList<MediaItems.PhotoFile>()
+            try {
+                cr.query(base, cols, where, args, null)?.use { c ->
+                    while (c.moveToNext())
+                        files.add(MediaItems.PhotoFile(c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: "image/*", c.getLong(3),
+                                c.getLong(4), c.getInt(5), c.getInt(6)))
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "photo query failed", e)
+                return emptyList()
+            }
+            return MediaItems.group(files).map { s ->
+                val m = s.main
+                Clip(MediaItems.photoKey(m.id), ContentUris.withAppendedId(base, m.id), s.base, 0, s.added, s.size, m.w, m.h,
+                        photo = true, uris = s.files.map { ContentUris.withAppendedId(base, it.id) }, label = s.label, mime = m.mime)
+            }
+        }
+
         fun handles(requestCode: Int) = requestCode == REQ_IMPORT || requestCode == REQ_DELETE
 
         /** Reelmark's clips, newest first; null when the query failed (a failed query must not
@@ -703,6 +815,25 @@ internal class MediaScreen(private val a: CineActivity) {
                 Log.w(TAG, "query failed", e)
             }
             return null
+        }
+
+        /** [clipName]'s track mode files in Documents/Reelmark (#297). */
+        private fun trackFilesOf(cr: ContentResolver, clipName: String): List<Uri> {
+            if (clipName.isEmpty()) return emptyList()
+            val base = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val stem = clipName.substringBeforeLast('.', clipName)
+            val where = MediaStore.Files.FileColumns.RELATIVE_PATH + " LIKE ? AND (" + MediaStore.Files.FileColumns.DISPLAY_NAME + " = ? OR " +
+                    MediaStore.Files.FileColumns.DISPLAY_NAME + " = ?)"
+            val args = arrayOf(Environment.DIRECTORY_DOCUMENTS + "/" + MotionTrack.FOLDER + "%", stem + "_track.csv", stem + "_lens.json")
+            val out = ArrayList<Uri>()
+            try {
+                cr.query(base, arrayOf(MediaStore.Files.FileColumns._ID), where, args, null)?.use { c ->
+                    while (c.moveToNext()) out.add(ContentUris.withAppendedId(base, c.getLong(0)))
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "track file query failed", e)
+            }
+            return out
         }
 
         /** The MediaStore entries of [clipName]'s proxy in Movies/Reelmark/Proxy (#239). */

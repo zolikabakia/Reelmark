@@ -149,6 +149,13 @@ internal class SelfTest(private val a: CineActivity, private val path: String) {
                                         .put("codec_recorded", a.recorder.lastStartedSpec?.let { (it.chosen ?: it.codec).key } ?: "")
                                         .put("direct", a.recorder.lastStartedSpec?.direct == true)
                                         .put("capture_fps", a.recorder.lastStartedSpec?.let { if (it.captureRate > 0) it.captureRate else it.fps.toDouble() } ?: 0.0)
+                                        // 1.1.0: the rate as recorded (#299) and the colour profile (#301)
+                                        .put("rate", a.recorder.lastStartedSpec?.let { TakeKind.rateLabel(it.fps, it.fractional) } ?: "")
+                                        .put("colour_profile", Prefs.str(Prefs.COLOUR_PROFILE))
+                                        .put("log_strength", a.colour.plan.strength.key)
+                                        // track mode (1.1.0, #297): poses written, and the files' base name
+                                        .put("track_rows", a.lastTrackRows)
+                                        .put("track_name", a.lastTrackName)
                                         // 1.0.0 (#357): what the lens lists, so phone-test can tell "can't" from "didn't"
                                         .put("lens_high_speed", org.json.JSONArray(a.currentLens?.caps?.highSpeedFps().orEmpty()))
                                         .put("lens_hlg10", a.currentLens?.caps?.hlg10 == true)
@@ -476,7 +483,7 @@ internal class SelfTest(private val a: CineActivity, private val path: String) {
             later(800) {
                 val after = m.thumbnailLoads
                 val ok = clips > 0 && first in 1..tiles && after == first
-                add("media", ok, "$clips clips, $tiles tiles shown, $first thumbnail loads on open, $after after 5 redraws")
+                add("media", ok, "$clips items (clips and photos, #302), $tiles tiles shown, $first thumbnail loads on open, $after after 5 redraws")
                 // the Settings rows work out their labels once per refresh, not per redraw (#91)
                 a.showTab(CineActivity.TAB_SETTINGS)
                 later(1200) {

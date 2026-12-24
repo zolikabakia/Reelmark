@@ -25,6 +25,7 @@ import app.reelmark.camera.rec.ClipRecorder
 import app.reelmark.camera.rec.Formats
 import app.reelmark.camera.rec.JxlNative
 import app.reelmark.camera.ui.Icons
+import app.reelmark.camera.ui.PeakFilterLevels
 import org.json.JSONObject
 
 /** The Settings tab: one scrolling list in sections. A row with a value opens a page of choices;
@@ -123,7 +124,12 @@ internal class SettingsScreen(private val a: CineActivity) {
         action("RECORDING", "Key-frame interval: chosen by Android") { info("Key-frame interval", Formats.keyFrameNote) }
         choice("RECORDING", "Picture style", Prefs.PICTURE_STYLE, PictureStyle.ALL.map { it.title }.toTypedArray(),
                 PictureStyle.ALL.map { it.key }.toTypedArray())
-        choice("RECORDING", "Colour", Prefs.COLOR, arrayOf("Standard (Rec.709)", "Flat (for grading)"), arrayOf("rec709", "flat"))
+        toggle("RECORDING", "Fractional frame rates (23.976, 29.97, 59.94)", Prefs.FRACTIONAL)   // #299
+        toggle("RECORDING", "Track mode for VFX (the phone's motion and the lens, as files with each clip)", Prefs.TRACK)   // #297
+        // the tone curve in one choice (1.1.0, #301): the camera's own curves, or RM Log at three strengths
+        choice("RECORDING", "Colour profile", Prefs.COLOUR_PROFILE,
+                app.reelmark.camera.colour.ColourProfile.P.entries.map { it.title }.toTypedArray(),
+                app.reelmark.camera.colour.ColourProfile.P.entries.map { it.key }.toTypedArray())
         choice("RECORDING", "When frames drop", Prefs.DROP_ACTION, arrayOf("Show a warning", "Stop recording"), arrayOf("warn", "stop"))
         toggle("RECORDING", "Also record a small proxy copy", Prefs.PROXY)
         // #261: where the GPU can't record 10-bit or HLG, straight from the camera instead
@@ -146,6 +152,10 @@ internal class SettingsScreen(private val a: CineActivity) {
         toggle("SCREEN", "Hide the phone's navigation bar (back then takes two swipes)", Prefs.HIDE_NAV)
         choice("SCREEN", "Accent colour", Prefs.ACCENT_COLOR, Theme.ACCENTS.values.map { it.first }.toTypedArray(),
                 Theme.ACCENTS.keys.toTypedArray())
+        // 1.1.0 (#300): where the picture sits, and the controls' style
+        choice("SCREEN", "Preview layout", Prefs.PREVIEW_LAYOUT, ControlRules.PreviewLayout.entries.map { it.title }.toTypedArray(),
+                ControlRules.PreviewLayout.entries.map { it.key }.toTypedArray())
+        choice("SCREEN", "Style", Prefs.UI_STYLE, arrayOf("Modern", "Retro (compact, monospaced)"), arrayOf("modern", "retro"))
         choice("SCREEN", "Overlay opacity", Prefs.OVERLAY_OPACITY, arrayOf("40%", "55%", "70%", "85%", "100%"),
                 arrayOf("40", "55", "70", "85", "100"))
         choice("SCREEN", "Histogram", Prefs.HISTO_STYLE, arrayOf("Colour", "Brightness", "Outlines"), arrayOf("colour", "luma", "outline"))
@@ -182,6 +192,9 @@ internal class SettingsScreen(private val a: CineActivity) {
                 arrayOf("vu18", "vu20", "ppm18", "ppm20"))
 
         choice("MONITORING", "Focus assist style", Prefs.PEAK_STYLE, arrayOf("Sharp edges glow", "Thick coloured lines"), arrayOf("edges", "lines"))
+        // 1.1.0 (#298): how fine an edge counts as in focus; noise never does
+        choice("MONITORING", "Focus assist sensitivity", Prefs.PEAK_SENS,
+                (PeakFilterLevels.titles).toTypedArray(), (PeakFilterLevels.values).map { it.toString() }.toTypedArray(), intValue = true)
         choice("MONITORING", "Focus assist colour", Prefs.PEAK_COLOR, arrayOf("White", "Black", "Red", "Green", "Blue"),
                 arrayOf("white", "black", "red", "green", "blue"))
         choice("MONITORING", "Guide and frame opacity", Prefs.GUIDE_OPACITY, arrayOf("25%", "50%", "75%", "100%"), arrayOf("25", "50", "75", "100"), intValue = true)
@@ -583,6 +596,16 @@ internal class SettingsScreen(private val a: CineActivity) {
                 a.preview.reopenCamera()
             }
             Prefs.CODEC -> a.codecChanged()   // 8 <-> 10 bits rebuilds the GL surfaces; HLG changes the session
+            Prefs.COLOUR_PROFILE -> {
+                // the profile's parts set together; the camera reopens for its curve (#301)
+                val e = Prefs.edit()
+                for ((k, v) in app.reelmark.camera.colour.ColourProfile.settings(
+                        app.reelmark.camera.colour.ColourProfile.P.of(Prefs.str(Prefs.COLOUR_PROFILE)), Prefs.str(Prefs.COLOUR_MODE), Prefs.str(Prefs.LUT)))
+                    e.putString(k, v)
+                e.apply()
+                a.colour.refresh()
+                a.preview.reopenCamera()
+            }
             Prefs.CLIP_SHAPE -> a.clipShapeChanged()   // the picture and the next clip take the new shape
             Prefs.PICTURE_STYLE -> PictureStyle.of(Prefs.str(Prefs.PICTURE_STYLE))?.let { style ->
                 // the style's parts, set together; the camera reopens for its curve (D)
@@ -594,7 +617,8 @@ internal class SettingsScreen(private val a: CineActivity) {
                 a.applyRequestKeys()
                 if (Prefs.str(Prefs.CODEC) != codecBefore) a.codecChanged() else a.preview.reopenCamera()
             }
-            Prefs.ACCENT_COLOR, Prefs.OVERLAY_OPACITY -> a.recreate()   // every view takes the new look
+            Prefs.ACCENT_COLOR, Prefs.OVERLAY_OPACITY, Prefs.UI_STYLE -> a.recreate()   // every view takes the new look
+            Prefs.PREVIEW_LAYOUT -> a.relayout()   // the picture box moves (#300)
             Prefs.HIDE_NAV -> a.applySystemBars()
             Prefs.HISTO_STYLE, Prefs.READOUTS, Prefs.LEFT_HANDED -> {
                 a.refreshAll()

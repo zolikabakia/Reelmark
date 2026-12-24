@@ -18,7 +18,8 @@ object ColourShader {
 
     private fun f(d: Double) = String.format(java.util.Locale.US, "%.9f", d)
 
-    fun fragment(tex3d: Boolean, convert: ColourPlan.Convert, lut: Boolean, interp: Lut.Interp): String {
+    fun fragment(tex3d: Boolean, convert: ColourPlan.Convert, lut: Boolean, interp: Lut.Interp,
+                 strength: app.reelmark.camera.colour.LogStrength = app.reelmark.camera.colour.LogStrength.NORMAL): String {
         val sb = StringBuilder()
         if (tex3d) {
             sb.append("#version 300 es\n#extension GL_OES_EGL_image_external_essl3 : require\n")
@@ -32,8 +33,15 @@ object ColourShader {
                     .append("uniform samplerExternalOES s; uniform sampler2D uLut; uniform float uN; uniform vec3 uTile;\n")
                     .append("#define TEX texture2D\n")
         }
-        // RM Log (RmLog.encode)
-        sb.append("float rmlog(float x){ return x >= ${f(RmLog.CUT)} ? ${f(RmLog.WHITE)} + ${f(RmLog.STEP)} * log2(x) : ${f(RmLog.BLACK)} + ${f(RmLog.SLOPE)} * x; }\n")
+        // RM Log (RmLog.encode), at the clip's strength (#301)
+        val normal = strength == app.reelmark.camera.colour.LogStrength.NORMAL
+        sb.append("float rmlog(float x){ return x >= ${f(strength.cut)} ? ${f(RmLog.WHITE)} + ${f(strength.step)} * log2(x) : ${f(RmLog.BLACK)} + ${f(strength.slope)} * x; }\n")
+        if (!normal) {
+            // a log of another strength as RM Log's own code, for the looks (LogStrength.toRmLog)
+            sb.append("float rmlogN(float x){ return x >= ${f(RmLog.CUT)} ? ${f(RmLog.WHITE)} + ${f(RmLog.STEP)} * log2(x) : ${f(RmLog.BLACK)} + ${f(RmLog.SLOPE)} * x; }\n")
+            sb.append("float unlog(float y){ return y >= ${f(strength.cutCode)} ? exp2((y - ${f(RmLog.WHITE)}) / ${f(strength.step)}) : max((y - ${f(RmLog.BLACK)}) / ${f(strength.slope)}, 0.0); }\n")
+            sb.append("vec3 toRmLog(vec3 c){ return vec3(rmlogN(unlog(c.r)), rmlogN(unlog(c.g)), rmlogN(unlog(c.b))); }\n")
+        }
         sb.append("vec3 rmlog3(vec3 x){ return vec3(rmlog(x.r), rmlog(x.g), rmlog(x.b)); }\n")
         sb.append("vec3 fromSrgb(vec3 c){ vec3 lo = c / 12.92; vec3 hi = pow((c + 0.055) / 1.055, vec3(2.4));" +
                 " return rmlog3(mix(hi, lo, step(c, vec3(0.04045)))); }\n")
@@ -85,7 +93,7 @@ object ColourShader {
             ColourPlan.Convert.FROM_HLG -> sb.append(" c = fromHlg(c);")
             ColourPlan.Convert.NONE -> Unit
         }
-        if (lut) sb.append(" c = lut(c);")
+        if (lut) sb.append(if (normal) " c = lut(c);" else " c = lut(toRmLog(c));")
         sb.append(if (tex3d) " fragColor = vec4(c, 1.0); }" else " gl_FragColor = vec4(c, 1.0); }")
         return sb.toString()
     }

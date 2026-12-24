@@ -23,8 +23,8 @@ android {
         // throughout (#27); Android 8-10 would need a second code path for each.
         minSdk 30
         targetSdk 35
-        versionCode 14
-        versionName '1.0.1'   // review cycle 16's fixes (#367-#370): RAW copies within the free heap, the direct take's press, its note
+        versionCode 15
+        versionName '1.1.0'   // the feature requests #297-#302: photos in Media, focus peaking, colour profiles, 23.976 / 29.97 and VP9, preview layouts and the retro style, track mode
         // JPEG XL stills: libjxl (vendored in third_party/libjxl) built by ndk-build for phones
         // (arm64, 32-bit armeabi-v7a) and the emulator (x86_64); no CMake and no download needed
         externalNativeBuild {

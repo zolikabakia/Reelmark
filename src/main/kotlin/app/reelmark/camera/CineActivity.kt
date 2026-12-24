@@ -40,6 +40,7 @@ import app.reelmark.camera.rec.ClipRecorder
 import app.reelmark.camera.rec.Formats
 import app.reelmark.camera.rec.FramePipeline
 import app.reelmark.camera.rec.StillWriter
+import app.reelmark.camera.colour.ColourProfile
 import app.reelmark.camera.rec.SurfaceTags
 import app.reelmark.camera.ui.Hud
 import app.reelmark.camera.ui.Icons
@@ -243,11 +244,16 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // how long HEIC and AVIF take here, so a format too slow on this phone is greyed out (0.5.2)
         StillWriter.timing = StillSpeed::record
         // the look chosen in Settings (B13), before any view is made
-        Theme.applyLook(Prefs.str(Prefs.ACCENT_COLOR), Prefs.str(Prefs.OVERLAY_OPACITY).toIntOrNull() ?: 70)
+        Theme.applyLook(Prefs.str(Prefs.ACCENT_COLOR), Prefs.str(Prefs.OVERLAY_OPACITY).toIntOrNull() ?: 70,
+                Prefs.str(Prefs.UI_STYLE) == "retro")   // the retro style (#300)
         ClipNotes.init(this)
         mark("look, notes")
         readTestExtras(intent, savedInstanceState)
         mark("test extras")
+        // a test launch's ui_style (#300): the look again, still before any view is made
+        if (BuildConfig.DEBUG && (Prefs.str(Prefs.UI_STYLE) == "retro") != Theme.retro)
+            Theme.applyLook(Prefs.str(Prefs.ACCENT_COLOR), Prefs.str(Prefs.OVERLAY_OPACITY).toIntOrNull() ?: 70,
+                    Prefs.str(Prefs.UI_STYLE) == "retro")
         // read the phone's encoder list in the background, not at camera-ready (#87)
         // the encoder list too, so the first prepare never builds it on the UI thread (#217); once
         // it is ready, a codec decision waiting for it is made (prepareRecorder)
@@ -625,6 +631,29 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         tourTag = plainName(intent.getStringExtra("screen_tour"))
         // timing benches at the test phone's picture sizes (0.5.2): hdr | heic | avif, logged
         intent.getStringExtra("bench")?.let { Bench.start(it) }
+        // any launch: Media opened on a list (all, clips, photos), and the newest photo deleted (#302)
+        intent.getStringExtra("media_filter")?.let { f ->
+            ui.postDelayed({
+                showTab(TAB_MEDIA)
+                media?.showForTest(MediaItems.Filter.entries.firstOrNull { it.name.equals(f, true) } ?: MediaItems.Filter.ALL)
+            }, 2500)
+        }
+        if (intent.getBooleanExtra("media_delete_photo", false)) ui.postDelayed({ showTab(TAB_MEDIA); media?.deleteNewestPhotoForTest() }, 4000)
+        if (intent.getBooleanExtra("media_delete_clip", false)) ui.postDelayed({ showTab(TAB_MEDIA); media?.deleteNewestClipForTest() }, 4000)
+        // any launch: focus assist as the engine did it before 1.1.0 (the #298 measurement)
+        OverlayDrawer.enginePeakingForTest = intent.getBooleanExtra("engine_peaking", false)
+        // any launch: the picture tools on (the rest off), e.g. "peak" or "peak,zebra" (the #298 measurement)
+        intent.getStringExtra("tools")?.let { list ->
+            val on = list.split(',').map { it.trim() }.toSet()
+            Prefs.put(Prefs.T_PEAK, "peak" in on)
+            Prefs.put(Prefs.T_ZEBRA, "zebra" in on)
+            Prefs.put(Prefs.T_FALSE, "false" in on)
+            intent.getStringExtra("peak_sens")?.toIntOrNull()?.let { Prefs.put(Prefs.PEAK_SENS, it) }
+        }
+        // any launch: the preview layout (fit | bars | fill) and the style (modern | retro) (#300); read
+        // before the screen is built, so the style applies from the first frame
+        intent.getStringExtra("preview_layout")?.let { Prefs.put(Prefs.PREVIEW_LAYOUT, ControlRules.PreviewLayout.of(it).key) }
+        intent.getStringExtra("ui_style")?.let { Prefs.put(Prefs.UI_STYLE, if (it == "retro") "retro" else "modern") }
         // any test: the long exposure's read-back fails (#344)
         photo.stackFailForTest = intent.getBooleanExtra("stack_fail", false)
         // any test: the lens counts as giving no RAW (#330)
@@ -711,6 +740,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             directForTest = getBooleanExtra("direct", false)
             // the phone turned to this side just before the press (#334)
             testTurnBeforePress = getIntExtra("turn_before_press", -1)
+            // track mode for the take (#297)
+            if (hasExtra("track")) Prefs.put(Prefs.TRACK, getBooleanExtra("track", false))
+            // 23.976 / 29.97 ... for the take (#299)
+            if (hasExtra("fractional")) Prefs.put(Prefs.FRACTIONAL, getBooleanExtra("fractional", false))
             // the next direct prepare fails (#370); each build waits after the discard (#368)
             ClipRecorder.directFailOnceForTest = getBooleanExtra("direct_fail_once", false)
             ClipRecorder.buildDelayForTestMs = getLongExtra("build_delay_ms", 0)
@@ -733,6 +766,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             getStringExtra("lut")?.let { Prefs.put(Prefs.LUT, it) }
             getStringExtra("lut_interp")?.let { Prefs.put(Prefs.LUT_INTERP, it) }
             getStringExtra("codec")?.let { Prefs.put(Prefs.CODEC, it) }
+            // a colour profile for the take (#301): standard | flat | loglow | log | logstrong; after
+            // colour_mode and lut, so it applies over the script's everyday settings
+            getStringExtra("colour_profile")?.let { key ->
+                val e = Prefs.edit()
+                for ((k, v) in ColourProfile.settings(ColourProfile.P.of(key),
+                        Prefs.str(Prefs.COLOUR_MODE), Prefs.str(Prefs.LUT))) e.putString(k, v)
+                e.apply()
+            }
             getStringExtra("still_format")?.let { Prefs.put(Prefs.STILL_FORMAT, it) }
             // stills during the take: "still" (one) or "stills" N, spread over it (#154, #178)
             testStills = getIntExtra("stills", if (getBooleanExtra("still", false)) 1 else 0)
@@ -1331,12 +1372,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             return
         val hist = Prefs.bool(Prefs.SHOW_HISTOGRAM)
         val zebra = Prefs.bool(Prefs.T_ZEBRA)
-        val peak = Prefs.bool(Prefs.T_PEAK)
-        if (hist || zebra || peak) preview.enablePreviewBitmap(true, false) else preview.disablePreviewBitmap()
+        // the engine's preview copy is for the histogram and zebras only; focus assist reads its own (#298)
+        val enginePeak = OverlayDrawer.enginePeakingForTest && Prefs.bool(Prefs.T_PEAK)
+        if (hist || zebra || enginePeak) preview.enablePreviewBitmap(true, false) else preview.disablePreviewBitmap()
         if (hist) preview.enableHistogram(Preview.HistogramType.HISTOGRAM_TYPE_RGB) else preview.disableHistogram()
         if (zebra) preview.enableZebraStripes(Prefs.integer(Prefs.T_ZEBRA_PCT) * 255 / 100, 0xFF000000.toInt(), 0xFFFFFFFF.toInt())
         else preview.disableZebraStripes()
-        if (peak) preview.enableFocusPeaking() else preview.disableFocusPeaking()
+        // focus assist is Reelmark's own now (#298): the engine's peaking stays off (but for the test hook)
+        if (enginePeak) preview.enableFocusPeaking() else preview.disableFocusPeaking()
     }
 
     // ------------------------------------------------------------------------------------------
@@ -1505,7 +1548,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             cells[C_FPS].enabled = autoExposure()
         } else {
             cells[C_FPS].label = "FPS"
-            cells[C_FPS].value = fps.toString()
+            // 23.976 / 29.97 when fractional rates are on (#299)
+            cells[C_FPS].value = TakeKind.rateLabel(fps, Prefs.bool(Prefs.FRACTIONAL) && !directNow)
             cells[C_FPS].enabled = !rec
         }
 
@@ -1648,6 +1692,49 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }, 1500)
     }
 
+    /** The name the last press gave its clip (track mode names its files after it, #297). */
+    private var pressClipName: String? = null
+
+    /** Track mode's recorder for the take now (#297), or null. */
+    private var motion: MotionTrack? = null
+
+    /** The last take's track: its poses and the files' names (the record test reports them). */
+    @Volatile internal var lastTrackRows = -1
+    @Volatile internal var lastTrackName = ""
+
+    private fun startTrack() {
+        motion = null
+        lastTrackRows = -1
+        lastTrackName = ""
+        if (!Prefs.bool(Prefs.TRACK) || photo.on) return
+        val s = recorder.lastStartedSpec ?: return
+        if (!TrackRules.applies(s.captureRate, s.fps)) {
+            Log.i(TAG, "track mode: not for slow motion or timelapse (clip time isn't real time)")
+            return
+        }
+        motion = MotionTrack(this, { recorder.firstFrameStampNs() }, { recorder.pausedTotalMs() }, { recorder.isPaused },
+                s.fps, s.fractional).also { it.start() }
+    }
+
+    /** Saves the take's poses and its lens's intrinsics beside [clipName] (#297). */
+    private fun finishTrack(clipName: String?) {
+        val m = motion ?: return
+        motion = null
+        val s = recorder.lastStartedSpec
+        val l = currentLens
+        val pl = pipelineOrNull()
+        val vertical = if (s?.direct == true) s.rotation % 180 == 90 else (s?.height ?: 0) > (s?.width ?: 0)
+        val share = if (s != null && pl != null && !s.direct) ClipShape.fieldOfView(s.width, s.height, pl.inputWidth, pl.inputHeight, heldUpright())
+        else 1f to 1f
+        val cw = if (s?.direct == true && vertical) s.height else s?.width ?: 0
+        val ch = if (s?.direct == true && vertical) s.width else s?.height ?: 0
+        val json = TrackRules.json(MotionTrack.intrinsics(l?.chars, l?.focalMm ?: 0f, cw, ch, share.first.toDouble(), share.second.toDouble(), vertical),
+                l?.describe() ?: "", s?.fps ?: 24, s?.fractional == true)
+        lastTrackRows = m.rows
+        lastTrackName = clipName ?: ""
+        Thread({ m.finish(clipName, json) }, "rm-track-save").start()
+    }
+
     /** A Photo capture, long exposure, interval run or DNG still is under way: the lens can't
      *  change now (#336). */
     internal fun capturingNow(): Boolean = photo.capturing || stills.wantRaw ||   // not background saves (#364)
@@ -1772,6 +1859,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 rotation = if (direct) directRotation() else 0,
                 captureRate = captureRate,
                 hlgCamera = currentLens?.hlg10 == true && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !highSpeed,
+                // a fractional rate through the pipeline only: a take straight from the camera keeps
+                // the camera's own timing (#299)
+                fractional = Prefs.bool(Prefs.FRACTIONAL) && !direct && !highSpeed && captureRate == camFps.toDouble(),
                 tenBitCamera = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !highSpeed &&
                         currentLens?.caps?.let { TakeKind.tenBitCamera(it.dynamicRange) } == true,
                 // "auto": the camera profile's bitrate scaled to the clip; "bpp": from the picture
@@ -2127,7 +2217,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // the take keeps the shape it was prepared in, whichever way the phone turns meanwhile
         // a direct take by its orientation tag: its frame is always the camera's landscape one (#333)
         recordingVertical = lastSpec?.let { TakeKind.playsVertical(it.width, it.height, it.direct, it.rotation) } ?: clipVertical()
-        recorder.start(pressUptime, nw, nh, recordRotation(), mirror, CineAppInterface.clipName(), plan.active, plan.recordLut, proxyLut)
+        val clipName = CineAppInterface.clipName()
+        pressClipName = clipName
+        recorder.start(pressUptime, nw, nh, recordRotation(), mirror, clipName, plan.active, plan.recordLut, proxyLut)
     }
 
     private var autoStopUptime = 0L
@@ -2157,6 +2249,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     private val recListener = object : ClipRecorder.Listener {
         override fun onStarted(pressToStartMs: Long) {
+            startTrack()   // track mode's motion and lens files (#297)
             lastPressToStart = pressToStartMs
             resetFrameWatch()   // each clip watches its own frames (#58)
             // the controls step aside for the take (0.5.1), unless already hidden
@@ -2205,6 +2298,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             indicator(false)
             if (uri != null)   // the slate as it was at the press (#106)
                 SlateScreen.rememberClip(uri.toString(), takeSlate(), partsSaved == 0)
+            finishTrack(if (uri != null || partsSaved > 0) pressClipName else null)   // #297
             if (uri != null || partsSaved > 0)   // the next take gets the next number
                 Prefs.put(Prefs.S_TAKE, takeSlate().optInt("take", Prefs.integer(Prefs.S_TAKE)) + 1)
             else
@@ -3322,51 +3416,56 @@ class CineActivity : Activity(), CineAppInterface.Listener {
          *  recorded, with the controls lying over it: timecode and readouts at the top; the panel,
          *  tools and the record row at the bottom (below the picture where the screen leaves room). */
         private fun layoutUprightVertical(left: Float, top: Float, right: Float, contentBottom: Float, d: Float, m: Boolean) {
-            val maxW = right - left
-            val maxH = contentBottom - top
-            var pvW = maxW
-            var pvH = pvW * frameRatio()
-            if (pvH > maxH) {
-                pvH = maxH
-                pvW = pvH / frameRatio()
-            }
-            val pl = left + (maxW - pvW) / 2
-            val pt = top
-            val pr = pl + pvW
-            val pb = pt + pvH
+            // the picture box by the preview layout (#300): over the whole frame (FIT), between the
+            // readouts and the tools (BARS), or filling the area with the surroundings dimmed (FILL)
+            val layoutMode = ControlRules.PreviewLayout.of(Prefs.str(Prefs.PREVIEW_LAYOUT))
+            val box = ControlRules.previewBox(layoutMode, left, top, right, contentBottom, 1f / frameRatio(),
+                    top + 46 * d + 54 * d, contentBottom - 84 * d - 50 * d, topAligned = true)
+            val pl = box[0]
+            val pt = box[1]
+            val pr = box[2]
+            val pb = box[3]
             place(previewHost, pl, pt, pr, pb, m)
+            this@CineActivity.overlay.surroundRatio = if (layoutMode == ControlRules.PreviewLayout.FILL) 1f / frameRatio() else 0f
+            // between the bars (#300): the readouts above the picture and the tools and record row
+            // below it, across the whole width; otherwise they lie over the picture's own edges
+            val bars = layoutMode == ControlRules.PreviewLayout.BARS
+            val at = if (bars) top else pt
+            val al = if (bars) left else pl
+            val ar = if (bars) right else pr
+            val pvW = ar - al
             val cx = (pl + pr) / 2
             val tcH = 46 * d
             val tcW = minOf(240 * d, pvW * 0.55f)
-            place(timecode, cx - tcW / 2, pt + 2 * d, cx + tcW / 2, pt + tcH, m)
-            place(battery, pl + 10 * d, pt + 14 * d, pl + 110 * d, pt + 38 * d, m)
+            place(timecode, cx - tcW / 2, at + 2 * d, cx + tcW / 2, at + tcH, m)
+            place(battery, al + 10 * d, at + 14 * d, al + 110 * d, at + 38 * d, m)
             val readH = 54 * d
-            place(readouts, pl + 4 * d, pt + tcH, pr - 4 * d, pt + tcH + readH, m)
+            place(readouts, al + 4 * d, at + tcH, ar - 4 * d, at + tcH + readH, m)
             place(readoutsRight, 0f, 0f, 0f, 0f, m)
             val sw = minOf(200 * d, pvW * 0.42f)
             val sh = 48 * d
-            val st = pt + tcH + readH + 4 * d
-            place(storage, pr - sw - 6 * d, st, pr - 6 * d, st + sh, m)
+            val st = at + tcH + readH + 4 * d
+            place(storage, ar - sw - 6 * d, st, ar - 6 * d, st + sh, m)
             place(resBadge, 0f, 0f, 0f, 0f, m)
             // the record row: right below the picture where the screen leaves room, else over it
             val rowH = 84 * d
-            val rowTop = minOf(pb, contentBottom - rowH)
+            val rowTop = if (bars) contentBottom - rowH else minOf(pb, contentBottom - rowH)
             val sideW = pvW * 0.27f
-            place(histogram, pl + 8 * d, rowTop + 10 * d, pl + 8 * d + sideW, rowTop + rowH - 10 * d, m)
-            place(meters, pr - 8 * d - sideW, rowTop + 10 * d, pr - 8 * d, rowTop + rowH - 10 * d, m)
+            place(histogram, al + 8 * d, rowTop + 10 * d, al + 8 * d + sideW, rowTop + rowH - 10 * d, m)
+            place(meters, ar - 8 * d - sideW, rowTop + 10 * d, ar - 8 * d, rowTop + rowH - 10 * d, m)
             val rb = 70 * d
             place(record, cx - rb / 2, rowTop + (rowH - rb) / 2, cx + rb / 2, rowTop + (rowH + rb) / 2, m)
             // 0.5.1: rotate and hide down the picture's right edge, under the storage card; pause
             // to the left of the record button (the histogram steps aside during a take)
             val bs = 40 * d
-            place(rotateBtn, pr - 8 * d - bs, st + sh + 10 * d, pr - 8 * d, st + sh + 10 * d + bs, m)
-            place(hideBtn, pr - 8 * d - bs, st + sh + 18 * d + bs, pr - 8 * d, st + sh + 18 * d + 2 * bs, m)
+            place(rotateBtn, ar - 8 * d - bs, st + sh + 10 * d, ar - 8 * d, st + sh + 10 * d + bs, m)
+            place(hideBtn, ar - 8 * d - bs, st + sh + 18 * d + bs, ar - 8 * d, st + sh + 18 * d + 2 * bs, m)
             place(pauseBtn, cx - rb / 2 - 16 * d - bs, rowTop + (rowH - bs) / 2, cx - rb / 2 - 16 * d, rowTop + (rowH + bs) / 2, m)
             val toolH = 50 * d
             val toolTop = rowTop - toolH
-            place(tools, pl + 8 * d, toolTop, pr - 8 * d, rowTop, m)
+            place(tools, al + 8 * d, toolTop, ar - 8 * d, rowTop, m)
             val panelH = 124 * d
-            place(panel.view(), pl, toolTop - 6 * d - panelH, pr, toolTop - 6 * d, m)
+            place(panel.view(), al, toolTop - 6 * d - panelH, ar, toolTop - 6 * d, m)
             // below the round buttons, never over them (0.5.1, the screen tour at 1080x2340)
             placeWrap(toast, cx, st + sh + 26 * d + 2 * bs, m)
         }
@@ -3465,13 +3564,19 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 val pw = colL - 4 * d - left
                 val ph = bottom - top
                 val shape = if (frameVertical()) 1f / frameRatio() else frameRatio()   // the clip's or photo's shape
-                var vw = minOf(pw, ph * shape)
-                var vh = vw / shape
-                var vl = left + (pw - vw) / 2
-                var vt = top + (ph - vh) / 2
+                // the preview layout (#300): FIT as before, BARS clear of the readouts and meters,
+                // FILL the whole area with what lies outside the frame dimmed
+                val layoutMode = ControlRules.PreviewLayout.of(Prefs.str(Prefs.PREVIEW_LAYOUT))
+                val box = ControlRules.previewBox(layoutMode, left, top, left + pw, bottom, shape, top + 52 * d, bottom - 62 * d, topAligned = false)
+                var vl = box[0]
+                var vt = box[1]
+                var vw = box[2] - box[0]
+                var vh = box[3] - box[1]
                 place(previewHost, vl, vt, vl + vw, vt + vh, m)
-                if (frameVertical() || vw < pw * 0.8f) {
-                    // a tall picture: the readouts and meters use the whole area beside it
+                this@CineActivity.overlay.surroundRatio = if (layoutMode == ControlRules.PreviewLayout.FILL) shape else 0f
+                if (frameVertical() || vw < pw * 0.8f || layoutMode == ControlRules.PreviewLayout.BARS) {
+                    // a tall picture, or between the bars (#300): the readouts and meters use the
+                    // whole area, above, below and beside the picture
                     vl = left
                     vt = top
                     vw = pw

@@ -17,7 +17,12 @@ object Formats {
         HEVC("hevc", "HEVC (H.265)", MIME_HEVC),
         HEVC10("hevc10", "HEVC 10-bit (Main 10)", MIME_HEVC),
         HDR_HLG("hlg", "HEVC HDR, HLG 10-bit", MIME_HEVC),
-        AV1("av1", "AV1", MIME_AV1);
+        AV1("av1", "AV1", MIME_AV1),
+        /** VP9 in WebM (1.1.0, #299), written by Reelmark's own WebmWriter. */
+        VP9("vp9", "VP9 (WebM)", MIME_VP9);
+
+        /** The clip's container: WebM for VP9, else MP4. */
+        val webm get() = this == VP9
 
         val tenBit get() = this == HEVC10 || this == HDR_HLG
 
@@ -29,6 +34,7 @@ object Formats {
     const val MIME_AVC = "video/avc"
     const val MIME_HEVC = "video/hevc"
     const val MIME_AV1 = "video/av01"
+    const val MIME_VP9 = "video/x-vnd.on2.vp9"
     const val MIME_HEIC = "image/vnd.android.heic"
 
     /** MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10. */
@@ -118,7 +124,9 @@ object Formats {
      *  GPU. Pure; unit-tested. */
     fun directCodecs(enc: List<Encoder>, sdk: Int, w: Int, h: Int, fps: Int, hlgCamera: Boolean, tenBitCamera: Boolean): List<Option> =
             videoCodecs(enc, sdk, w, h, fps, hlgCamera, hlgSurface = true, tenBitSurfaces = true).map { o ->
-                if (o.available && VideoCodec.of(o.key).tenBit && !tenBitCamera)
+                if (o.available && VideoCodec.of(o.key) == VideoCodec.VP9)
+                    Option(o.key, o.title, false, "VP9 goes through the GPU pipeline, not straight from the camera")
+                else if (o.available && VideoCodec.of(o.key).tenBit && !tenBitCamera)
                     Option(o.key, o.title, false, "this lens gives no 10-bit picture straight from the camera")
                 else o
             }

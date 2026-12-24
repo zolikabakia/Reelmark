@@ -90,10 +90,15 @@ internal class ColourController(private val a: CineActivity) : TextureView.Surfa
         val interp = if (Prefs.str(Prefs.LUT_INTERP) == "trilinear") Lut.Interp.TRILINEAR else Lut.Interp.TETRAHEDRAL
         val p = ColourPlan(mode, id, interp, Prefs.str(Prefs.LUT_MEASURE) != "log",
                 if (mode == ColourPlan.Mode.NONE) ColourPlan.Source.STANDARD else source(),
-                Prefs.bool(Prefs.LOOK_IN_PROXY))   // the proxy's own look (#212)
+                Prefs.bool(Prefs.LOOK_IN_PROXY),   // the proxy's own look (#212)
+                app.reelmark.camera.colour.LogStrength.of(Prefs.str(Prefs.LOG_STRENGTH)))   // #301
         plan = p
+        // the colour profile shown is the one the settings amount to (#301), whatever changed them
+        val profile = app.reelmark.camera.colour.ColourProfile.current(Prefs.str(Prefs.COLOUR_MODE), Prefs.str(Prefs.COLOR),
+                Prefs.str(Prefs.LOG_STRENGTH)).key
+        if (Prefs.str(Prefs.COLOUR_PROFILE) != profile) Prefs.put(Prefs.COLOUR_PROFILE, profile)
         CameraController2.custom_tonemap_curve = if (p.cameraCurve)
-            RmLog.cameraCurve(minOf(64, a.currentLens?.capsOrNull()?.maxCurvePoints ?: 64)) else null
+            p.strength.cameraCurve(minOf(64, a.currentLens?.capsOrNull()?.maxCurvePoints ?: 64)) else null   // at its strength (#301)
         applyToCamera()
         view.visibility = if (p.previewLut || stackShown) View.VISIBLE else View.GONE
         state.want(if (p.active) id else null)
@@ -206,7 +211,7 @@ internal class ColourController(private val a: CineActivity) : TextureView.Surfa
 
     private fun apply() {
         val l = if (plan.active) state.current else null
-        a.pipelineOrNull()?.setColour(plan.convert, l, plan.interp)
+        a.pipelineOrNull()?.setColour(plan.convert, l, plan.interp, plan.strength)
         ensureTarget()
         target?.let {
             it.colour = plan.active
@@ -232,8 +237,9 @@ internal class ColourController(private val a: CineActivity) : TextureView.Surfa
     /** What the analysis copy (histogram, zebra, focus peaking) and the false-colour grab go
      *  through: the conversion to RM Log, and the LUT when the look is measured. */
     private fun filterFor(p: ColourPlan, l: Lut?): Preview.BitmapFilter? {
-        val table = ColourPlan.convertTable(p.convert)
         val withLut = if (p.analysisLut) l else null
+        // the log signal at its strength; before a LUT, as RM Log's own code (#301)
+        val table = if (withLut != null) ColourPlan.lutInputTable(p.convert, p.strength) else ColourPlan.convertTable(p.convert, p.strength)
         if (table == null && withLut == null) return null
         return Preview.BitmapFilter { bmp -> filter(bmp, table, withLut, p.interp) }
     }

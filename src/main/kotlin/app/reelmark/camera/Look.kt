@@ -13,4 +13,7 @@ object Look {
 
     /** The overlay panels' colour (Reelmark's graphite) at [pct] percent opacity, 20-100. */
     fun scrim(pct: Int): Int = ((pct.coerceIn(20, 100) * 255 / 100) shl 24) or 0x141312
+
+    /** Every size's factor for the style (1.1.0, #300): modern 1, retro compact. */
+    fun styleScale(retro: Boolean): Float = if (retro) 0.88f else 1f
 }

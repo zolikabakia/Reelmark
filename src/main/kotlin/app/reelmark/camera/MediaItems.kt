@@ -1,0 +1,65 @@
+package app.reelmark.camera
+
+/** What the Media tab lists (1.1.0, #302): clips and photos side by side. A photo is one shot: every
+ *  file Reelmark saved for it under one base name (a RAW + JPEG pair, a DNG with its JPEG, a HEIC),
+ *  shown as one tile and opened, shared and deleted together. Plain Kotlin, unit-tested. */
+object MediaItems {
+    /** One file in Pictures/Reelmark as MediaStore lists it. */
+    data class PhotoFile(val id: Long, val name: String, val mime: String, val added: Long, val size: Long, val w: Int, val h: Int)
+
+    /** One shot: its files, the one shown and opened first ([main]: a processed picture before the
+     *  DNG), and a short label of what it holds ("RAW + JPEG", "JPEG", "DNG", ...). */
+    data class Shot(val base: String, val files: List<PhotoFile>, val main: PhotoFile, val label: String) {
+        val added get() = files.maxOf { it.added }
+        val size get() = files.sumOf { it.size }
+    }
+
+    /** The list shown: all, clips only, or photos only. */
+    enum class Filter(val title: String) { ALL("All"), CLIPS("Clips"), PHOTOS("Photos") }
+
+    /** A file's name without its extension: the shot's base name. */
+    fun baseOf(name: String): String = name.substringBeforeLast('.', name)
+
+    private fun isDng(f: PhotoFile) = f.mime.equals("image/x-adobe-dng", true) || f.name.endsWith(".dng", true)
+
+    /** What a file is, in a word. */
+    fun formatOf(f: PhotoFile): String = when {
+        isDng(f) -> "RAW"
+        f.mime.equals("image/jpeg", true) -> "JPEG"
+        f.mime.contains("heic", true) || f.mime.contains("heif", true) -> "HEIC"
+        f.mime.contains("avif", true) -> "AVIF"
+        f.mime.contains("png", true) -> "PNG"
+        f.mime.contains("webp", true) -> "WebP"
+        f.mime.contains("jxl", true) -> "JPEG XL"
+        else -> f.mime.substringAfter('/').uppercase()
+    }
+
+    /** The shots of [files], newest first: files with the same base name are one shot. */
+    fun group(files: List<PhotoFile>): List<Shot> = files.groupBy { baseOf(it.name) }.map { (base, fs) ->
+        val sorted = fs.sortedBy { if (isDng(it)) 1 else 0 }
+        val main = sorted.first()
+        val kinds = sorted.map { formatOf(it) }.distinct()
+        val label = if (kinds.size == 2 && "RAW" in kinds) "RAW + " + kinds.first { it != "RAW" } else kinds.joinToString(" + ")
+        Shot(base, sorted, main, label)
+    }.sortedByDescending { it.added }
+
+    /** Whether an item ([photo] or a clip, [good] take) is shown under [filter] ([goodOnly]: the
+     *  good-takes list, clips only). */
+    fun shows(filter: Filter, goodOnly: Boolean, photo: Boolean, good: Boolean): Boolean = when {
+        goodOnly -> !photo && good
+        filter == Filter.CLIPS -> !photo
+        filter == Filter.PHOTOS -> photo
+        else -> true
+    }
+
+    /** The MIME type a share of these items carries: video, image, or any. */
+    fun shareType(photos: Int, clips: Int): String = when {
+        photos == 0 -> "video/*"
+        clips == 0 -> "image/*"
+        else -> "*/*"
+    }
+
+    /** The key of a photo item in the list (clips use their own MediaStore id): negative, so the
+     *  two tables' ids never collide. */
+    fun photoKey(id: Long): Long = -(id + 1)
+}

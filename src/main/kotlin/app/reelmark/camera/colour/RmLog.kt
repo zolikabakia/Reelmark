@@ -54,6 +54,95 @@ object RmLog {
     }
 }
 
+/** RM Log's three strengths (1.1.0, #301): the same curve with fewer or more stops in its code
+ *  range. Log low keeps more contrast (about 8 stops above the toe), Log is RM Log itself (about
+ *  9.7), Log strong is flatter (about 12) for the widest scenes. White (0.95) and black (0.06) stay
+ *  where RM Log has them; only the code per stop ([step]) changes, so the toe and its smooth join
+ *  follow from it as in [RmLog]. */
+enum class LogStrength(val key: String, val title: String, val step: Double) {
+    LOW("low", "Log low", 0.10),
+    NORMAL("normal", "Log", RmLog.STEP),
+    STRONG("strong", "Log strong", 0.065);
+
+    val cut: Double get() = 2.0.pow((RmLog.BLACK + step / ln(2.0) - RmLog.WHITE) / step)
+    val slope: Double get() = step / (cut * ln(2.0))
+    val cutCode: Double get() = RmLog.BLACK + slope * cut
+
+    fun encode(x: Double): Double = if (x >= cut) RmLog.WHITE + step * log2(x) else RmLog.BLACK + slope * x
+
+    fun decode(y: Double): Double = if (y >= cutCode) 2.0.pow((y - RmLog.WHITE) / step) else (y - RmLog.BLACK) / slope
+
+    /** A code of this strength as RM Log's own code, so any look made for RM Log applies (the view
+     *  LUT on screen, and a look in the clip). */
+    fun toRmLog(y: Double): Double = if (this == NORMAL) y else RmLog.encode(decode(y).coerceAtLeast(0.0))
+
+    /** The curve as TONEMAP_CURVE points, as [RmLog.cameraCurve]. */
+    fun cameraCurve(points: Int = 64): FloatArray {
+        val n = points.coerceIn(2, 1024)
+        val out = FloatArray(n * 2)
+        for (i in 0 until n) {
+            val y = RmLog.BLACK + (RmLog.WHITE - RmLog.BLACK) * i / (n - 1)
+            val x = if (i == 0) 0.0 else if (i == n - 1) 1.0 else decode(y).coerceIn(0.0, 1.0)
+            out[2 * i] = x.toFloat()
+            out[2 * i + 1] = y.toFloat()
+        }
+        return out
+    }
+
+    /** Stops of light the log part holds above the toe. */
+    val stops: Double get() = -log2(cut)
+
+    companion object {
+        fun of(key: String) = entries.firstOrNull { it.key == key } ?: NORMAL
+    }
+}
+
+/** Colour profiles (1.1.0, #301): the tone curve a clip is recorded with, in one choice. Standard
+ *  and Flat are the camera's own curves (no colour pipeline); Log low, Log and Log strong are RM Log
+ *  at its three strengths, made in the camera's tone curve where the lens takes one (else on the
+ *  GPU), recorded as log while the screen shows the chosen look (RM Log to Rec.709 by default), so
+ *  log looks normal while monitoring. A profile sets the colour mode, the camera curve and the
+ *  strength together; picture styles (looks with a curve) and the LUT tool still change each part,
+ *  and the profile shown is the one those settings amount to. Pure; unit-tested. */
+object ColourProfile {
+    enum class P(val key: String, val title: String) {
+        STANDARD("standard", "Standard (the camera's own curve)"),
+        FLAT("flat", "Flat (the camera's own flat curve)"),
+        LOG_LOW("loglow", "Log low (RM Log, more contrast)"),
+        LOG("log", "Log (RM Log)"),
+        LOG_STRONG("logstrong", "Log strong (RM Log, widest range)");
+
+        companion object {
+            fun of(key: String) = entries.firstOrNull { it.key == key } ?: STANDARD
+        }
+    }
+
+    /** The settings a profile sets: colour mode, the camera's curve (rec709 | flat), the log
+     *  strength; the look (LUT) stays as chosen, RM Log to Rec.709 when none is. A look in the clip
+     *  stays a look in the clip under Standard and Flat. */
+    fun settings(p: P, colourMode: String, lut: String): Map<String, String> = buildMap {
+        when (p) {
+            P.STANDARD, P.FLAT -> {
+                put("color", if (p == P.FLAT) "flat" else "rec709")
+                if (colourMode == "log") put("colour_mode", "none")
+            }
+            else -> {
+                put("color", "rec709")
+                put("colour_mode", "log")
+                put("log_strength", when (p) { P.LOG_LOW -> "low"; P.LOG_STRONG -> "strong"; else -> "normal" })
+                if (lut.isEmpty()) put("lut", "b:rm709")
+            }
+        }
+    }
+
+    /** The profile the settings amount to now. */
+    fun current(colourMode: String, color: String, strength: String): P = when {
+        colourMode == "log" -> when (LogStrength.of(strength)) { LogStrength.LOW -> P.LOG_LOW; LogStrength.STRONG -> P.LOG_STRONG; else -> P.LOG }
+        color == "flat" -> P.FLAT
+        else -> P.STANDARD
+    }
+}
+
 /** Transfer functions of open standards, used to convert the camera's other outputs to RM Log. */
 object Transfer {
     /** IEC 61966-2-1 (sRGB) code value to linear light. */

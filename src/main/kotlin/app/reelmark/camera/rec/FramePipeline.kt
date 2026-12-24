@@ -54,6 +54,10 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
             internal set
         @Volatile internal var onFirstFrame: (() -> Unit)? = null
         internal var eglErrorLogged = false   // GL thread only
+        /** The presentation time of the first frame this target got (0 before it), on the monotonic
+         *  clock: a take's time zero for track mode (#297). */
+        @Volatile var firstStampNs = 0L
+            internal set
         /** During a long exposure this target shows the stack instead of the live picture (#273). */
         @Volatile var showStack = false
 
@@ -72,8 +76,23 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
             lapseNs = intervalNs
         }
 
+        /** A fractional rate (#299): about one frame per [paceNs] kept and stamped exactly that far
+         *  apart, close to the real time, so the sound stays in step (0 = every frame as it comes). */
+        @Volatile private var paceNs = 0L
+
+        fun setPace(intervalNs: Long) {
+            paceNs = intervalNs
+        }
+
         /** The presentation time for the camera frame at [ts], or -1 when this target skips it. */
         internal fun stamp(ts: Long): Long {
+            if (lapseNs <= 0L && paceNs > 0L) {
+                // a frame arriving up to half an interval early still counts: camera jitter never drops one
+                lapseDue = app.reelmark.camera.TakeKind.lapseKeep(lapseDue, ts, paceNs, paceNs / 2) ?: return -1L
+                // after a gap (a pause, a stall) the stamps take the real time up again
+                lapseStamp = app.reelmark.camera.TakeKind.paceStamp(lapseStamp, ts, paceNs)
+                return lapseStamp
+            }
             if (lapseNs <= 0L) return ts
             if (held) {
                 lapseDue = -1L   // after the pause, the next frame is kept at once
@@ -133,6 +152,7 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
 
     // colour pipeline (GL thread)
     private var convert = ColourPlan.Convert.NONE
+    private var strength = app.reelmark.camera.colour.LogStrength.NORMAL
     private var interp = Lut.Interp.TETRAHEDRAL
     private var lutTex = 0
     private var lutLoaded: Lut? = null
@@ -263,10 +283,12 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
 
     /** The colour pipeline for every target with [Target.colour]: [convert] first, then [lut]
      *  (null: none) on targets with [Target.applyLut]. Uploads the table on the GL thread. */
-    fun setColour(convert: ColourPlan.Convert, lut: Lut?, interp: Lut.Interp) {
+    fun setColour(convert: ColourPlan.Convert, lut: Lut?, interp: Lut.Interp,
+                  strength: app.reelmark.camera.colour.LogStrength = app.reelmark.camera.colour.LogStrength.NORMAL) {
         if (!isOk) return
         h.post {
             this.convert = convert
+            this.strength = strength
             this.interp = interp
             if (lut !== lutLoaded) uploadLut(lut)
         }
@@ -707,13 +729,13 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
      *  shader the GPU refuses falls back to the plain picture (logged once). */
     private fun colourProg(applyLut: Boolean): Prog? {
         val lut = applyLut && lutTex != 0
-        val key = programKey(convert, lut, interp, lut3d) ?: return plain
+        val key = programKey(convert, lut, interp, lut3d, strength) ?: return plain
         return programs.getOrPut(key) {
             // after the warm-up every program should already be here: say so if one isn't (#189)
             if (warmedUp) Log.w(TAG, "colour program $key compiled after the warm-up")
             try {
                 prog(link(compile(GLES20.GL_VERTEX_SHADER, ColourShader.vertex(lut3d)),
-                        compile(GLES20.GL_FRAGMENT_SHADER, ColourShader.fragment(lut3d, convert, lut, interp))))
+                        compile(GLES20.GL_FRAGMENT_SHADER, ColourShader.fragment(lut3d, convert, lut, interp, strength))))
             } catch (e: RuntimeException) {
                 Log.e(TAG, "colour shader $key refused; drawing the plain picture", e)
                 null
@@ -859,6 +881,7 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
                 eglFailed(t, "eglSwapBuffers")
                 continue
             }
+            if (t.frames == 0L) t.firstStampNs = outTs   // the clip's time zero, for track mode (#297)
             if (t.frames++ == 0L)
                 t.onFirstFrame?.invoke()
         }
@@ -1094,8 +1117,10 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
 
         /** The colour program a target draws with: conversion, LUT on or off, interpolation and
          *  texture kind; null = the plain program (pure; unit-tested, #189). */
-        fun programKey(convert: ColourPlan.Convert, lut: Boolean, interp: Lut.Interp, lut3d: Boolean): String? =
-                if (convert == ColourPlan.Convert.NONE && !lut) null else "$convert/$lut/$interp/$lut3d"
+        fun programKey(convert: ColourPlan.Convert, lut: Boolean, interp: Lut.Interp, lut3d: Boolean,
+                       strength: app.reelmark.camera.colour.LogStrength = app.reelmark.camera.colour.LogStrength.NORMAL): String? =
+                if (convert == ColourPlan.Convert.NONE && !lut) null
+                else "$convert/$lut/$interp/$lut3d" + if (strength == app.reelmark.camera.colour.LogStrength.NORMAL) "" else "/$strength"
 
         class WarmCombo(val convert: ColourPlan.Convert, val interp: Lut.Interp, val lut: Boolean)
 

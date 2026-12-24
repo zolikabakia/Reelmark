@@ -62,20 +62,36 @@ object Theme {
     /** The phone's own accent (Android 12+ wallpaper colours), set by [init]; amber before. */
     private var systemAccent = 0xFFFFB43A.toInt()
 
-    /** Applies the chosen accent and overlay opacity (percent); before any view is made. */
-    fun applyLook(accentKey: String, opacityPct: Int) {
+    /** Applies the chosen accent, overlay opacity (percent) and style ([retro], 1.1.0, #300); before
+     *  any view is made. */
+    fun applyLook(accentKey: String, opacityPct: Int, retro: Boolean = false) {
         ACCENT = if (accentKey == "system") systemAccent else ACCENTS[accentKey]?.second ?: ACCENTS.getValue("amber").second
         ACCENT_INK = inkOn(ACCENT)
         SCRIM = scrim(opacityPct)
+        // retro: the same controls, compact, in monospaced lettering like an old camera's display
+        BOLD = if (retro) MONO else MODERN_BOLD
+        REG = if (retro) MONO_REG else MODERN_REG
+        scale = Look.styleScale(retro)
     }
 
     fun inkOn(c: Int) = Look.inkOn(c)
 
     fun scrim(pct: Int) = Look.scrim(pct)
 
-    val BOLD: Typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
-    val REG: Typeface = Typeface.create("sans-serif-condensed", Typeface.NORMAL)
+    private val MODERN_BOLD: Typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+    private val MODERN_REG: Typeface = Typeface.create("sans-serif-condensed", Typeface.NORMAL)
     val MONO: Typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+    private val MONO_REG: Typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+    /** The lettering: condensed sans (modern) or monospace (retro, #300). */
+    var BOLD: Typeface = MODERN_BOLD
+        private set
+    var REG: Typeface = MODERN_REG
+        private set
+    /** Every size times this: 1 (modern) or smaller (retro, #300). */
+    private var scale = 1f
+
+    /** The retro style is applied now (#300). */
+    val retro get() = scale < 1f
 
     private var density = 1f
 
@@ -90,9 +106,9 @@ object Theme {
             }
     }
 
-    fun dp(v: Float): Float = v * density
+    fun dp(v: Float): Float = v * density * scale
 
-    fun dpi(v: Float): Int = (v * density).roundToInt()
+    fun dpi(v: Float): Int = (v * density * scale).roundToInt()
 
     fun text(sizeDp: Float, color: Int, tf: Typeface) = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
         textSize = dp(sizeDp)

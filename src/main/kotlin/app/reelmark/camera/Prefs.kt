@@ -58,6 +58,12 @@ object Prefs {
     const val CODEC = "codec"                  // h264 | hevc | hevc10 | hlg | av1 (Formats.VideoCodec)
     const val QUALITY = "quality"              // engine video quality id, "" = best
     const val COLOR = "color"                  // rec709 | flat
+    const val TRACK = "track_mode"               // track mode for VFX: motion and lens files (1.1.0, #297)
+    const val PREVIEW_LAYOUT = "preview_layout"  // fit | bars | fill (1.1.0, #300)
+    const val UI_STYLE = "ui_style"              // modern | retro (#300)
+    const val FRACTIONAL = "fps_fractional"    // 23.976 / 29.97 ... instead of 24 / 30 (1.1.0, #299)
+    const val LOG_STRENGTH = "log_strength"    // RM Log's strength: low | normal | strong (1.1.0, #301)
+    const val COLOUR_PROFILE = "colour_profile" // the curve in one choice (#301); set from the others
     const val DROP_ACTION = "drop_action"      // warn | stop
     const val PROXY = "proxy"                  // also record a small proxy copy
     const val DIRECT_OK = "direct_ok"          // 10-bit / HLG straight from the camera where the GPU can't (#261)
@@ -129,6 +135,7 @@ object Prefs {
     // monitor
     const val PEAK_STYLE = "peak_style"        // edges | lines
     const val PEAK_COLOR = "peak_color"        // white | black | red | green | blue
+    const val PEAK_SENS = "peak_sens"          // focus assist sensitivity 1..10 (1.1.0, #298)
     const val GUIDE_OPACITY = "guide_opacity"  // 25 | 50 | 75 | 100
     const val GUIDE_COLOR = "guide_color"
     const val SHOW_METERS = "show_meters"
@@ -243,6 +250,10 @@ object Prefs {
         READOUTS -> "all"
         HOLD_ACTION -> "lock"
         COLOR -> "rec709"
+        LOG_STRENGTH -> "normal"
+        PREVIEW_LAYOUT -> "fit"
+        UI_STYLE -> "modern"
+        COLOUR_PROFILE -> "standard"
         COLOUR_MODE -> "none"
         LUT -> "b:rm709"
         LUT_INTERP -> "tetra"
@@ -281,6 +292,7 @@ object Prefs {
         SLOWMO_PLAY -> 30
         HOLD_MS -> 500
         BURST_N -> 10
+        PEAK_SENS -> 5
         BRACKET_N -> 3
         HDR_N -> 3
         INTERVAL_S -> 5

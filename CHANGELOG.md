@@ -9,6 +9,47 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.1.0 (2026-12-24)
+
+New features (`#297`-`#302`):
+
+- **Photos in Media, next to the clips** (`#302`). Every photo Reelmark took has a thumbnail and opens,
+  shares and deletes like a clip. A RAW + JPEG pair (or a DNG with its picture) is one tile marked
+  "RAW + JPEG", and its files are shared and deleted together. The sidebar filters the list: All,
+  Clips, Photos or Good takes.
+- **Focus assist that ignores noise** (`#298`). Reelmark's own focus peaking softens the picture a
+  little, measures its sharpness and marks only edges well above the picture's own noise level, so a
+  dim or noisy picture no longer sparkles. A new **Focus assist sensitivity** setting goes from
+  "Only the sharpest edges" to "Finest detail". It runs on its own thread from a small copy of the
+  preview, and false colour now reads its copy there too (`#65`), so the screen stays smooth.
+- **Colour profiles** (`#301`): Standard, Flat, Log low, Log and Log strong in one Settings row. The log
+  profiles are RM Log at three strengths (about 8, 10 and 12 stops), made in the camera's tone
+  curve where the lens allows it. While recording log, the screen shows a view LUT (RM Log to
+  Rec.709 unless you chose another look), so the picture looks normal while you monitor it.
+  Picture styles and the LUT tool still work as before; the profile row shows what they add up to.
+- **23.976, 29.97 and 59.94 fps** (`#299`): a new **Fractional frame rates** switch. The camera runs at
+  24, 30 or 60 and Reelmark leaves out one frame in 1001, stamping the frames exactly
+  1001/24000 s (and so on) apart, so the clip stays in step with its sound.
+- **VP9 in WebM** (`#299`), where the phone has a VP9 encoder: written by Reelmark itself, with Opus
+  sound. Settings greys it out with the reason where it can't be used: no encoder, or a take going
+  straight from the camera. There is no proxy for a VP9 take.
+- **Preview layouts and a retro style** (`#300`): the picture full screen with the controls over it
+  (as before), between the bars (readouts above the picture, tools below it), or filling the screen
+  with whatever lies outside the recorded frame dimmed. **Style: Retro** shows the same controls
+  more compactly, in monospaced lettering.
+- **Track mode for VFX** (`#297`): with each clip, a `<clip>_track.csv` holding the phone's orientation
+  (rotation vector as a quaternion, plus the gyroscope) up to 200 times a second, each row tagged
+  with its clip time and video frame, and a `<clip>_lens.json` holding the lens: focal length,
+  sensor size, focal length and principal point in the clip's pixels, field of view, the camera's
+  own calibration and its distortion where it gives them. Both files are saved in
+  Documents/Reelmark and deleted with the clip. Track mode isn't used for slow motion or timelapse.
+
+Also fixed: a cable pulled during phone-test's screen step now still prints the commands that give
+the phone's rotation back (`#372`).
+
+Known limits: as for 1.0.0 below. The proxy is still written video first, then sound (`#26`), and
+the camera screen still sends accessibility updates about once a second (`#275`).
+
 ## 1.0.1 (2026-12-23)
 
 Fixes from review cycle 16 (`#367`-`#370`):

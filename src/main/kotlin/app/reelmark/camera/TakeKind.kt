@@ -58,6 +58,35 @@ object TakeKind {
     const val RANGE_HDR10 = 4L
     const val RANGE_HDR10_PLUS = 8L
 
+    /** Fractional rates (1.1.0, #299): 23.976, 29.97, 47.952, 59.94 and 119.88 fps are the whole
+     *  rates slowed by 1000/1001. MediaRecorder takes whole rates only, so the camera runs at the
+     *  whole rate and the GPU pipeline keeps about one frame per 1001/(1000 fps) s and stamps the
+     *  kept frames exactly that far apart: one frame in 1001 is left out, and the clip stays in
+     *  step with its sound. The frame interval in ns, or 0 when [on] is off or [fps] has no
+     *  fractional rate. Pure; unit-tested. */
+    fun fractionalPace(fps: Int, on: Boolean): Long =
+            if (on && fps in FRACTIONAL_BASES) 1_000_000_000L * 1001 / (fps * 1000L) else 0L
+
+    /** A paced frame's presentation time (#299): always on the grid of [pace] steps from the first
+     *  frame ([last] = the last stamp, -1 for the first, which takes the camera's own time [ts]).
+     *  Normally one step after the last; when the camera falls behind the pace (a slow camera, a
+     *  stall, a pause) as many whole steps as bring the stamp within 3/4 of a step of the real time,
+     *  so the picture never drifts from the sound and every step is a whole frame. The emulator's
+     *  camera gives 16 fps when asked for 24: without this its 23.976 clip drifted and jumped back
+     *  (2026-12-24). Pure; unit-tested. */
+    fun paceStamp(last: Long, ts: Long, pace: Long): Long {
+        if (last < 0 || pace <= 0) return ts
+        val steps = maxOf(1L, ((ts - last).toDouble() / pace + 0.25).toLong())
+        return last + steps * pace
+    }
+
+    /** The whole rates that have a fractional one. */
+    val FRACTIONAL_BASES = setOf(24, 30, 48, 60, 120)
+
+    /** A frame rate as shown ("23.976", "29.97", "24"). Pure; unit-tested. */
+    fun rateLabel(fps: Int, fractional: Boolean): String = if (!fractional || fps !in FRACTIONAL_BASES) fps.toString()
+    else when (fps) { 24 -> "23.976"; 30 -> "29.97"; 48 -> "47.952"; 60 -> "59.94"; else -> "119.88" }
+
     /** The 10-bit profiles a direct take may ask for: those a plain HEVC Main 10 encoder
      *  records as they are. Dolby Vision profiles are left out: they need the maker's own
      *  metadata in the stream, which Android's HEVC encoder doesn't write. */
@@ -165,9 +194,9 @@ object TakeKind {
      *  kept, else null. Due times step by [interval], so the pace doesn't drift with the camera's
      *  frame times; after a gap of a whole interval or more (a pause) it starts again from [now].
      *  Pure; unit-tested. */
-    fun lapseKeep(due: Long, now: Long, interval: Long): Long? = when {
+    fun lapseKeep(due: Long, now: Long, interval: Long, slack: Long = 0): Long? = when {
         due < 0 -> now + interval
-        now < due -> null
+        now < due - slack -> null
         now - due >= interval -> now + interval
         else -> due + interval
     }

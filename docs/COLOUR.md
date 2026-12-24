@@ -81,6 +81,35 @@ SLOPE = 0.08 / (CUT · ln 2)        ≈ 94.83     (the log part's slope at CUT)
 `RmLog.kt` holds the formula; unit tests check its documented points, the smooth join and the
 inverse (`ColourTest`).
 
+### Colour profiles and RM Log's strengths (1.1.0, #301)
+
+Settings > Colour profile sets the tone curve a clip is recorded with in one choice:
+
+| Profile | Curve | Colour mode it sets | On screen |
+|---|---|---|---|
+| Standard | the camera's own (Rec.709-like) | none (a look in the clip stays) | as recorded |
+| Flat | the camera's own flat curve | none (a look in the clip stays) | as recorded |
+| Log low | RM Log, 0.10 per stop (about 8 stops above the toe) | log | the view LUT |
+| Log | RM Log itself, 0.08 per stop (about 9.7 stops) | log | the view LUT |
+| Log strong | RM Log, 0.065 per stop (about 12 stops) | log | the view LUT |
+
+- The three strengths are the same curve with another step per stop: white (0.95) and black
+  (0.06) stay where they are, and the cut and the toe's slope follow from the step as above, so
+  the join stays smooth (`LogStrength` in `RmLog.kt`).
+- They are made where RM Log is made (below): in the camera's tone curve where the lens takes one,
+  otherwise on the GPU.
+- **View LUT.** While log is recorded the screen shows the chosen look, or RM Log to Rec.709 when
+  none is chosen, so log looks normal while monitoring. The looks are made for RM Log itself, so a
+  clip in Log low or Log strong is first read as RM Log's own code (decode at its strength,
+  encode as RM Log), on the GPU and in the analysis copy alike. A look recorded into the clip
+  works the same way.
+- **How they relate to the rest.** The profile isn't a separate setting: it is the colour mode,
+  the camera curve (rec709 or flat) and the log strength together, and the row shows the profile
+  those settings add up to. Picture styles stay looks with a curve preset, and the LUT tool still
+  chooses the look. Choosing a picture style or a colour mode can change the profile shown, but
+  nothing is set twice. The clip's notes name the strength ("RM Log strong (on screen: RM Log to
+  Rec.709)").
+
 ### Where RM Log is made
 
 1. **In the camera** where the lens takes a tone curve (`TONEMAP_MODE_CONTRAST_CURVE` with at

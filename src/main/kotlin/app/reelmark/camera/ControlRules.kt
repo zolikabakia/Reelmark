@@ -83,6 +83,7 @@ object ControlRules {
         Formats.VideoCodec.HEVC -> 0.09
         Formats.VideoCodec.HEVC10, Formats.VideoCodec.HDR_HLG -> 0.11
         Formats.VideoCodec.AV1 -> 0.07
+        Formats.VideoCodec.VP9 -> 0.09   // about HEVC's efficiency (#299)
     }
 
     /** The bitrate from the picture: width x height x frames a second x bits a pixel, within
@@ -101,6 +102,40 @@ object ControlRules {
     /** The side insets to lay out with (#345): a mirrored (left-handed) layout is flipped after it
      *  is worked out, so the real left inset is kept clear on its right. Pure; unit-tested. */
     fun layoutInsets(left: Int, right: Int, mirrored: Boolean): Pair<Int, Int> = if (mirrored) right to left else left to right
+
+    /** Preview layouts (1.1.0, #300). */
+    enum class PreviewLayout(val key: String, val title: String) {
+        FIT("fit", "Full screen (the whole frame, the controls over it)"),
+        BARS("bars", "Between the bars (the readouts above the picture, the tools below)"),
+        FILL("fill", "Full screen, surroundings dimmed (the picture fills the screen)");
+
+        companion object {
+            fun of(key: String) = entries.firstOrNull { it.key == key } ?: FIT
+        }
+    }
+
+    /** The picture box (left, top, right, bottom) in the area [l]..[r] x [t]..[b] for [layout] and
+     *  a frame of [ratio] (width / height): FIT, the largest box of the frame's shape, at the top
+     *  ([topAligned]) or centred; BARS, the same between the top bar's bottom [barTop] and the
+     *  bottom bar's top [barBottom]; FILL, the whole area (the camera picture fills it, and what
+     *  lies outside the recorded frame is dimmed). Pure; unit-tested. */
+    fun previewBox(layout: PreviewLayout, l: Float, t: Float, r: Float, b: Float, ratio: Float, barTop: Float, barBottom: Float,
+                   topAligned: Boolean): FloatArray {
+        if (layout == PreviewLayout.FILL) return floatArrayOf(l, t, r, b)
+        val top = if (layout == PreviewLayout.BARS) maxOf(t, barTop) else t
+        val bottom = if (layout == PreviewLayout.BARS) minOf(b, barBottom) else b
+        val aw = r - l
+        val ah = maxOf(1f, bottom - top)
+        var w = aw
+        var h = w / ratio
+        if (h > ah) {
+            h = ah
+            w = h * ratio
+        }
+        val x = l + (aw - w) / 2
+        val y = if (topAligned && layout == PreviewLayout.FIT) top else top + (ah - h) / 2
+        return floatArrayOf(x, y, x + w, y + h)
+    }
 
     /** Sideways (#363): the tab bar from [right] - [railW] to [right] (the edge of the usable
      *  area), and the background strip from [right] to the screen's edge [w]: left, right of the

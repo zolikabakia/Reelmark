@@ -62,7 +62,7 @@ person's decision as with #303). Don't change the repository's git config.
 ## Tests and checks
 
 ```
-gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 231): clip notes (incl. the move out of the
+gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 247): the 1.1.0 features (Release110Test: photo shots and the Media filter, noise-robust peaking, log strengths and profiles, fractional pacing, WebM timing, VP9 greying, preview layouts, track rows and lens intrinsics); clip notes (incl. the move out of the
                             settings file and one save per burst), presets and lens limits, frame
                             watch, audio meter (incl. who releases the microphone), orientation,
                             lens rules (frame rates, correction, listing, LEGACY stream cap),
@@ -176,6 +176,21 @@ several screenshots for comparison. Screenshots are full device resolution (2160
   fails, #370), `--el build_delay_ms <ms>` (each direct build waits that long, #368), `--ez
   press_again true` (a refused press is made once more 1.5 s later). The record test's JSON also gives `codec_recorded`, `direct` and
   `capture_fps` (#349), and since 1.0.0 `lens_high_speed`, `lens_hlg10`, `lens_ten_bit` (#357); the screen tour has 18 screens (a take with the ISO panel open, #339).
+- 1.1.0 test extras (debug builds). Record tests: `--ez fractional true` (23.976 / 29.97 / 59.94
+  with `--ei fps 24|30|60`, #299), `--es codec vp9` (VP9 in WebM), `--es colour_profile
+  standard|flat|loglow|log|logstrong` (applied after `colour_mode` and `lut`, #301), `--ez track
+  true` (track mode, #297); the JSON also gives `rate`, `colour_profile`, `log_strength`,
+  `track_rows` and `track_name` (the track files are `Documents/Reelmark/<track_name>_track.csv` and
+  `_lens.json`). Any launch: `--es media_filter all|clips|photos` (Media opens on that list after
+  2.5 s), `--ez media_delete_photo true` / `--ez media_delete_clip true` (the newest photo, every file
+  of it, or the newest clip with its proxy and track files, is deleted without the dialog after
+  4 s), `--es tools peak|zebra|false|none` (the picture tools on, the rest off; with `--es peak_sens
+  1..10`), `--ez engine_peaking true` (focus assist as the engine drew it before 1.1.0, for the
+  comparison), `--es preview_layout fit|bars|fill`, `--es ui_style modern|retro` (#300). Scripts:
+  `build/r22_takes.py` (the 1.1.0 takes, frame steps read from the MP4), `build/r22_peakperf.py`
+  (gfxinfo with and without each focus assist), `build/r22_layouts.py` (the layouts and styles,
+  three ways round, two screen sizes), `build/r22_372.sh` (phone-test's screen step with the cable
+  pulled).
 - `--es bench hdr|heic|avif` (0.5.2, any launch of a debug build): times work that was too slow on
   the test phone, at its picture sizes, and saves nothing: `hdr` fuses four 4624x3472 frames as the
   Photo mode's HDR does, `heic` and `avif` encode a 4032x2268 and a 1920x1080 picture; the times are

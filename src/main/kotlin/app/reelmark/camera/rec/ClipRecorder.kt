@@ -74,6 +74,8 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             /** The lens gives a 10-bit picture a direct take can record (HLG10, HDR10 or HDR10+,
              *  Android 13+; never in slow motion): a direct 10-bit take needs it (0.5.2). */
             val tenBitCamera: Boolean = false,
+            /** 23.976 / 29.97 ... instead of the whole rate (#299): the pipeline paces the frames. */
+            val fractional: Boolean = false,
     ) {
         /** The same recording settings (the microphone by its id; [chosen] is the recorder's; the
          *  audio bitrate follows the camera profile and is not compared, as before). */
@@ -81,7 +83,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
 
         private fun key() = copy(mic = null, chosen = null, audioBitrate = 0)
 
-        override fun toString() = "${width}x$height@$fps " + (chosen ?: codec).title + " " + bitrate / 1000 + "kb/s" +
+        override fun toString() = "${width}x$height@" + app.reelmark.camera.TakeKind.rateLabel(fps, fractional) + " " + (chosen ?: codec).title + " " + bitrate / 1000 + "kb/s" +
                 (if (audio) " audio ${channels}ch ${sampleRate}Hz" else " no audio") + (if (proxy) " +proxy" else "") +
                 (if (direct) " direct (turn $rotation)" else "") +
                 (if (captureRate > 0 && kotlin.math.abs(captureRate - fps) > 0.01) " captured at %.2f fps".format(java.util.Locale.US, captureRate) else "")
@@ -131,6 +133,8 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
     /** One prepared recording: file + recorder + pipeline target. */
     private class Slot(val spec: Spec, val location: Location?, val limit: Long) {
         var mr: MediaRecorder? = null
+        /** A VP9 take's own writer (#299) instead of [mr]. */
+        var webm: WebmWriter? = null
         var uri: Uri? = null
         var pfd: ParcelFileDescriptor? = null
         var target: FramePipeline.Target? = null
@@ -203,6 +207,18 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
     @Volatile var lastStartedSpec: Spec? = null
         private set
 
+    /** The first frame's time of the take recording now (0 before it), monotonic ns; a take
+     *  straight from the camera, whose frames the app doesn't see, counts from its start (#297). */
+    fun firstFrameStampNs(): Long {
+        val s = recording ?: return 0L
+        return s.target?.firstStampNs?.takeIf { it > 0 } ?: if (s.spec.direct) startNanos else 0L
+    }
+
+    @Volatile private var startNanos = 0L
+
+    /** Time paused so far in the take recording now, ms (pauses left out of the clip, #297). */
+    fun pausedTotalMs(): Long = pausedTotal
+
     /** The take is paused (0.5.1): one clip, its recorders paused together, the time left out. */
     @Volatile var isPaused = false
         private set
@@ -225,6 +241,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
                     s.ptarget?.held = true
                 } else {
                     s.mr?.pause()
+                    s.webm?.pause()
                     s.pmr?.pause()
                 }
                 pausedAt = SystemClock.uptimeMillis()
@@ -249,6 +266,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
                     s.ptarget?.held = false
                 } else {
                     s.mr?.resume()
+                    s.webm?.resume()
                     s.pmr?.resume()
                 }
                 pausedTotal += SystemClock.uptimeMillis() - pausedAt
@@ -265,6 +283,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
     /** Peak microphone level since the last call (0..32767) while recording. */
     fun maxAmplitude(): Int {
         val s = recording ?: return 0
+        s.webm?.let { return if (s.spec.audio) it.maxAmplitude() else 0 }
         val mr = s.mr ?: return 0   // read once: the recorder thread may clear it (#97)
         return try {
             if (s.spec.audio) mr.maxAmplitude else 0
@@ -355,7 +374,8 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
                 return@post
             }
             val target = s?.target
-            if (s == null || mr == null || target == null) {
+            val webm = s?.webm
+            if (s == null || (mr == null && webm == null) || target == null) {
                 ui.post { listener.onStartFailed("The recorder isn't ready") }
                 return@post
             }
@@ -375,7 +395,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             s.ptarget?.tex = tex
             try {
                 check(!testFailStart) { "start failure requested for a test" }
-                mr.start()
+                if (webm != null) webm.start() else mr?.start()
             } catch (e: RuntimeException) {
                 Log.e(TAG, "start failed", e)
                 discard(s)
@@ -402,6 +422,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             lastStartedSpec = s.spec
             isRecording = true
             startUptime = SystemClock.uptimeMillis()
+            startNanos = System.nanoTime()
             isPaused = false
             pausedTotal = 0
             pendingName = clipName
@@ -482,6 +503,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         var stopOk = true
         try {
             s.mr?.stop()
+            s.webm?.stop()
         } catch (e: RuntimeException) {
             Log.w(TAG, "stop failed (no frames?)", e)
             stopOk = false
@@ -513,7 +535,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         val last = s.uri
         if (last != null && if (s.part <= 1) ok else stopOk) {
             uri = last
-            publish(last, partName(name, s.part))
+            publish(last, partName(name, s.part), if (s.spec.chosen?.webm == true) "webm" else "mp4")
         } else {
             // a later part whose stop failed is unreadable: not published, and the take ends with
             // the part before it, which is already saved (#111)
@@ -639,10 +661,10 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
 
     // ------------------------------------------------------------------------------------------
 
-    private fun insertPending(displayName: String, folder: String): Uri {
+    private fun insertPending(displayName: String, folder: String, mime: String = "video/mp4"): Uri {
         val cv = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.MIME_TYPE, mime)
             put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/" + folder)
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
@@ -708,6 +730,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         // working, turns HLG off for this run; any other failure tries HLG again next time (#206)
         var hlgTargetRefused = false
         if (spec.direct) return buildDirect(s, t0)
+        if (spec.chosen == Formats.VideoCodec.VP9) return buildWebm(s, t0)
         try {
             check(pipeline.isOk) { "no video pipeline" }
             val u = insertPending("RM_next_" + System.currentTimeMillis() + ".mp4", FOLDER)
@@ -728,6 +751,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
                 error("the video pipeline refused the recorder")
             }
             s.target?.setLapse(app.reelmark.camera.TakeKind.lapseIntervalNs(spec.captureRate, spec.fps), spec.fps)
+            s.target?.setPace(app.reelmark.camera.TakeKind.fractionalPace(spec.fps, spec.fractional))
         } catch (e: Exception) {
             Log.e(TAG, "prepare failed: $spec", e)
             discard(s)
@@ -776,12 +800,44 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
                 pmr.prepare()
                 s.ptarget = pipeline.addTarget(pmr.surface, proxyW(spec), proxyH(spec), bt709 = true) ?: error("the video pipeline refused the proxy")
                 s.ptarget?.setLapse(app.reelmark.camera.TakeKind.lapseIntervalNs(spec.captureRate, spec.fps), spec.fps)
+                s.ptarget?.setPace(app.reelmark.camera.TakeKind.fractionalPace(spec.fps, spec.fractional))
             } catch (e: Exception) {
                 Log.w(TAG, "proxy can't be prepared; recording without it", e)
                 dropProxy(s)
             }
         }
         Log.i(TAG, "prepared $spec in ${SystemClock.uptimeMillis() - t0} ms, part limit ${s.limit / 1000} KB")
+        return s
+    }
+
+    /** A VP9 take (#299): Reelmark's own WebM writer behind the pipeline, as MediaRecorder is for the
+     *  other codecs; no proxy. */
+    private fun buildWebm(s: Slot, t0: Long): Slot? {
+        val spec = s.spec
+        try {
+            check(pipeline.isOk) { "no video pipeline" }
+            val u = insertPending("RM_next_" + System.currentTimeMillis() + ".webm", FOLDER, "video/webm")
+            s.uri = u
+            val pfd = context.contentResolver.openFileDescriptor(u, "rw") ?: error("no file for the clip")
+            s.pfd = pfd
+            val w = WebmWriter(pfd.fileDescriptor, spec.width, spec.height, spec.fps, spec.bitrate, spec.audio, spec.audioSource,
+                    spec.channels, spec.audioBitrate, spec.mic)
+            s.webm = w
+            w.prepare()
+            val surface = w.surface ?: error("no encoder surface")
+            s.target = pipeline.addTarget(surface, spec.width, spec.height, false, bt709 = true) ?: error("the video pipeline refused the VP9 encoder")
+            s.target?.setLapse(app.reelmark.camera.TakeKind.lapseIntervalNs(spec.captureRate, spec.fps), spec.fps)
+            s.target?.setPace(app.reelmark.camera.TakeKind.fractionalPace(spec.fps, spec.fractional))
+            if (spec.audio && !w.withSound) ui.post { listener.onWarning("No sound in VP9 clips here: the phone has no Opus encoder") }
+        } catch (e: Exception) {
+            Log.e(TAG, "WebM prepare failed: $spec", e)
+            discard(s)
+            ui.post { listener.onWarning("The VP9 recorder could not be prepared") }
+            return null
+        }
+        if (spec.proxy && warnedFallbacks.add("proxy/webm"))
+            ui.post { listener.onWarning("No proxy with VP9 clips") }
+        Log.i(TAG, "prepared WebM $spec in ${SystemClock.uptimeMillis() - t0} ms")
         return s
     }
 
@@ -953,6 +1009,8 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         s.target = null
         s.ptarget = null
         s.mr?.release()
+        s.webm?.release()
+        s.webm = null
         s.pmr?.release()
         s.mr = null
         s.pmr = null
@@ -976,11 +1034,11 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         }
     }
 
-    private fun publish(uri: Uri, name: String?) {
+    private fun publish(uri: Uri, name: String?, ext: String = "mp4") {
         try {
             val cv = ContentValues().apply {
                 put(MediaStore.Video.Media.IS_PENDING, 0)
-                if (name != null) put(MediaStore.Video.Media.DISPLAY_NAME, "$name.mp4")
+                if (name != null) put(MediaStore.Video.Media.DISPLAY_NAME, "$name.$ext")   // a VP9 take is .webm (#299)
             }
             context.contentResolver.update(uri, cv, null, null)
         } catch (e: Exception) {
@@ -1370,6 +1428,8 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         private fun setVideoCodec(mr: MediaRecorder, s: Spec) {
             when (s.chosen ?: Formats.VideoCodec.H264) {
                 Formats.VideoCodec.H264 -> mr.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+                // VP9 takes go through WebmWriter, never MediaRecorder (#299); a stray one is H.264
+                Formats.VideoCodec.VP9 -> mr.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
                 Formats.VideoCodec.HEVC -> mr.setVideoEncoder(MediaRecorder.VideoEncoder.HEVC)
                 Formats.VideoCodec.HEVC10 -> {
                     mr.setVideoEncoder(MediaRecorder.VideoEncoder.HEVC)

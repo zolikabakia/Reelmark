@@ -13,7 +13,9 @@ package app.reelmark.camera.colour
  *  picture ([Source.STANDARD], taken as sRGB) or its HLG output ([Source.HLG]) to RM Log. */
 data class ColourPlan(val mode: Mode, val lutId: String?, val interp: Lut.Interp, val measureLook: Boolean, val source: Source,
                       /** "Look in proxy": with the log in the clip, the proxy carries the look (#212). */
-                      val lookInProxy: Boolean = true) {
+                      val lookInProxy: Boolean = true,
+                      /** RM Log's strength (1.1.0, #301): Log low, Log, Log strong. */
+                      val strength: LogStrength = LogStrength.NORMAL) {
     enum class Mode(val key: String) {
         NONE("none"), LOOK("look"), LOG("log");
 
@@ -69,18 +71,30 @@ data class ColourPlan(val mode: Mode, val lutId: String?, val interp: Lut.Interp
     fun describe(lutTitle: String?): String = when {
         !active -> ""
         mode == Mode.LOOK && lutTitle != null -> "Look: $lutTitle"
-        mode == Mode.LOOK -> "RM Log"
-        lutTitle != null -> "RM Log (on screen: $lutTitle)"
-        else -> "RM Log"
+        mode == Mode.LOOK -> logName
+        lutTitle != null -> "$logName (on screen: $lutTitle)"
+        else -> logName
     }
+
+    /** The log's name in notes: "RM Log", "RM Log low", "RM Log strong" (#301). */
+    val logName get() = when (strength) { LogStrength.LOW -> "RM Log low"; LogStrength.STRONG -> "RM Log strong"; else -> "RM Log" }
 
     companion object {
         /** The conversion as a 256-entry table (0..1) for the CPU (the analysis copy). */
-        fun convertTable(c: Convert): FloatArray? = when (c) {
+        fun convertTable(c: Convert, s: LogStrength = LogStrength.NORMAL): FloatArray? = when (c) {
             Convert.NONE -> null
-            Convert.FROM_SRGB -> FloatArray(256) { RmLog.encode(Transfer.srgbToLinear(it / 255.0)).toFloat() }
+            Convert.FROM_SRGB -> FloatArray(256) { s.encode(Transfer.srgbToLinear(it / 255.0)).toFloat() }
             // HLG's peak is ~12x reference white; reference white (75 % HLG) maps to RM Log's clip
-            Convert.FROM_HLG -> FloatArray(256) { RmLog.encode(Transfer.hlgToLinear(it / 255.0) * HLG_SCALE).toFloat() }
+            Convert.FROM_HLG -> FloatArray(256) { s.encode(Transfer.hlgToLinear(it / 255.0) * HLG_SCALE).toFloat() }
+        }
+
+        /** The table the analysis copy goes through before a LUT (#301): the conversion, then a log
+         *  of another strength as RM Log's own code, which the looks are made for; null when nothing
+         *  is to be done. */
+        fun lutInputTable(c: Convert, s: LogStrength): FloatArray? {
+            val t = convertTable(c, s)
+            if (s == LogStrength.NORMAL) return t
+            return FloatArray(256) { i -> s.toRmLog((t?.get(i) ?: (i / 255f)).toDouble()).toFloat() }
         }
 
         /** HLG scene light 1.0 is its peak; 0.75 HLG code (reference white) is ~0.265 of that. */

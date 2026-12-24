@@ -85,7 +85,13 @@ bash tools/phone-test.sh
   with Reelmark's own start trace. Since 0.5.3: a take the lens or encoder can't make as asked (no
   240 fps, no 10-bit route) shows as SKIP with what it recorded, from the take's JSON
   (`codec_recorded`, `capture_fps`); since 1.0.0 only when the lens doesn't list what was asked
-  (`lens_high_speed`, `lens_hlg10`, `lens_ten_bit` in the same JSON), else it is a FAIL. The
+  (`lens_high_speed`, `lens_hlg10`, `lens_ten_bit` in the same JSON), else it is a FAIL. Since
+  1.1.0 there are more takes, each with a check: `fps23976` and `fps2997` (the clip's rate
+  24000/1001 and 30000/1001), `vp9` (VP9 in a .webm where the phone has a VP9 encoder, else SKIP
+  with what it recorded), `track` (track mode: the clip's `_track.csv` and `_lens.json` are pulled
+  from Documents/Reelmark into `clips/`, with 400 or more poses for 8 s and the last pose's frame
+  matching the clip's length), and the colour profiles `profile-flat`, `-loglow`, `-logstrong`,
+  `-log` and `-standard` (one frame of each clip is saved beside it for a look). The
   phone's whole log is kept before the cold starts (`logcat-full.txt`; `logcat-coldstart.txt`
   after them). If the run is stopped early with Ctrl-C, the phone's auto-rotate and your Reelmark
   settings are put back; if the cable is pulled the phone can't be reached, so the script prints

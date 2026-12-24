@@ -23,9 +23,10 @@ import kotlin.math.sin
 /** Draws the monitoring tools over the live preview: false colour, zebra, focus assist, frame
  *  guides, safe area, grid and the tap-to-focus marker. Called by the engine's overlay canvas.
  *
- *  Zebra and focus-assist images come from Open Camera's preview analysis. False colour is
- *  Reelmark's own: a small copy of the preview is taken a few times a second, mapped to exposure
- *  bands on a background thread, and stretched over the preview.
+ *  Zebra comes from Open Camera's preview analysis. False colour and focus assist are Reelmark's
+ *  own (focus assist since 1.1.0, #298): a small copy of the preview is read back a few times a
+ *  second on a background thread (never the UI thread, #65), mapped to exposure bands and/or
+ *  searched for edges in focus (PeakFilter), and stretched over the preview.
  */
 class OverlayDrawer {
     private val line = Theme.stroke(Color.WHITE, 1.2f)
@@ -51,6 +52,12 @@ class OverlayDrawer {
     private val levelLine = Theme.stroke(Color.WHITE, 2f)
     private val levelDim = Theme.stroke(0x99FFFFFF.toInt(), 1.4f)
     private val levelFill = Theme.fill(Theme.ACCENT)
+
+    /** Full screen with the surroundings dimmed (1.1.0, #300): the recorded frame's shape (width /
+     *  height) in the picture; outside it the picture is dimmed. 0 = off. */
+    @Volatile var surroundRatio = 0f
+    private val surroundShade = Theme.fill(0x8C000000.toInt())
+    private val surroundRect = RectF()
 
     /** The Photo mode's countdown or progress, drawn large in the middle (#273); null for none. */
     @Volatile var banner: String? = null
@@ -174,20 +181,21 @@ class OverlayDrawer {
         full.set(-offX, -offY, fullW - offX, fullH - offY)
         // false colour replaces the picture, so it goes first
         if (Prefs.bool(Prefs.T_FALSE)) {
-            startFalseColor()
             falseColor?.let {
                 src.set(0, 0, it.width, it.height)
                 c.drawBitmap(it, src, full, blocky)
             }
-        } else {
-            stopFalseColor()
         }
         if (Prefs.bool(Prefs.T_ZEBRA))
             p.zebraStripesBitmap?.let {
                 src.set(0, 0, it.width, it.height)
                 c.drawBitmap(it, src, full, bmp)
             }
-        val peak = if (Prefs.bool(Prefs.T_PEAK)) p.focusPeakingBitmap else null
+        // focus assist: Reelmark's own edges (#298), from the same background copy as false colour
+        val peakOn = Prefs.bool(Prefs.T_PEAK)
+        val ours = peakOn && !enginePeakingForTest
+        if (ours || Prefs.bool(Prefs.T_FALSE)) startAnalysis() else stopAnalysis()
+        val peak = if (!peakOn) null else if (enginePeakingForTest) p.focusPeakingBitmap else peakMask
         if (peak != null) {
             val pc = colorOf(Prefs.str(Prefs.PEAK_COLOR))
             val filter = peakFilter?.takeIf { peakFilterColor == pc }
@@ -209,6 +217,18 @@ class OverlayDrawer {
             }
             c.drawBitmap(peak, src, full, bmp)
             bmp.colorFilter = null
+        }
+
+        // the surroundings outside the recorded frame, dimmed (#300): the frame is the largest box
+        // of its shape in the camera picture, which fills the screen
+        val sr = surroundRatio
+        if (sr > 0f) {
+            fit(full.width().toInt(), full.height().toInt(), sr, surroundRect)
+            surroundRect.offset(full.left, full.top)
+            c.drawRect(0f, 0f, w.toFloat(), maxOf(0f, surroundRect.top), surroundShade)
+            c.drawRect(0f, minOf(h.toFloat(), surroundRect.bottom), w.toFloat(), h.toFloat(), surroundShade)
+            c.drawRect(0f, surroundRect.top, maxOf(0f, surroundRect.left), surroundRect.bottom, surroundShade)
+            c.drawRect(minOf(w.toFloat(), surroundRect.right), surroundRect.top, w.toFloat(), surroundRect.bottom, surroundShade)
         }
 
         val opacity = Prefs.integer(Prefs.GUIDE_OPACITY)
@@ -336,72 +356,117 @@ class OverlayDrawer {
         }
     }
 
-    // ---- false colour ----
+    // ---- false colour and focus assist (#298, #65) ----
 
-    private fun startFalseColor() {
-        if (falseRunning)
+    /** The edges in focus as a white mask (alpha), stretched over the picture and coloured when drawn. */
+    @Volatile private var peakMask: Bitmap? = null
+    private var analysisRunning = false
+    private val falseSpare = arrayOfNulls<Bitmap>(2)
+    private val peakSpare = arrayOfNulls<Bitmap>(2)
+    private var falseNext = 0
+    private var peakNext = 0
+    private var grabBmp: Bitmap? = null
+    private var luma = IntArray(0)
+    private var edges = ByteArray(0)
+    private var mask = IntArray(0)
+    private var work: PeakFilter.Work? = null
+    private var timedNs = 0L
+    private var timedRuns = 0
+
+    private fun startAnalysis() {
+        if (analysisRunning)
             return
-        falseRunning = true
+        analysisRunning = true
         if (thread == null) {
-            val t = HandlerThread("falsecolor").apply { start() }
+            val t = HandlerThread("rm-analysis").apply { start() }
             thread = t
             worker = Handler(t.looper)
         }
-        ui.post(grab)
+        worker?.post(grab)
     }
 
-    private fun stopFalseColor() {
-        if (!falseRunning)
+    private fun stopAnalysis() {
+        if (!analysisRunning)
             return
-        falseRunning = false
-        ui.removeCallbacks(grab)
+        analysisRunning = false
+        worker?.removeCallbacks(grab)
         falseColor = null
+        peakMask = null
     }
 
+    /** On the analysis thread: the preview read back small (TextureView.getBitmap off the UI
+     *  thread, as the engine's own analysis does, #65), then false colour and/or focus assist. */
     private val grab: Runnable = object : Runnable {
         override fun run() {
-            if (!falseRunning)
+            if (!analysisRunning)
                 return
+            val t0 = System.nanoTime()
             val v = preview?.view as? TextureView
-            if (v != null && !processing && v.isAvailable) {
-                // small copy into one of two reused bitmaps (no allocation per grab, #65): false
-                // colour reads as exposure bands, detail isn't needed. A grab is skipped while the
-                // previous one is still being processed.
-                val into = spare[next]?.takeUnless { it.isRecycled }
-                        ?: Bitmap.createBitmap(192, 108, Bitmap.Config.ARGB_8888).also { spare[next] = it }
-                next = 1 - next
-                val small: Bitmap? = v.getBitmap(into)
-                if (small != null) {
-                    processing = true
-                    worker?.post {
-                        // the same signal the histogram and zebras measure: RM Log or the LUT's look
-                        Preview.preview_bitmap_filter?.apply(small)
-                        process(small)
-                        processing = false
-                    }
+            val peakOn = Prefs.bool(Prefs.T_PEAK) && !enginePeakingForTest
+            val falseOn = Prefs.bool(Prefs.T_FALSE)
+            // focus assist needs some detail; false colour alone reads exposure bands from less
+            val gw = if (peakOn) PEAK_W else 192
+            val gh = if (peakOn) PEAK_H else 108
+            if (v != null && v.isAvailable) {
+                val into = grabBmp?.takeIf { it.width == gw && !it.isRecycled }
+                        ?: Bitmap.createBitmap(gw, gh, Bitmap.Config.ARGB_8888).also { grabBmp = it }
+                val got: Bitmap? = try {
+                    v.getBitmap(into)
+                } catch (e: RuntimeException) {
+                    null   // the surface went away meanwhile
+                }
+                if (got != null) {
+                    // the same signal the histogram and zebras measure: RM Log or the LUT's look
+                    Preview.preview_bitmap_filter?.apply(got)
+                    analyse(got, peakOn, falseOn)
                 }
             }
-            ui.postDelayed(this, 150)
+            if (net.sourceforge.opencamera.BuildConfig.DEBUG) {
+                timedNs += System.nanoTime() - t0
+                if (++timedRuns == 50) {
+                    Log.i("Reelmark", String.format(java.util.Locale.US, "analysis (%s%s): %.2f ms average over 50 copies, off the UI thread",
+                            if (peakOn) "focus assist" else "", if (falseOn) (if (peakOn) " + " else "") + "false colour" else "", timedNs / 50e6))
+                    timedNs = 0
+                    timedRuns = 0
+                }
+            }
+            worker?.postDelayed(this, if (peakOn) 120 else 150)
         }
     }
 
-    private fun process(b: Bitmap) {
+    private fun analyse(b: Bitmap, peakOn: Boolean, falseOn: Boolean) {
         val w = b.width
         val h = b.height
-        if (pixels.size != w * h)
+        if (pixels.size != w * h) {
             pixels = IntArray(w * h)
-        b.getPixels(pixels, 0, w, 0, 0, w, h)
-        for (i in pixels.indices) {
-            val p = pixels[i]
-            val y = (((p shr 16) and 0xFF) * 54 + ((p shr 8) and 0xFF) * 183 + (p and 0xFF) * 19) shr 8
-            pixels[i] = band(y * 100 / 255, y)
+            luma = IntArray(w * h)
+            edges = ByteArray(w * h)
         }
-        b.setPixels(pixels, 0, w, 0, 0, w, h)
-        falseColor = b
+        b.getPixels(pixels, 0, w, 0, 0, w, h)
+        for (i in pixels.indices) luma[i] = PeakFilter.luma(pixels[i])
+        if (peakOn) {
+            val k = work?.takeIf { it.w == w && it.h == h } ?: PeakFilter.Work(w, h).also { work = it }
+            PeakFilter.edges(luma, w, h, Prefs.integer(Prefs.PEAK_SENS), edges, k)
+            val out = peakSpare[peakNext]?.takeIf { it.width == w && !it.isRecycled }
+                    ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { peakSpare[peakNext] = it }
+            peakNext = 1 - peakNext
+            if (mask.size != w * h) mask = IntArray(w * h)
+            for (i in mask.indices) mask[i] = if (edges[i].toInt() != 0) -1 else 0
+            out.setPixels(mask, 0, w, 0, 0, w, h)
+            peakMask = out
+        } else peakMask = null
+        if (falseOn) {
+            val out = falseSpare[falseNext]?.takeIf { it.width == w && !it.isRecycled }
+                    ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { falseSpare[falseNext] = it }
+            falseNext = 1 - falseNext
+            for (i in pixels.indices) pixels[i] = band(luma[i] * 100 / 255, luma[i])
+            out.setPixels(pixels, 0, w, 0, 0, w, h)
+            falseColor = out
+        } else falseColor = null
     }
 
     fun release() {
-        stopFalseColor()
+        stopAnalysis()
         thread?.quitSafely()
         thread = null
     }
@@ -409,6 +474,14 @@ class OverlayDrawer {
     companion object {
         /** How long a tap's marker stays on the picture. */
         const val TAP_MARK_MS = 1500L
+
+        /** The focus-assist copy's size: enough detail for edges, cheap enough at 8 copies a second. */
+        const val PEAK_W = 480
+        const val PEAK_H = 270
+
+        /** Debug test hook (engine_peaking): the engine's focus peaking as before 1.1.0, for the
+         *  before/after measurement of #298. */
+        @Volatile var enginePeakingForTest = false
 
         /** Debug test hook (test_faces): two test faces drawn as detected ones (#225). */
         @Volatile var testFacesForTest = false

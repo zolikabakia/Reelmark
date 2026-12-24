@@ -157,10 +157,11 @@ pull_clip() {  # name: copy the clip a record test made and describe it with ffp
   [ -n "$uri" ] || return 0
   path=$(adb shell content query --uri "$uri" --projection _data 2>/dev/null | sed -n 's/.*_data=\(.*\)$/\1/p' | tr -d '\r')
   [ -n "$path" ] || return 0
-  adb pull "$path" "$OUT/clips/$name.mp4" >/dev/null 2>&1 || return 0
+  local ext=mp4; case "$path" in *.webm) ext=webm;; esac   # 1.1.0: VP9 clips are WebM (#299)
+  adb pull "$path" "$OUT/clips/$name.$ext" >/dev/null 2>&1 || return 0
   if command -v ffprobe >/dev/null; then
     ffprobe -v error -show_entries stream=codec_name,profile,width,height,pix_fmt,r_frame_rate,avg_frame_rate,nb_frames,color_transfer,color_primaries,color_space,bit_rate:format=duration,size \
-      -of default=noprint_wrappers=1 "$OUT/clips/$name.mp4" > "$OUT/clips/$name.ffprobe.txt" 2>&1
+      -of default=noprint_wrappers=1 "$OUT/clips/$name.$ext" > "$OUT/clips/$name.ffprobe.txt" 2>&1
   fi
 }
 
@@ -193,7 +194,8 @@ pull_proxy() {  # name: copy the proxy of the take rec-<name> made (Movies/Reelm
 # (0.5.0: the Video mode, and no timelapse; older APKs ignore capture_mode and lapse_s)
 BASE=(--es codec hevc --es colour_mode none --es lut b:rm709 --ez proxy false --ez look_in_proxy true
       --ez vertical false --es clip_shape auto --es resolution 1080 --ei fps 24 --es still_format jpeg
-      --es capture_mode video --es lapse_s 0 --ez exposure_auto true)
+      --es capture_mode video --es lapse_s 0 --ez exposure_auto true
+      --ez fractional false --ez track false)   # 1.1.0 (#299, #297); older APKs ignore them
 
 rec() {  # name lens hold_ms [extras...]: one take with the given settings
   local name=$1 lens=$2 hold=$3; shift 3
@@ -270,6 +272,34 @@ rec landscape-upright "$MAIN" 4000 --es codec hevc --es colour_mode none --es cl
 rec landscape-sideways "$MAIN" 4000 --es codec hevc --es colour_mode none --ei test_orientation 90
 rec landscape-sideways-4k "$MAIN" 4000 --es codec hevc --es colour_mode none --ei test_orientation 90 --es resolution 2160
 
+# ---- 1.1.0: fractional rates, VP9, track mode, colour profiles ----------------------------------
+say "1.1.0: 23.976, 29.97, VP9, track mode and the colour profiles (each 4-8 s)"
+# fractional rates (#299): the camera runs at 24 / 30, the GPU pipeline keeps 1000 frames in 1001
+# and stamps them 1001/24000 s (1001/30000 s) apart; the clip's rate should read 24000/1001 (30000/1001)
+rec fps23976    "$MAIN" 8000 --ei fps 24 --ez fractional true
+rec fps2997     "$MAIN" 8000 --ei fps 30 --ez fractional true
+# VP9 in WebM (#299), Reelmark's own encoder and muxer with Opus sound; where the phone has no VP9
+# encoder the take falls back to H.264 (codec_recorded says which; Settings greys VP9 with the reason)
+rec vp9         "$MAIN" 6000 --es codec vp9
+# track mode (#297): the clip, plus <clip>_track.csv (poses at up to 200 Hz, frame-matched) and
+# <clip>_lens.json (intrinsics) in Documents/Reelmark, pulled beside the clip
+rec track       "$MAIN" 8000 --ez track true
+tn=$(grep -o '"track_name": *"[^"]*"' "$OUT/rec-track.json" 2>/dev/null | cut -d'"' -f4); tn=${tn%.*}
+if [ -n "$tn" ]; then
+  sleep 2   # the files are saved a moment after the clip
+  adb pull "/sdcard/Documents/Reelmark/${tn}_track.csv" "$OUT/clips/rec-track_track.csv" >/dev/null 2>&1 || echo "   (no track CSV)" | tee -a "$LOG"
+  adb pull "/sdcard/Documents/Reelmark/${tn}_lens.json" "$OUT/clips/rec-track_lens.json" >/dev/null 2>&1 || echo "   (no lens JSON)" | tee -a "$LOG"
+fi
+# colour profiles (#301): the camera's tone curve; the log ones are recorded as log with the view LUT
+# on screen (the take's PNG shows the screen, a frame of each clip shows what was recorded). The last
+# take puts Standard back for the takes after these.
+for p in flat loglow logstrong log standard; do
+  rec "profile-$p" "$MAIN" 4000 --es colour_profile "$p"
+  if command -v ffmpeg >/dev/null && [ -f "$OUT/clips/rec-profile-$p.mp4" ]; then
+    ffmpeg -v error -ss 2 -i "$OUT/clips/rec-profile-$p.mp4" -frames:v 1 -y "$OUT/clips/rec-profile-$p.frame.png" 2>>"$LOG"
+  fi
+done
+
 # 0.5.0: on a GPU without 10-bit surfaces (the test phone) the hevc10 and hlg takes above now go
 # straight from the camera to the encoder (#261): their JSON and the log say 'direct'; ffprobe
 # should show hevc Main 10 (yuv420p10le) and, for hlg, arib-std-b67 / bt2020
@@ -324,6 +354,31 @@ if command -v ffprobe >/dev/null; then
   nf=$(probe timelapse nb_frames); du=$(probe timelapse duration)
   short=$(awk -v d="${du:-99}" 'BEGIN { print (d <= 1.2) ? 1 : 0 }')
   check timelapse "$([ "${nf:-0}" -ge 15 ] && [ "${nf:-0}" -le 26 ] && [ "$short" = 1 ] && echo 1 || echo 0)" "$nf frames, ${du:-?} s (want about 20 frames, 0.8 s)"
+  # 1.1.0 (#299): fractional rates as recorded (a take straight from the camera keeps the whole rate: SKIP)
+  for t in "fps23976 23.976" "fps2997 29.97"; do
+    read -r tk want <<<"$t"
+    rt=$(took "$tk" rate); fr=$(probe "$tk" avg_frame_rate)
+    v=$(awk -v f="${fr:-0/1}" 'BEGIN { split(f, a, "/"); if (a[2] + 0 == 0) print 0; else printf "%.3f", a[1] / a[2] }')
+    if [ "$(took "$tk" direct)" = true ]; then check "$tk" skip "a take straight from the camera keeps the whole rate (rate $rt)"
+    else check "$tk" "$(awk -v v="$v" -v w="$want" -v r="$rt" 'BEGIN { print (r == w && v > w - 0.03 && v < w + 0.03) ? 1 : 0 }')" "rate $rt, clip ${v} fps ($fr) (want $want)"; fi
+  done
+  # VP9 in WebM where the phone has a VP9 encoder
+  cr=$(took vp9 codec_recorded); cn=$(probe vp9 codec_name)
+  if [ "$cr" = vp9 ]; then check vp9 "$([ "$cn" = vp9 ] && echo 1 || echo 0)" "codec $cn in $(ls "$OUT"/clips/rec-vp9.* 2>/dev/null | grep -o 'webm\|mp4' | head -1) (want vp9 in webm)"
+  else check vp9 skip "recorded as ${cr:-?}: this phone has no VP9 encoder for this size and rate (see codecs.txt)"; fi
+  # track mode: poses for the whole take, frame numbers up to the clip's length, and the lens file
+  rows=$(took track track_rows); csv="$OUT/clips/rec-track_track.csv"; js="$OUT/clips/rec-track_lens.json"
+  lastf=$(tail -1 "$csv" 2>/dev/null | cut -d, -f2); nf=$(probe track nb_frames)
+  check track "$([ "${rows:-0}" -ge 400 ] && [ -s "$js" ] && grep -q fx_px "$js" && [ -n "$lastf" ] && [ $(( ${nf:-0} - ${lastf:-0} )) -ge -2 ] && [ $(( ${nf:-0} - ${lastf:-0} )) -le 3 ] && echo 1 || echo 0)" \
+    "${rows:-0} poses (want 400+ for 8 s), last frame ${lastf:-?} of ${nf:-?}, lens JSON $([ -s "$js" ] && echo pulled || echo missing)"
+  # colour profiles: the take recorded with the strength asked
+  for t in "loglow low" "log normal" "logstrong strong"; do
+    read -r pk want <<<"$t"
+    check "profile-$pk" "$([ "$(took "profile-$pk" colour)" = log ] && [ "$(took "profile-$pk" log_strength)" = "$want" ] && echo 1 || echo 0)" \
+      "colour $(took "profile-$pk" colour), strength $(took "profile-$pk" log_strength) (want log, $want)"
+  done
+  check profile-flat "$([ "$(took profile-flat colour)" = none ] && [ "$(took profile-flat colour_profile)" = flat ] && echo 1 || echo 0)" \
+    "profile $(took profile-flat colour_profile), colour $(took profile-flat colour) (want flat, none: the camera's own flat curve)"
   # 8-bit clips tagged BT.709 throughout (run 3: the 4K clip said bt2020 primaries with bt709 transfer)
   for f in "$OUT"/clips/*.ffprobe.txt; do
     n=$(basename "$f" .ffprobe.txt); n=${n#rec-}
@@ -390,9 +445,15 @@ for r in 0 1 3; do
   done
   echo "   rotation $r: $(ls "$OUT/screens" | grep -c "^rot${r}_") screens" | tee -a "$LOG"
 done
-adb shell settings put system user_rotation "${rot_user:-0}"
-adb shell settings put system accelerometer_rotation "${rot_auto:-1}"
-rot_auto=""   # given back
+# given back only if the phone answered (#372: with the cable pulled during this step the commands
+# failed unnoticed, the rotation counted as given back, and the end of the run printed nothing);
+# otherwise rot_auto stays set, so the end of the run tries again and prints the commands
+if timeout 10 adb shell settings put system user_rotation "${rot_user:-0}" >/dev/null 2>&1 &&
+   timeout 10 adb shell settings put system accelerometer_rotation "${rot_auto:-1}" >/dev/null 2>&1; then
+  rot_auto=""   # given back
+else
+  echo "   (the phone didn't answer at the end of the screen step: its rotation is given back at the end of the run, or the commands to do it are printed then)" | tee -a "$LOG"
+fi
 
 say "Stills during a take (10 s, 3 stills each)"
 for f in jpeg heic avif png webp jxl dng; do

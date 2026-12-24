@@ -51,6 +51,8 @@ internal class MediaScreen(private val a: CineActivity) {
     private val grid = GridView(a).apply { contentDescription = "Clips and photos" }   // named for TalkBack (#250)
     private val sidebar = Sidebar(a)
     private val frame = Frame(a)
+    /** The viewer a tap opens (#408). */
+    private val viewer = MediaViewer(a) { refreshViews() }
     private val all = ArrayList<Clip>()
     private val shown = ArrayList<Clip>()
     private val selected = HashSet<Long>()
@@ -93,6 +95,53 @@ internal class MediaScreen(private val a: CineActivity) {
         frame.addView(grid)
         frame.addView(sidebar)
         sidebar.visibility = View.GONE
+        frame.addView(viewer.view())
+    }
+
+    /** Closes the viewer (back); true when it was open. */
+    fun closeViewer(): Boolean = viewer.close()
+
+    /** The app went to the background: a playing clip stops. */
+    fun pauseViewer() = viewer.pause()
+
+    /** Opens [c] in the viewer, with its proxy when it has one (looked up off the UI thread). */
+    private fun openViewer(c: Clip) {
+        if (c.photo) {
+            viewer.show(c, null)
+            return
+        }
+        IO.execute {
+            val p = proxiesOf(a.contentResolver, c.name).firstOrNull()
+            a.ui.post { viewer.show(c, p) }
+        }
+    }
+
+    /** Debug test hook (media_view, #408): the newest clip, WebM clip, clip with a proxy, photo or
+     *  RAW + JPEG shot opens in the viewer (clip | webm | proxy | photo | pair); with [proxy] the
+     *  proxy is shown. */
+    fun viewForTest(kind: String, tries: Int = 20) {
+        if (all.isEmpty()) {
+            if (tries > 0) a.ui.postDelayed({ viewForTest(kind, tries - 1) }, 500)
+            return
+        }
+        IO.execute {
+            val byNew = all.sortedByDescending { it.added }
+            val c = when (kind) {
+                "photo" -> byNew.firstOrNull { it.photo }
+                "pair" -> byNew.firstOrNull { it.photo && it.uris.size > 1 }
+                "webm" -> byNew.firstOrNull { !it.photo && it.name.endsWith(".webm", true) }
+                "proxy" -> byNew.firstOrNull { !it.photo && proxiesOf(a.contentResolver, it.name).isNotEmpty() }
+                else -> byNew.firstOrNull { !it.photo && it.name.endsWith(".mp4", true) }
+            }
+            val p = if (c != null && !c.photo) proxiesOf(a.contentResolver, c.name).firstOrNull() else null
+            a.ui.post {
+                if (c == null) Log.w(TAG, "test: no $kind to view")
+                else {
+                    Log.i(TAG, "test: viewing the newest $kind ${c.name} (#408)")
+                    viewer.show(c, p)
+                }
+            }
+        }
     }
 
     fun view(): View = frame
@@ -156,12 +205,8 @@ internal class MediaScreen(private val a: CineActivity) {
             refreshViews()
             return
         }
-        val i = Intent(Intent.ACTION_VIEW).setDataAndType(c.uri, c.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        try {
-            a.startActivity(i)
-        } catch (_: Exception) {
-            a.showToast(if (c.photo) "No app found to show this picture" else "No video player found")
-        }
+        // Reelmark's own viewer (#408): the phone's default app may not play it; Open in... there
+        openViewer(c)
     }
 
     private fun selectedClips() = shown.filter { it.id in selected }
@@ -214,16 +259,19 @@ internal class MediaScreen(private val a: CineActivity) {
             val asked = ArrayList<String>()   // takes whose clip waits for the system's confirmation
             for (c in s) {
                 // every file of the item: a clip, or all of a photo's (#302)
-                var waiting = false
+                val outcomes = ArrayList<MediaItems.Deleted>()
                 for (u in c.uris) {
-                    try {
-                        if (a.contentResolver.delete(u, null, null) > 0)
+                    outcomes += try {
+                        if (a.contentResolver.delete(u, null, null) > 0) {
                             gone.add(u.toString())
+                            MediaItems.Deleted.DELETED
+                        } else MediaItems.Deleted.ABSENT
                     } catch (_: RecoverableSecurityException) {
                         needAsk.add(u)
-                        waiting = true
+                        MediaItems.Deleted.ASK
                     } catch (e: Exception) {
                         Log.w(TAG, "delete failed", e)
+                        MediaItems.Deleted.FAILED
                     }
                 }
                 if (c.photo) {
@@ -234,8 +282,12 @@ internal class MediaScreen(private val a: CineActivity) {
                 // the clip waits for the system's confirmation (a cancel keeps the clip and its track)
                 val take = TrackRules.Names.takeOf(c.name)
                 if (TrackRules.Names.deleteWith(take, staying)) {
-                    if (waiting) asked += take
-                    else deleteTrack(take)
+                    // only once the clip itself is gone (#404)
+                    when (MediaItems.trackStep(outcomes)) {
+                        MediaItems.TrackStep.NOW -> deleteTrack(take)
+                        MediaItems.TrackStep.AFTER_CONFIRM -> asked += take
+                        MediaItems.TrackStep.KEEP -> Log.i(TAG, "${c.name} wasn't deleted: its track stays (#404)")
+                    }
                 }
                 // and its proxy, which Media never shows (#239)
                 for (pu in proxiesOf(a.contentResolver, c.name)) {
@@ -349,6 +401,7 @@ internal class MediaScreen(private val a: CineActivity) {
             sidebar.measure(exactly(sw), exactly(fh - hh))
             grid.numColumns = maxOf(2, (fw / Theme.dp(if (landscape) 220f else 180f)).toInt())
             grid.measure(exactly(fw), exactly(fh - hh))
+            viewer.view().measure(exactly(fw), exactly(fh))
         }
 
         private fun exactly(size: Int) = MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY)
@@ -358,6 +411,7 @@ internal class MediaScreen(private val a: CineActivity) {
             header.layout(0, 0, r - l, hh)
             grid.layout(0, hh, r - l, b - t)
             sidebar.layout(0, hh, sidebar.measuredWidth, b - t)
+            viewer.view().layout(0, 0, r - l, b - t)
         }
     }
 
@@ -859,7 +913,7 @@ internal class MediaScreen(private val a: CineActivity) {
         }
 
         /** The MediaStore entries of [clipName]'s proxy in Movies/Reelmark/Proxy (#239). */
-        private fun proxiesOf(cr: ContentResolver, clipName: String): List<Uri> {
+        internal fun proxiesOf(cr: ContentResolver, clipName: String): List<Uri> {
             if (clipName.isEmpty()) return emptyList()
             val base = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
             val where = MediaStore.Video.Media.RELATIVE_PATH + " LIKE ? AND " + MediaStore.Video.Media.DISPLAY_NAME + " = ?"

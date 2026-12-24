@@ -137,6 +137,44 @@ object ControlRules {
         return floatArrayOf(x, y, x + w, y + h)
     }
 
+    /** Sideways between the bars (1.1.2, #407): where the two round buttons go. The bottom strip
+     *  holds the histogram (from [vl], [sideW] wide), the storage card ([sw] wide, centred on [cx])
+     *  and the meters; [gap] is the room on each side of the card, [sideRoom] the room beside the
+     *  picture. Returns mode (0: both in the left gap, 1: a column beside the picture, 2: one in
+     *  each gap, the battery giving way), the buttons' size, and the left button's and the right
+     *  button's x in the strip (unused in mode 1): never over the storage card or the histogram. */
+    fun barsRoundButtons(vl: Float, sideW: Float, cx: Float, sw: Float, gap: Float, sideRoom: Float, bs: Float, d: Float): FloatArray {
+        val gapL = vl + 12 * d + sideW            // the left gap starts after the histogram
+        val cardL = cx - sw / 2 - 6 * d            // and ends before the card
+        val cardR = cx + sw / 2 + 6 * d
+        val minS = 28 * d
+        fun pair(s: Float): FloatArray {
+            val x = gapL + maxOf(0f, (cardL - gapL - 2 * s - 8 * d) / 2)
+            return floatArrayOf(0f, s, x, x + s + 8 * d)
+        }
+        return when {
+            cardL - gapL >= 2 * bs + 8 * d -> pair(bs)
+            sideRoom >= bs + 12 * d -> floatArrayOf(1f, bs, 0f, 0f)
+            cardL - gapL >= 2 * minS + 8 * d -> pair((cardL - gapL - 8 * d) / 2)
+            else -> {
+                // one each side of the card, as big as the gaps allow
+                val s = minOf(bs, maxOf(minS, minOf(cardL - gapL, gap)))
+                floatArrayOf(2f, s, gapL + maxOf(0f, (cardL - gapL - s) / 2), cardR + maxOf(0f, (gap - s) / 2))
+            }
+        }
+    }
+
+    /** A list's side padding on a screen [widthPx] wide (1.1.2, #414): [basePx] as on a phone, more
+     *  on a tablet, so the list is never wider than [maxPx] and reads as a column, not a stretch. */
+    fun readingPad(widthPx: Int, basePx: Int, maxPx: Int): Int = maxOf(basePx, (widthPx - maxPx) / 2)
+
+    /** Upright with a landscape clip (1.1.2, #412): the height left over in [available] after the
+     *  picture ([pictureH]), the controls ([controlsH]), an open panel ([panelRoom], 0 when closed)
+     *  and the storage card ([storageRoom]) is spread over three gaps (above the picture, below it,
+     *  above the storage card), so no single blank band is left; 0 when nothing is left over. */
+    fun uprightGap(available: Float, pictureH: Float, controlsH: Float, panelRoom: Float, storageRoom: Float): Float =
+            maxOf(0f, (available - pictureH - controlsH - panelRoom - storageRoom) / 3f)
+
     /** Sideways (#363): the tab bar from [right] - [railW] to [right] (the edge of the usable
      *  area), and the background strip from [right] to the screen's edge [w]: left, right of the
      *  tabs, then of the strip. Pure; unit-tested. */

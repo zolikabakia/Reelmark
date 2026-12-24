@@ -104,6 +104,10 @@ To test on your own phone from Linux, see [docs/PHONE-TESTING.md](docs/PHONE-TES
 - **Media tab:** your clips and photos with thumbnails, length, size and slate notes; a RAW + JPEG
   pair is one tile, shared and deleted together; sort, select, share, delete, import, and lists of
   all, clips, photos or good takes.
+- **Viewer (1.1.2):** a tap opens the take in Reelmark itself, offline, upright or sideways: clips
+  play with sound, a scrub bar, frame steps, the timecode and the take's slate data (MP4 and WebM,
+  and the proxy where there is one); photos zoom, and a RAW + JPEG shot shows either picture;
+  "Open in…" hands a file to another app.
 - **Track mode for VFX (1.1.0):** with each clip, the phone's orientation up to 200 times a second
   (CSV, each row matched to its video frame) and the lens's intrinsics (JSON: focal length, sensor
   size, principal point, distortion), for matchmoving.

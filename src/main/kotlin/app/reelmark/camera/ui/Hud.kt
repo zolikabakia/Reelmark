@@ -570,13 +570,21 @@ object Hud {
                     else -> Theme.TEXT
                 }
                 lab.color = if (cell.selected) Theme.ACCENT_INK else if (cell.enabled) Theme.TEXT_DIM else Theme.TEXT_OFF
+                // the cell's words turn in place with the phone (#413), made small enough to fit
+                val g = GlyphTurn.deg
+                c.save()
+                if (g != 0f) {
+                    val k = GlyphTurn.fitScale(x1 - x0, h, g)
+                    c.rotate(g, (x0 + x1) / 2, h / 2)
+                    c.scale(k, k, (x0 + x1) / 2, h / 2)
+                }
                 val lx = x0 + pad
                 val ly = h * 0.36f
                 c.drawText(cell.label, lx, ly, lab)
                 val bx = lx + lab.measureText(cell.label) + Theme.dp(4f)
                 if (cell.locked) {
                     lockP.color = if (cell.selected) Theme.ACCENT_INK else Theme.TEXT
-                    Icons.draw(c, Icons.LOCK, bx + Theme.dp(6f), ly - lab.textSize * 0.35f, Theme.dp(12f), lockP)
+                    Icons.draw(c, Icons.LOCK, bx + Theme.dp(6f), ly - lab.textSize * 0.35f, Theme.dp(12f), lockP, turn = false)
                 } else if (cell.auto) {
                     val bs = lab.textSize * 1.05f
                     r.set(bx, ly - bs * 0.92f, bx + bs, ly + bs * 0.08f)
@@ -592,6 +600,7 @@ object Hud {
                     v.textSize = valSize * maxW / vw
                 c.drawText(cell.value, lx, h * 0.80f, v)
                 v.textSize = valSize
+                c.restore()
             }
         }
 
@@ -1024,9 +1033,14 @@ object Hud {
                 val col = if (i == current) Theme.ACCENT else Theme.TEXT_DIM
                 icon.color = col
                 txt.color = col
-                Icons.draw(c, icons[i], cx, cy - cell * 0.12f, minOf(Theme.dp(26f), cell * 0.4f), icon)
+                // the tab's icon and word turn together with the phone (#413)
+                c.save()
+                val g = GlyphTurn.deg
+                if (g != 0f) c.rotate(g, cx, cy)
+                Icons.draw(c, icons[i], cx, cy - cell * 0.12f, minOf(Theme.dp(26f), cell * 0.4f), icon, turn = false)
                 txt.textSize = minOf(Theme.dp(11.5f), cell * 0.18f)
                 c.drawText(labels[i], cx, cy + cell * 0.30f, txt)
+                c.restore()
             }
         }
 

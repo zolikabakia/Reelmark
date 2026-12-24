@@ -32,7 +32,7 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
                  private val bitrate: Int, private val audio: Boolean, private val audioSource: Int, private val channels: Int,
                  private val audioBitrate: Int, private val mic: AudioDeviceInfo?,
                  private val maxBytes: Long = Long.MAX_VALUE, private val onFull: (String) -> Unit = {},
-                 private val failConfigureForTest: Boolean = false) {
+                 private val failConfigureForTest: Boolean = false, private val failWriteAtForTest: Int = 0) {
     private var video: MediaCodec? = null
     private var sound: MediaCodec? = null
     private var record: AudioRecord? = null
@@ -61,6 +61,11 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
     private var lastSoundUs = -1L
     private var bytes = 0L
     @Volatile private var fullSaid = false
+    /** A write failed (storage full): the file is kept as written (#400). */
+    @Volatile private var writeFailed = false
+    private var writes = 0
+    /** The sound's own timeline (#388, #398, #399). */
+    private val timeline = WebmTiming.SoundTimeline(RATE, channels)
     @Volatile private var amplitude = 0
     private var videoThread: Thread? = null
     private var soundThread: Thread? = null
@@ -158,7 +163,15 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
     /** Pauses on the monotonic clock: frames stamped from now until the resume are left out. */
     fun pause() = pauses.pause(System.nanoTime() / 1000)
 
-    fun resume() = pauses.resume(System.nanoTime() / 1000)
+    fun resume() {
+        // the first frame after the pause is a key frame: it refers to nothing left out (#397)
+        try {
+            video?.setParameters(android.os.Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "key frame request after the pause: $e")
+        }
+        pauses.resume(System.nanoTime() / 1000)
+    }
 
     /** The loudest sample since the last call (0..32767), for the meters. */
     fun maxAmplitude(): Int = amplitude.also { amplitude = 0 }
@@ -175,10 +188,19 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
         videoThread?.join(8000)
         soundThread?.join(3000)
         synchronized(lock) {
+            // stopped before the sound's format came: the pictures are kept, without sound (#401)
+            if (!started && !closed) startIf(WebmTiming.muxerStart(videoTrack, soundOn, soundTrack, 0L, stopping = true))
             closed = true
             val m = muxer
             check(started && m != null) { "no frame reached the WebM clip" }
-            m.stop()
+            if (writeFailed) {
+                // after a failed write (storage full) the end may fail too: the file is kept (#400)
+                try {
+                    m.stop()
+                } catch (e: RuntimeException) {
+                    Log.w(TAG, "WebM end after a failed write: $e; the file is kept as written (#400)")
+                }
+            } else m.stop()
         }
     }
 
@@ -242,12 +264,9 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
         // pause (whose samples are never queued) drops out of it. The Opus encoder numbers its
         // output by counting samples from its first input, so any gap left in the input times
         // would be lost there and the sound after a pause would land in the pause's place.
-        var s0Us = -1L
-        var queued = 0L
         val silence = ShortArray(buf.size)
-        fun begin(us: Long) {
-            if (s0Us >= 0) return
-            s0Us = us
+        fun begin(us: Long, fallback: Boolean, micFrame: Long) {
+            if (!timeline.begin(us, fallback, micFrame)) return
             // one silent buffer just before, so the encoder gives its format (and the muxer can
             // start) at once, whether or not the take is paused then (#390)
             queueSound(s, silence, silence.size, us - 20_000)
@@ -263,18 +282,24 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
                     val first = frames
                     frames += n / channels
                     // the microphone's own clock where it gives it, else the read's end less its length
-                    if (anchorNs < 0 && r.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS)
+                    if (anchorNs < 0 && r.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
                         anchorNs = ts.nanoTime - ts.framePosition * 1_000_000_000L / RATE
+                        // a start timed on the fallback clock is corrected now (#399)
+                        timeline.anchor(anchorNs)
+                    }
                     val monoUs = if (anchorNs >= 0) (anchorNs + first * 1_000_000_000L / RATE) / 1000
                     else System.nanoTime() / 1000 - (n / channels) * 1_000_000L / RATE
-                    begin(monoUs)
+                    begin(monoUs, anchorNs < 0, first)
                     if (!pauses.inside(monoUs)) {
-                        queueSound(s, buf, n, s0Us + queued * 1_000_000L / RATE)
-                        queued += n / channels
+                        // only what really went in counts: a full encoder costs those samples, and
+                        // the encoder's own count of samples stays the timeline's (#398)
+                        var q = queueSound(s, buf, n, timeline.nextPtsUs())
+                        if (q == 0) q = queueSound(s, buf, n, timeline.nextPtsUs())
+                        timeline.queued(q)
                     }
                 } else {
                     // a microphone slow to start: the timeline (and the encoder's format) from now
-                    if (SystemClock.uptimeMillis() - startMs > 200) begin(System.nanoTime() / 1000)
+                    if (SystemClock.uptimeMillis() - startMs > 200) begin(System.nanoTime() / 1000, true, frames)
                     // nothing came: wait a little, and after 2 s drop the sound, not the take (#390)
                     val now = SystemClock.uptimeMillis()
                     if (emptySinceMs < 0) emptySinceMs = now
@@ -297,14 +322,17 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
         while (soundOn && System.currentTimeMillis() - t0 < 1000 && !drainSound(s, info)) Thread.sleep(5)
     }
 
-    private fun queueSound(s: MediaCodec, buf: ShortArray, n: Int, ptsUs: Long) {
+    /** Queues [n] samples of [buf] at [ptsUs]; returns how many really went in (0 when the encoder
+     *  had no room in time, fewer when its buffer is smaller) (#398). */
+    private fun queueSound(s: MediaCodec, buf: ShortArray, n: Int, ptsUs: Long): Int {
         val ii = s.dequeueInputBuffer(10_000)
-        if (ii < 0) return
-        val ib = s.getInputBuffer(ii) ?: return
+        if (ii < 0) return 0
+        val ib = s.getInputBuffer(ii) ?: return 0
         ib.clear()
-        val bytesIn = minOf(n * 2, ib.capacity())
+        val bytesIn = minOf(n * 2, ib.capacity()) and 0x7FFFFFFE
         ib.asShortBuffer().put(buf, 0, bytesIn / 2)
         s.queueInputBuffer(ii, 0, bytesIn, ptsUs, 0)
+        return bytesIn / 2
     }
 
     /** Takes what the Opus encoder has; true at its end of stream. */
@@ -368,7 +396,7 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
             if (pauses.inside(mono)) return
             if (baseUs < 0) baseUs = mono
             WebmTiming.place(mono, true, baseUs, pauses) ?: return
-        } else WebmTiming.placeSound(info.presentationTimeUs, baseUs, pauses) ?: return
+        } else WebmTiming.placeSound(info.presentationTimeUs + timeline.correctionUs, baseUs, pauses) ?: return
         val out = MediaCodec.BufferInfo()
         data.position(info.offset)
         data.limit(info.offset + info.size)
@@ -387,10 +415,12 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
                 return
             }
             try {
+                if (failWriteAtForTest > 0 && ++writes == failWriteAtForTest) throw IllegalStateException("write failure requested for a test (#400)")
                 m.writeSampleData(if (isVideo) videoTrack else soundTrack, data, out)
                 bytes += info.size
             } catch (e: RuntimeException) {
-                // a full disk: nothing more is written; the take is stopped and saved (#393)
+                // a full disk: nothing more is written; the take is stopped and saved (#393, #400)
+                writeFailed = true
                 closed = true
                 Log.w(TAG, "WebM write failed: $e (#393)")
                 full("The storage is full: the take was saved and stopped")
@@ -475,13 +505,54 @@ object WebmTiming {
     enum class Start { WAIT, WITH_SOUND, VIDEO_ONLY }
 
     /** Whether the muxer starts (#390): with the picture's track and the sound's when it records;
-     *  with the picture alone once the sound's format has kept the samples waiting [WAIT_US]. */
-    fun muxerStart(videoTrack: Int, soundOn: Boolean, soundTrack: Int, waitedUs: Long): Start = when {
+     *  with the picture alone once the sound's format has kept the samples waiting [WAIT_US], or
+     *  when the take is [stopping] before the sound's format came (1.1.2, #401). */
+    fun muxerStart(videoTrack: Int, soundOn: Boolean, soundTrack: Int, waitedUs: Long, stopping: Boolean = false): Start = when {
         videoTrack < 0 -> Start.WAIT
+        stopping && soundTrack < 0 -> Start.VIDEO_ONLY
         !soundOn -> Start.WITH_SOUND.takeIf { soundTrack >= 0 } ?: Start.VIDEO_ONLY
         soundTrack >= 0 -> Start.WITH_SOUND
         waitedUs >= WAIT_US -> Start.VIDEO_ONLY
         else -> Start.WAIT
+    }
+
+    /** The sound's own timeline (#388): it starts at the microphone's first sample and runs on by
+     *  the samples really queued (#398), so a pause, whose samples aren't queued, drops out of it and
+     *  it matches the Opus encoder's own count. A start timed on the fallback clock (the microphone's
+     *  clock not ready yet) is corrected when that clock arrives (#399). */
+    class SoundTimeline(private val rate: Int, private val channels: Int) {
+        var s0Us = -1L
+            private set
+        private var queuedFrames = 0L
+        private var fromFallback = false
+        private var firstFrame = 0L
+        /** Added to every sound time: the corrected start less the fallback one. */
+        @Volatile var correctionUs = 0L
+            private set
+
+        /** Starts the timeline at [us] (the microphone's frame [micFrame]); false if it has begun. */
+        fun begin(us: Long, fallback: Boolean, micFrame: Long): Boolean {
+            if (s0Us >= 0) return false
+            s0Us = us
+            fromFallback = fallback
+            firstFrame = micFrame
+            return true
+        }
+
+        /** The time of the next samples to queue. */
+        fun nextPtsUs(): Long = s0Us + queuedFrames * 1_000_000L / rate
+
+        /** [shorts] samples (all channels) really went into the encoder. */
+        fun queued(shorts: Int) {
+            queuedFrames += shorts / channels
+        }
+
+        /** The microphone's clock: its frame 0 was at [anchorNs] (monotonic). */
+        fun anchor(anchorNs: Long) {
+            if (!fromFallback || s0Us < 0) return
+            correctionUs = (anchorNs + firstFrame * 1_000_000_000L / rate) / 1000 - s0Us
+            fromFallback = false
+        }
     }
 
     /** The take stops when the file has reached [maxBytes] less a margin for the end (#393). */

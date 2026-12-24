@@ -99,7 +99,7 @@ internal class OnboardingScreen(private val a: CineActivity, done: () -> Unit) {
 
     private fun perms(i: Int) = perms(i, Build.VERSION.SDK_INT)
 
-    private fun granted(i: Int) = a.checkSelfPermission(needed(i, Build.VERSION.SDK_INT)) == PackageManager.PERMISSION_GRANTED
+    private fun granted(i: Int) = rowGranted(i, Build.VERSION.SDK_INT) { a.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
     private fun ask(i: Int) {
         if (granted(i))
@@ -277,5 +277,15 @@ internal class OnboardingScreen(private val a: CineActivity, done: () -> Unit) {
          *  For Location that is the precise one, the only one GPS tagging can use (#112): with
          *  only 'Approximate' the row stays open and a tap asks again (#132). Unit-tested. */
         fun needed(i: Int, sdk: Int) = perms(i, sdk)[0]
+
+        /** What a row needs granted to count as allowed (1.1.2, #405): the first permission, and on
+         *  Android 13+ for Videos and photos the photos too, so an install updated from 1.1.0 (videos
+         *  only) is asked again. Android 14's 'a chosen few' isn't required. Pure; unit-tested. */
+        @SuppressLint("InlinedApi")
+        fun required(i: Int, sdk: Int): List<String> =
+                if (i == 2 && sdk >= 33) listOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_IMAGES)
+                else listOf(needed(i, sdk))
+
+        fun rowGranted(i: Int, sdk: Int, granted: (String) -> Boolean): Boolean = required(i, sdk).all(granted)
     }
 }

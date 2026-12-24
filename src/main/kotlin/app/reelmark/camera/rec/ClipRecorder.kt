@@ -251,6 +251,8 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
                     s.mr?.pause()
                     s.webm?.pause()
                     s.pmr?.pause()
+                    // a WebM take: nothing drawn into its encoder while paused (#397)
+                    if (s.webm != null) s.target?.held = true
                 }
                 pausedAt = SystemClock.uptimeMillis()
                 clock.pause(System.nanoTime())
@@ -276,8 +278,9 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
                     s.ptarget?.held = false
                 } else {
                     s.mr?.resume()
-                    s.webm?.resume()
+                    s.webm?.resume()   // asks the encoder for a key frame first (#397)
                     s.pmr?.resume()
+                    if (s.webm != null) s.target?.held = false
                 }
                 pausedTotal += SystemClock.uptimeMillis() - pausedAt
                 clock.resume(System.nanoTime())
@@ -834,7 +837,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             if (testMaxBytes > 0) webmMax = minOf(webmMax, testMaxBytes)
             val w = WebmWriter(pfd.fileDescriptor, spec.width, spec.height, spec.fps, spec.bitrate, spec.audio, spec.audioSource,
                     spec.channels, spec.audioBitrate, spec.mic, webmMax, { why -> h.post { if (recording?.webm != null) finish(why) } },
-                    webmFailConfigureForTest.also { webmFailConfigureForTest = false })
+                    webmFailConfigureForTest.also { webmFailConfigureForTest = false }, webmFailWriteAtForTest)
             s.webm = w
             w.prepare()
             val surface = w.surface ?: error("no encoder surface")
@@ -1302,6 +1305,9 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
 
         /** Debug test hook (vp9_fail_configure, #392): the next VP9 encoder's set-up fails. */
         @Volatile var webmFailConfigureForTest = false
+
+        /** Debug test hook (webm_fail_write, #400): the WebM take's Nth write fails (0: none). */
+        @Volatile var webmFailWriteAtForTest = 0
         @Volatile var testFreeBytes = -1L
         @Volatile var testFailStart = false
         @Volatile var testFailProxyStart = false

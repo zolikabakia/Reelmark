@@ -1,0 +1,92 @@
+package app.reelmark.camera
+
+import java.util.Locale
+
+/** The rules of Media's own viewer (1.1.2, #408): plain Kotlin, unit-tested. */
+object ViewerRules {
+    /** A clip's frame length in ms from its frame count and length; 1000/30 when either is unknown. */
+    fun frameMs(frameCount: Int, durationMs: Long): Double =
+            if (frameCount > 1 && durationMs > 0) durationMs.toDouble() / frameCount else 1000.0 / 30
+
+    /** Where one frame step from [posMs] lands ([dir] -1 back, +1 forward), within the clip. A step
+     *  forward from just before a frame's start goes to that frame, never skips it. */
+    fun stepTarget(posMs: Long, frameMs: Double, dir: Int, durationMs: Long): Long {
+        val frame = Math.round(posMs / frameMs)
+        val target = Math.round((frame + dir) * frameMs)
+        return target.coerceIn(0L, maxOf(0L, durationMs - 1))
+    }
+
+    /** The clip time under [x] on a scrub bar from [left] to [right]. */
+    fun scrubMs(x: Float, left: Float, right: Float, durationMs: Long): Long {
+        if (right <= left || durationMs <= 0) return 0
+        return (((x - left) / (right - left)).coerceIn(0f, 1f) * durationMs).toLong()
+    }
+
+    /** The scrub bar's position (0..1) for [posMs]. */
+    fun fraction(posMs: Long, durationMs: Long): Float = if (durationMs <= 0) 0f else (posMs.toFloat() / durationMs).coerceIn(0f, 1f)
+
+    /** A clip time as a timecode, HH:MM:SS:FF at [fps] frames a second. */
+    fun timecode(ms: Long, fps: Double): String {
+        val f = if (fps > 0) fps else 30.0
+        val totalFrames = Math.floor(ms / 1000.0 * f + 1e-6).toLong()
+        val rate = Math.round(f).coerceAtLeast(1)
+        val ff = totalFrames % rate
+        val s = totalFrames / rate
+        return String.format(Locale.US, "%02d:%02d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60, ff)
+    }
+
+    /** The largest box of [cw] x [ch] centred in [w] x [h]: left, top, right, bottom. */
+    fun fit(w: Float, h: Float, cw: Float, ch: Float): FloatArray {
+        if (cw <= 0f || ch <= 0f || w <= 0f || h <= 0f) return floatArrayOf(0f, 0f, w, h)
+        val s = minOf(w / cw, h / ch)
+        val bw = cw * s
+        val bh = ch * s
+        return floatArrayOf((w - bw) / 2, (h - bh) / 2, (w + bw) / 2, (h + bh) / 2)
+    }
+
+    /** The photo's zoom kept between its fitted size and eight times the screen's pixels per picture
+     *  pixel (or four times the fit for a small picture). */
+    fun clampZoom(scale: Float, fit: Float): Float = scale.coerceIn(fit, maxOf(fit * 4f, 8f))
+
+    /** How far a zoomed picture of [content] pixels across may move in a [view] wide window: it
+     *  never leaves a gap at an edge, and a picture narrower than the window stays centred. */
+    fun clampPan(offset: Float, content: Float, view: Float): Float =
+            if (content <= view) (view - content) / 2 else offset.coerceIn(view - content, 0f)
+
+    /** The files of a photo shot the viewer shows: the processed picture first (opened by default),
+     *  and the DNG, when the shot has one; by display name and MIME type. */
+    fun pair(names: List<String>, mimes: List<String>): Pair<Int, Int> {
+        var processed = -1
+        var raw = -1
+        for (i in names.indices) {
+            val dng = mimes.getOrNull(i).equals("image/x-adobe-dng", true) || names[i].endsWith(".dng", true)
+            if (dng) { if (raw < 0) raw = i } else if (processed < 0) processed = i
+        }
+        return processed to raw
+    }
+
+    /** The 2x2 part (a, b, c, d: x' = a x + b y, y' = c x + d y) that shows a picture with EXIF
+     *  orientation [o] upright, or null for none (1 = normal). 6 is a quarter turn clockwise, 8 one
+     *  anticlockwise, 3 a half turn; 2, 4, 5 and 7 mirror. */
+    fun exifMatrix(o: Int): FloatArray? = when (o) {
+        2 -> floatArrayOf(-1f, 0f, 0f, 1f)
+        3 -> floatArrayOf(-1f, 0f, 0f, -1f)
+        4 -> floatArrayOf(1f, 0f, 0f, -1f)
+        5 -> floatArrayOf(0f, 1f, 1f, 0f)
+        6 -> floatArrayOf(0f, -1f, 1f, 0f)
+        7 -> floatArrayOf(0f, -1f, -1f, 0f)
+        8 -> floatArrayOf(0f, 1f, -1f, 0f)
+        else -> null
+    }
+
+    /** The clip's slate data as lines for the viewer (empty when it has none). */
+    fun slateLines(reel: Int, scene: Int, take: Int, interior: Boolean, day: Boolean, project: String, director: String,
+                   camera: String, operator: String, good: Boolean, colour: String): List<String> = buildList {
+        add(String.format(Locale.US, "Reel %d  Scene %d  Take %d  %s %s%s", reel, scene, take,
+                if (interior) "INT" else "EXT", if (day) "DAY" else "NIGHT", if (good) "  ★ good take" else ""))
+        val names = listOfNotNull(project.takeIf { it.isNotBlank() }, director.takeIf { it.isNotBlank() }?.let { "Dir $it" },
+                operator.takeIf { it.isNotBlank() }?.let { "Op $it" }, camera.takeIf { it.isNotBlank() }?.let { "Cam $it" })
+        if (names.isNotEmpty()) add(names.joinToString("  "))
+        if (colour.isNotBlank()) add(colour)
+    }
+}

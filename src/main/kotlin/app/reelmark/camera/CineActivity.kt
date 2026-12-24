@@ -42,6 +42,7 @@ import app.reelmark.camera.rec.FramePipeline
 import app.reelmark.camera.rec.StillWriter
 import app.reelmark.camera.colour.ColourProfile
 import app.reelmark.camera.rec.SurfaceTags
+import app.reelmark.camera.ui.GlyphTurn
 import app.reelmark.camera.ui.Hud
 import app.reelmark.camera.ui.Icons
 import app.reelmark.camera.ui.OverlayDrawer
@@ -348,6 +349,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 val was = deviceOrientation
                 deviceOrientation = OrientationMath.next(deviceOrientation, deg)
                 if (heldUpright() != upright) ui.post { clipShapeChanged() }
+                if (deviceOrientation != was) ui.post { updateGlyphTurn() }   // labels turn with the phone (#413)
                 // a direct take's tag follows every quarter turn, both landscape sides too (#334)
                 if (deviceOrientation != was && directNow) ui.post { directTurnCheck() }
             }
@@ -640,6 +642,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }
         if (intent.getBooleanExtra("media_delete_photo", false)) ui.postDelayed({ showTab(TAB_MEDIA); media?.deleteNewestPhotoForTest() }, 4000)
         if (intent.getBooleanExtra("media_delete_clip", false)) ui.postDelayed({ showTab(TAB_MEDIA); media?.deleteNewestClipForTest() }, 4000)
+        // any launch: Media's viewer on the newest clip | webm | proxy | photo | pair (#408)
+        intent.getStringExtra("media_view")?.let { k -> ui.postDelayed({ showTab(TAB_MEDIA); media?.viewForTest(k) }, 3000) }
         // any launch: focus assist as the engine did it before 1.1.0 (the #298 measurement)
         OverlayDrawer.enginePeakingForTest = intent.getBooleanExtra("engine_peaking", false)
         // any launch: the picture tools on (the rest off), e.g. "peak" or "peak,zebra" (the #298 measurement)
@@ -657,6 +661,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // any launch (the desktop launcher's checks): the first-run screen counts as seen, so a
         // fresh install with its permissions granted (adb install -g) goes straight to the camera
         if (intent.getBooleanExtra("skip_onboarding", false) && hasCameraPermission()) Prefs.put(Prefs.ONBOARDED, true)
+        // any launch: the first-run screen again (the tablet sheets, #414)
+        if (intent.getBooleanExtra("show_onboarding", false)) Prefs.put(Prefs.ONBOARDED, false)
+        // any launch: a tab opened (camera | media | settings), for screenshots (#414)
+        intent.getStringExtra("open_tab")?.let { t ->
+            val i = when (t) { "media" -> TAB_MEDIA; "settings" -> TAB_SETTINGS; else -> TAB_CAMERA }
+            ui.postDelayed({ showTab(i) }, 2500)
+        }
         // any launch: the clip's shape for the layout sheets (#387): auto | landscape | vertical
         intent.getStringExtra("layout_clip_shape")?.let { Prefs.put(Prefs.CLIP_SHAPE, ClipShape.Mode.of(it).key) }
         // any test: the long exposure's read-back fails (#344)
@@ -730,6 +741,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         if (recordTestPath != null) with(intent) {
             ClipRecorder.testMaxBytes = getLongExtra("max_bytes", 0)
             ClipRecorder.webmFailConfigureForTest = getBooleanExtra("vp9_fail_configure", false)   // #392
+            ClipRecorder.webmFailWriteAtForTest = getIntExtra("webm_fail_write", 0)   // #400
             ClipRecorder.testFreeBytes = getLongExtra("free_bytes", -1)
             ClipRecorder.testFailStart = getBooleanExtra("fail_start", false)
             ClipRecorder.testFailProxyStart = getBooleanExtra("fail_proxy_start", false)
@@ -958,6 +970,49 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     internal var deviceOrientation = -1
     private lateinit var orientation: OrientationEventListener
 
+    // ---- labels and icons turned in place with the phone (1.1.2, #413) ----
+
+    private var glyphTarget = 0f
+    private var glyphAnim: android.animation.ValueAnimator? = null
+
+    /** The screen stays upright (auto-rotate off) and the phone is held sideways: the camera
+     *  screen's icons, readouts, tab labels and toasts turn a quarter, animated, to read upright. */
+    internal fun updateGlyphTurn() {
+        val target = if (tab == TAB_CAMERA) GlyphTurn.target(deviceOrientation, 90 * (display?.rotation ?: 0)) else 0f
+        if (target == glyphTarget) return
+        glyphTarget = target
+        val from = GlyphTurn.deg
+        val to = GlyphTurn.shortest(from, target)
+        glyphAnim?.cancel()
+        glyphAnim = android.animation.ValueAnimator.ofFloat(from, to).apply {
+            duration = 260
+            addUpdateListener {
+                GlyphTurn.deg = it.animatedValue as Float
+                turnGlyphsNow()
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    // kept between -180 and 180
+                    GlyphTurn.deg = GlyphTurn.shortest(0f, target)
+                    turnGlyphsNow()
+                }
+            })
+            start()
+        }
+        Log.i(TAG, "labels turned ${target.toInt()} degrees (phone at $deviceOrientation, screen at ${90 * (display?.rotation ?: 0)}) (#413)")
+    }
+
+    private fun turnGlyphsNow() {
+        if (!::toast.isInitialized) return
+        toast.rotation = GlyphTurn.deg
+        invalidateAll(root)
+    }
+
+    private fun invalidateAll(v: View) {
+        v.invalidate()
+        if (v is ViewGroup) for (i in 0 until v.childCount) invalidateAll(v.getChildAt(i))
+    }
+
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = Unit
 
@@ -968,6 +1023,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             if (r != lastRotation) {
                 lastRotation = r
                 keepPictureUpright()
+                updateGlyphTurn()
             }
         }
     }
@@ -1013,6 +1069,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     override fun onPause() {
         resumed = false
         overlay.pause()   // no analysis copies in the background (#384)
+        media?.pauseViewer()   // a clip playing in the viewer stops (#408)
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
         orientation.disable()
         ui.removeCallbacks(startLevelLater)
@@ -1098,6 +1155,21 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             it.onResult(requestCode, permissions, grantResults)
             it.refresh()
         }
+        if (requestCode == REQ_MEDIA_IMAGES) media?.reload()   // the photos now listed (#405)
+    }
+
+    /** Media asked once this run for the photos permission an updated install lacks (#405). */
+    private var askedMediaImages = false
+
+    @android.annotation.SuppressLint("InlinedApi")
+    private fun askMediaImagesIfMissing() {
+        if (askedMediaImages || Build.VERSION.SDK_INT < 33) return
+        if (checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED) return   // onboarding's to ask
+        if (checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED) return
+        askedMediaImages = true
+        Log.i(TAG, "media: asking for the photos permission (an install from before 1.1.1, #405)")
+        requestPermissions(OnboardingScreen.perms(2, Build.VERSION.SDK_INT).filter { it != Manifest.permission.READ_MEDIA_VIDEO }.toTypedArray(),
+                REQ_MEDIA_IMAGES)
     }
 
     /** Settings > Manage LUTs > Import: the system file picker (any file: .cube has no MIME type). */
@@ -1140,6 +1212,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     /** Does the next back step; false when the app should be left. */
     private fun backOnce(): Boolean {
+        // the viewer first (#408)
+        if (tab == TAB_MEDIA && media?.closeViewer() == true) return true
         val step = backStep(slate?.isShowing == true, settings?.hasPage() == true && tab == TAB_SETTINGS, tab != TAB_CAMERA, panel.isOpen)
         Log.i(TAG, "back: $step")
         when (step) {
@@ -1263,7 +1337,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             return
         }
         val wasTab = tab
+        if (t != TAB_MEDIA) media?.closeViewer()   // the viewer is Media's (#408)
+        else askMediaImagesIfMissing()
         tab = t
+        ui.post { updateGlyphTurn() }
         tabs.setCurrent(tabBar(t, photo.on))
         // Back on the camera: a reopen asked for from another tab (Reset, a preset, a resolution
         // change in Settings) closed the camera but couldn't open it while the preview was hidden
@@ -1748,7 +1825,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             MotionTrack.intrinsics(l?.chars, l?.focalMm ?: 0f, trackZoom, s.width, s.height,
                     if (q) s.height else s.width, if (q) s.width else s.height, 1.0, 1.0, s.rotation, false, 0, false, front, so)
         } else {
-            val share = if (pl != null) ClipShape.fieldOfView(s.width, s.height, pl.inputWidth, pl.inputHeight, heldUpright()) else 1f to 1f
+            // the share from the press's turn, as the clip's crop (#402)
+            val share = if (pl != null) TrackRules.pressShare(s.width, s.height, pl.inputWidth, pl.inputHeight, pressTurn) else 1f to 1f
             MotionTrack.intrinsics(l?.chars, l?.focalMm ?: 0f, trackZoom, pl?.inputWidth ?: s.width, pl?.inputHeight ?: s.height,
                     s.width, s.height, share.first.toDouble(), share.second.toDouble(), so, front, pressTurn, pressMirror, front, so)
         }
@@ -3504,7 +3582,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             val toolTop = rowTop - toolH
             place(tools, al + 8 * d, toolTop, ar - 8 * d, rowTop, m)
             val panelH = 124 * d
-            place(panel.view(), al, toolTop - 6 * d - panelH, ar, toolTop - 6 * d, m)
+            // never wider than 560 dp: on a tablet a panel stays a panel (#414)
+            val pw2 = minOf(ar - al, 560 * d)
+            place(panel.view(), cx - pw2 / 2, toolTop - 6 * d - panelH, cx + pw2 / 2, toolTop - 6 * d, m)
             // below the round buttons, never over them (0.5.1, the screen tour at 1080x2340); between
             // the bars over the readouts for its moment, not over the picture (#387)
             placeWrap(toast, cx, if (barsMode) at + tcH + 4 * d else st + sh + 26 * d + 2 * bs, m)
@@ -3556,15 +3636,22 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 // row, nothing over it
                 val layoutMode = ControlRules.PreviewLayout.of(Prefs.str(Prefs.PREVIEW_LAYOUT))
                 val barsUpright = layoutMode == ControlRules.PreviewLayout.BARS
+                // the panel's room only while it is open, and what height is left spread over three gaps
+                // instead of one blank band under the tools (#412)
+                val panelRoom = if (panel.isOpen) panelH + 6 * d else 0f
+                val controlsH = statusH + readH + toolH
+                val left2 = contentBottom - y
+                var pvH = minOf((right - left) / frameRatio(), left2 - controlsH - panelRoom - storH - 16 * d)
+                if (pvH < 120 * d)
+                    pvH = maxOf(100 * d, left2 - controlsH - panelRoom)
+                val gap = ControlRules.uprightGap(left2, pvH, controlsH, panelRoom, storH + 12 * d)
                 run {
-                    var pvH = minOf((right - left) / frameRatio(), avail - storH - 16 * d)
-                    if (pvH < 120 * d)
-                        pvH = maxOf(100 * d, avail)
+                    y += gap
                     val box = ControlRules.previewBox(layoutMode, left, if (layoutMode == ControlRules.PreviewLayout.FILL) top else y,
                             right, if (layoutMode == ControlRules.PreviewLayout.FILL) contentBottom else y + pvH, frameRatio(), y, y + pvH, topAligned = true)
                     place(previewHost, box[0], box[1], box[2], box[3], m)
                     this@CineActivity.overlay.surroundRatio = if (layoutMode == ControlRules.PreviewLayout.FILL) frameRatio() else 0f
-                    y += pvH
+                    y += pvH + gap
                 }
                 val sideW = (right - left) * 0.27f
                 place(histogram, left + 8 * d, y + 10 * d, left + 8 * d + sideW, y + statusH - 10 * d, m)
@@ -3583,11 +3670,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 place(readoutsRight, 0f, 0f, 0f, 0f, m)
                 y += readH
                 place(tools, left + 16 * d, y, right - 16 * d, y + toolH, m)
-                y += toolH + 6 * d
-                place(panel.view(), left, y, right, y + panelH, m)
-                y += panelH
+                y += toolH
+                val pw3 = minOf(right - left, 560 * d)   // a panel, not a stretch, on a tablet (#414)
+                place(panel.view(), (left + right - pw3) / 2, y + 6 * d, (left + right + pw3) / 2, y + 6 * d + panelH, m)
+                y += panelRoom + gap
                 val sw = minOf(220 * d, (right - left) * 0.6f)
-                val sy = maxOf(y + 6 * d, (y + contentBottom) / 2 - storH / 2)
+                val sy = y + 6 * d
                 if (sy + storH > contentBottom - 4 * d)
                     place(storage, 0f, 0f, 0f, 0f, m)
                 else
@@ -3662,17 +3750,20 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                     val gap = (vw - 2 * sideW - sw) / 2 - 18 * d
                     val by = vt + vh - botH - 4 * d + (botH - bs) / 2
                     val sideRoom = box[0] - left
-                    if (gap >= 2 * bs + 8 * d || sideRoom < bs + 12 * d) {
-                        val gx = vl + 12 * d + sideW + maxOf(0f, (gap - 2 * bs - 8 * d) / 2)
-                        place(rotateBtn, gx, by, gx + bs, by + bs, m)
-                        place(hideBtn, gx + bs + 8 * d, by, gx + 2 * bs + 8 * d, by + bs, m)
-                    } else {
+                    // never over the storage card on a narrow screen (#407)
+                    val rb2 = ControlRules.barsRoundButtons(vl, sideW, cx, sw, gap, sideRoom, bs, d)
+                    val s2 = rb2[1]
+                    val by2 = vt + vh - botH - 4 * d + (botH - s2) / 2
+                    if (rb2[0] == 1f) {
                         val gx = left + (sideRoom - bs) / 2
                         val my = (top + bottom) / 2
                         place(rotateBtn, gx, my - bs - 4 * d, gx + bs, my - 4 * d, m)
                         place(hideBtn, gx, my + 4 * d, gx + bs, my + 4 * d + bs, m)
+                    } else {
+                        place(rotateBtn, rb2[2], by2, rb2[2] + s2, by2 + s2, m)
+                        place(hideBtn, rb2[3], by2, rb2[3] + s2, by2 + s2, m)
                     }
-                    val bw = minOf(112 * d, maxOf(0f, gap))
+                    val bw = if (rb2[0] == 2f) 0f else minOf(112 * d, maxOf(0f, gap))
                     val bx = cx + sw / 2 + 6 * d + maxOf(0f, (gap - bw) / 2)
                     val bty = vt + vh - botH - 4 * d + (botH - 22 * d) / 2
                     if (bw >= 48 * d) place(battery, bx, bty, bx + bw, bty + 22 * d, m) else place(battery, 0f, 0f, 0f, 0f, m)
@@ -3720,6 +3811,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         const val LEVEL_PERIOD_US = 8333
         const val TAB_CAMERA = 0
         const val TAB_MEDIA = 1
+        /** The request for the photos permission Media asks for (#405). */
+        private const val REQ_MEDIA_IMAGES = 77
         const val TAB_SETTINGS = 2
         const val C_LENS = 0
         const val C_FPS = 1
@@ -3831,6 +3924,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             ClipRecorder.buildDelayForTestMs = 0
             ClipRecorder.testMaxBytes = 0
             ClipRecorder.webmFailConfigureForTest = false
+            ClipRecorder.webmFailWriteAtForTest = 0
             ClipRecorder.testFreeBytes = -1
             ClipRecorder.testFailStart = false
             ClipRecorder.testFailProxyStart = false

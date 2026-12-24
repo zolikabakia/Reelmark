@@ -174,6 +174,12 @@ object TrackRules {
                 "}\n"
     }
 
+    /** The clip's share of the stream for the lens file (1.1.2, #402): from the turn fixed at the
+     *  press ([pressTurn], clockwise from the phone's natural picture), which the clip's crop
+     *  follows for the whole take, never from how the phone is held at the stop. */
+    fun pressShare(clipW: Int, clipH: Int, streamW: Int, streamH: Int, pressTurn: Int): Pair<Float, Float> =
+            ClipShape.fieldOfView(clipW, clipH, streamW, streamH, (((pressTurn % 360) + 360) % 360) % 180 == 0)
+
     /** The take's clock for track mode (1.1.1, #375, #381): its zero and its pauses, in monotonic
      *  ns. Both kinds of take start it in the same place, so a take straight from the camera has its
      *  own zero, never 0 and never the last take's. */

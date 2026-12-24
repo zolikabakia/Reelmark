@@ -62,7 +62,7 @@ person's decision as with #303). Don't change the repository's git config.
 ## Tests and checks
 
 ```
-gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 267): the 1.1.1 fixes (Release111Test: the track mode's clock, lens geometry, turns, names and frame ring, the analysis copy's size and loop, the colour profile rules, WebM pauses, sound timeline, muxer start and size limit, the pacing after a stall, the photo permission); the 1.1.0 features (Release110Test: photo shots and the Media filter, noise-robust peaking, log strengths and profiles, fractional pacing, WebM timing, VP9 greying, preview layouts, track rows and lens intrinsics); clip notes (incl. the move out of the
+gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 281): the 1.1.2 fixes (Release112Test: the held stamp rule, the WebM sound timeline and muxer start, the press share, photo grouping, track deletion, the photos permission, the analysis publish, the round buttons, the viewer's rules, the meter's backlog, the upright gaps, the label turn); the 1.1.1 fixes (Release111Test: the track mode's clock, lens geometry, turns, names and frame ring, the analysis copy's size and loop, the colour profile rules, WebM pauses, sound timeline, muxer start and size limit, the pacing after a stall, the photo permission); the 1.1.0 features (Release110Test: photo shots and the Media filter, noise-robust peaking, log strengths and profiles, fractional pacing, WebM timing, VP9 greying, preview layouts, track rows and lens intrinsics); clip notes (incl. the move out of the
                             settings file and one save per burst), presets and lens limits, frame
                             watch, audio meter (incl. who releases the microphone), orientation,
                             lens rules (frame rates, correction, listing, LEGACY stream cap),
@@ -176,6 +176,13 @@ several screenshots for comparison. Screenshots are full device resolution (2160
   fails, #370), `--el build_delay_ms <ms>` (each direct build waits that long, #368), `--ez
   press_again true` (a refused press is made once more 1.5 s later). The record test's JSON also gives `codec_recorded`, `direct` and
   `capture_fps` (#349), and since 1.0.0 `lens_high_speed`, `lens_hlg10`, `lens_ten_bit` (#357); the screen tour has 18 screens (a take with the ISO panel open, #339).
+- 1.1.2 test extras (debug builds, any launch): `--es media_view clip|webm|proxy|photo|pair` (Media's
+  viewer on the newest one, #408), `--es open_tab camera|media|settings`, `--ez show_onboarding true`,
+  `--ez skip_onboarding true` (the first-run screen counts as seen; the desktop launcher passes it),
+  and for record tests `--ei webm_fail_write <n>` (the WebM take's nth write fails, #400). Scripts:
+  `build/r25_viewer.py` (the viewer, three ways round), `build/r25_webm_runs.py` (a paused VP9 take's
+  key frames, a failed write), `build/r25_tablet.py` (every screen at tablet sizes),
+  `build/r23_layouts.py` (now any size, `TURN=1` turns the virtual phone), `build/r25_revert.py`.
 - 1.1.1 test extras (debug builds): `--ez vp9_fail_configure true` (the next VP9 encoder's set-up
   fails, #392), `--es layout_clip_shape auto|landscape|vertical` (any launch: the clip's shape for
   the layout sheets, #387). Scripts: `build/r23_masks.py` (focus assist and false colour three

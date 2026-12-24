@@ -523,7 +523,7 @@ class OverlayDrawer {
             if (mask.size != w * h) mask = IntArray(w * h)
             for (i in mask.indices) mask[i] = if (edges[i].toInt() != 0) -1 else 0
             out.setPixels(mask, 0, w, 0, 0, w, h)
-            if (loop.current(gen)) peakMask = out
+            loop.publish(gen) { peakMask = out }   // checked and written as one step (#406)
         } else peakMask = null
         if (falseOn) {
             val out = falseSpare[falseNext]?.takeIf { it.width == w && it.height == h && !it.isRecycled }
@@ -531,7 +531,7 @@ class OverlayDrawer {
             falseNext = 1 - falseNext
             for (i in pixels.indices) pixels[i] = band(luma[i] * 100 / 255, luma[i])
             out.setPixels(pixels, 0, w, 0, 0, w, h)
-            if (loop.current(gen)) falseColor = out
+            loop.publish(gen) { falseColor = out }
         } else falseColor = null
     }
 

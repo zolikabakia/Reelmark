@@ -63,10 +63,13 @@ object Icons {
     private val P = Path()
     private val R = RectF()
 
-    /** Draw icon [id] centred at ([cx], [cy]) in a square of [size] px. */
-    fun draw(c: Canvas, id: Int, cx: Float, cy: Float, size: Float, stroke: Paint) {
+    /** Draw icon [id] centred at ([cx], [cy]) in a square of [size] px; turned in place with the
+     *  phone ([turn], GlyphTurn, #413) unless it is part of something turned as a whole. */
+    fun draw(c: Canvas, id: Int, cx: Float, cy: Float, size: Float, stroke: Paint, turn: Boolean = true) {
         val s = size / 24f
         c.save()
+        val g = GlyphTurn.deg
+        if (turn && g != 0f) c.rotate(g, cx, cy)
         c.translate(cx - size / 2f, cy - size / 2f)
         c.scale(s, s)
         val w = stroke.strokeWidth

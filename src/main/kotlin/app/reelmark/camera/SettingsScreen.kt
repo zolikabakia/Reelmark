@@ -87,15 +87,26 @@ internal class SettingsScreen(private val a: CineActivity) {
 
     init {
         frame.addView(scroll.apply { addView(list) })
+        // on a tablet the list is a column of at most 640 dp, not stretched across (#414)
+        frame.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or, _ ->
+            if (r - l != or - ol) {
+                val s = side()
+                list.setPadding(s, Theme.dpi(8f), s, Theme.dpi(40f))
+                (page?.getChildAt(0))?.let { it.setPadding(s, it.paddingTop, s, it.paddingBottom) }
+            }
+        }
         define()
         build()
     }
+
+    /** The side padding: as on a phone, more on a wide screen (#414). */
+    private fun side(): Int = ControlRules.readingPad(frame.width, Theme.dpi(if (landscape) 48f else 18f), Theme.dpi(640f))
 
     fun view(): View = frame
 
     fun setLandscape(l: Boolean) {
         landscape = l
-        val side = Theme.dpi(if (l) 48f else 18f)
+        val side = side()
         list.setPadding(side, Theme.dpi(8f), side, Theme.dpi(40f))
     }
 
@@ -188,7 +199,7 @@ internal class SettingsScreen(private val a: CineActivity) {
         choice("AUDIO", "Sound format", Prefs.AUDIO_FORMAT)   // AAC; PCM greyed out with the reason
         choice("AUDIO", "Channels", Prefs.CHANNELS, arrayOf("Mono", "Stereo"), arrayOf("mono", "stereo"))
         choice("AUDIO", "Sample rate", Prefs.SAMPLE_RATE, arrayOf("Auto", "44.1 kHz", "48 kHz"), arrayOf("auto", "44100", "48000"))
-        choice("AUDIO", "Meter scale", Prefs.METER, arrayOf("VU, reference -18 dBFS", "VU, reference -20 dBFS", "Peak, reference -18 dBFS", "Peak, reference -20 dBFS"),
+        choice("AUDIO", "Meter scale", Prefs.METER, arrayOf("VU (averaged), reference -18 dBFS", "VU (averaged), reference -20 dBFS", "Peak (fast), reference -18 dBFS", "Peak (fast), reference -20 dBFS"),
                 arrayOf("vu18", "vu20", "ppm18", "ppm20"))
 
         choice("MONITORING", "Focus assist style", Prefs.PEAK_STYLE, arrayOf("Sharp edges glow", "Thick coloured lines"), arrayOf("edges", "lines"))
@@ -520,7 +531,7 @@ internal class SettingsScreen(private val a: CineActivity) {
         if (refuseWhileRecording())
             return
         resolveChoices(item)
-        val side = Theme.dpi(if (landscape) 48f else 18f)
+        val side = side()   // a column on a tablet (#414)
         val col = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(side, Theme.dpi(8f), side, Theme.dpi(30f))
@@ -673,7 +684,7 @@ internal class SettingsScreen(private val a: CineActivity) {
 
     /** A page over the list with a back header; [fill] adds its rows. */
     private fun openPage(title: String, fill: (LinearLayout) -> Unit) {
-        val side = Theme.dpi(if (landscape) 48f else 18f)
+        val side = side()   // a column on a tablet (#414)
         val col = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(side, Theme.dpi(8f), side, Theme.dpi(30f))

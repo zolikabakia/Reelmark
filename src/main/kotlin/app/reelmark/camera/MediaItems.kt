@@ -37,14 +37,22 @@ object MediaItems {
     /** Files of one shot are added within this many seconds of each other (#380). */
     const val SHOT_SECONDS = 2L
 
-    /** The shots of [files], newest first: files with the same base name, added within
-     *  [SHOT_SECONDS] of each other, are one shot (#380: older names were unique only to the second,
-     *  so two shots could share one). */
+    /** A name made since 1.1.1: its time to the millisecond (..._HHmmss_SSS), unique to one capture,
+     *  so its files are one shot however far apart they were saved (#403). */
+    private val NEW_NAME = Regex("(^|_)\\d{6}_\\d{3}(_|$)")
+
+    fun uniqueName(base: String): Boolean = NEW_NAME.containsMatchIn(base)
+
+    /** The shots of [files], newest first: files with the same base name are one shot. A name in the
+     *  old format (to the second, #380: two shots could share one) is split where its files were
+     *  added more than [SHOT_SECONDS] apart; a new, unique name never is (1.1.2, #403: in a RAW +
+     *  JPEG burst the DNGs are saved seconds after their JPEGs). */
     fun group(files: List<PhotoFile>): List<Shot> = files.groupBy { baseOf(it.name) }.flatMap { (base, fs) ->
-        // split a name's files where they are further apart in time than one shot takes
         val byTime = fs.sortedBy { it.added }
         val runs = ArrayList<MutableList<PhotoFile>>()
-        for (f in byTime) {
+        if (uniqueName(base)) runs += byTime.toMutableList()
+        else for (f in byTime) {
+            // an old name's files split where they are further apart in time than one shot takes
             val run = runs.lastOrNull()
             if (run != null && f.added - run.last().added <= SHOT_SECONDS) run += f else runs += mutableListOf(f)
         }
@@ -71,6 +79,20 @@ object MediaItems {
         photos == 0 -> "video/*"
         clips == 0 -> "image/*"
         else -> "*/*"
+    }
+
+    /** What happened to one file of a clip's delete. */
+    enum class Deleted { DELETED, ABSENT, ASK, FAILED }
+
+    /** What becomes of the take's track (1.1.2, #404): deleted now when every file of the clip is
+     *  gone (deleted, or already absent); after the system's confirmation when some wait for it;
+     *  kept when any failed (the clip stays, so its track does). */
+    enum class TrackStep { NOW, AFTER_CONFIRM, KEEP }
+
+    fun trackStep(outcomes: List<Deleted>): TrackStep = when {
+        outcomes.any { it == Deleted.FAILED } -> TrackStep.KEEP
+        outcomes.any { it == Deleted.ASK } -> TrackStep.AFTER_CONFIRM
+        else -> TrackStep.NOW
     }
 
     /** The key of a photo item in the list (clips use their own MediaStore id): negative, so the

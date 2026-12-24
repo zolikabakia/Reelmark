@@ -33,6 +33,9 @@ internal class AudioMeter(
     /** Where samples come from (an AudioRecord; a fake in tests). */
     fun interface Reader {
         fun read(buf: ShortArray, off: Int, len: Int): Int
+
+        /** What is already waiting, without waiting for more (READ_NON_BLOCKING); 0 for none. */
+        fun readNow(buf: ShortArray, off: Int, len: Int): Int = 0
     }
 
     /** A microphone: an AudioRecord, or a fake in tests. */
@@ -134,6 +137,14 @@ internal class AudioMeter(
     companion object {
         private const val RATE = 48000
 
+        private fun note(what: String) {
+            try {
+                Log.i("AudioMeter", what)
+            } catch (_: RuntimeException) {
+                // no Android log (unit tests on the computer)
+            }
+        }
+
         private fun warn(what: String, e: Exception) {
             try {
                 Log.w("AudioMeter", what, e)
@@ -148,7 +159,8 @@ internal class AudioMeter(
             val min = AudioRecord.getMinBufferSize(RATE, cfg, AudioFormat.ENCODING_PCM_16BIT)
             if (min <= 0)
                 return null
-            val rec = AudioRecord(source, RATE, cfg, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE / 5))
+            // a small buffer (#410): the meter shows the sound now, not a backlog
+            val rec = AudioRecord(source, RATE, cfg, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE / 25 * channels * 2))
             if (rec.state != AudioRecord.STATE_INITIALIZED) {
                 rec.release()
                 return null
@@ -158,6 +170,7 @@ internal class AudioMeter(
             return object : Mic {
                 override fun start() = rec.startRecording()
                 override fun read(buf: ShortArray, off: Int, len: Int) = rec.read(buf, off, len)
+                override fun readNow(buf: ShortArray, off: Int, len: Int) = rec.read(buf, off, len, AudioRecord.READ_NON_BLOCKING)
                 override fun stop() {
                     try {
                         rec.stop()
@@ -170,20 +183,40 @@ internal class AudioMeter(
         }
 
         /** Read and measure until the run is stopped or the reader fails. Returns the number of
-         *  blocks read. Internal so unit tests can drive it with a fake reader. */
+         *  blocks read. Internal so unit tests can drive it with a fake reader.
+         *
+         *  After each block it takes whatever else is already waiting and measures only the newest
+         *  full block (1.1.2, #410: a stall when a take starts left a backlog the meter, reading one
+         *  block at a time at the sound's own pace, never caught up on, so it lagged for the whole
+         *  take). */
         fun loop(reader: Reader, ch: Int, vu: Boolean, r: Run, sink: Levels): Int {
             val buf = ShortArray(RATE / 100 * ch)   // 10 ms blocks
+            val spare = ShortArray(buf.size)
             val avg = DoubleArray(2)
             val peak = DoubleArray(2)
             val sq = DoubleArray(2)
             val db = FloatArray(2)
             var n = 0
+            var skippedTotal = 0L
             while (r.running) {
-                val got = reader.read(buf, 0, buf.size)
+                var got = reader.read(buf, 0, buf.size)
                 if (got < 0)
                     break   // dead recorder (e.g. the audio server restarted): end this run
                 if (got == 0)
                     continue
+                // the backlog: full blocks already waiting replace this one, the newest wins
+                var skipped = 0
+                while (true) {
+                    val more = reader.readNow(spare, 0, spare.size)
+                    if (more < spare.size) break   // nothing more, or a part block: the sound now
+                    spare.copyInto(buf)
+                    got = more
+                    skipped++
+                }
+                if (skipped > 0) {
+                    skippedTotal += skipped
+                    if (skippedTotal == skipped.toLong() || skipped >= 5) note("meter caught up: ${skipped * 10} ms of backlog skipped (#410)")
+                }
                 peak.fill(0.0)
                 sq.fill(0.0)
                 for (i in 0 until got) {
@@ -206,7 +239,7 @@ internal class AudioMeter(
                     }
                     db[c] = if (lvl <= 1e-5) -90f else (20 * log10(lvl)).toFloat()
                 }
-                if (++n % 3 == 0)   // ~33 updates a second
+                if (++n % 3 == 0 || skipped > 0)   // ~33 updates a second; at once after a backlog
                     sink.onLevels(db[0], db[1])
             }
             return n

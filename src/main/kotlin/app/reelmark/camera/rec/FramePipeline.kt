@@ -65,48 +65,68 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
         /** During a long exposure this target shows the stack instead of the live picture (#273). */
         @Volatile var showStack = false
 
-        /** A timelapse (0.5.2): one camera frame every [lapseNs] is drawn (0 = every frame),
-         *  stamped [stepNs] after the last, so the file plays at its own rate. */
+        /** Which camera frames this target draws and their stamps (StampRule, unit-tested). */
+        internal val rule = StampRule()
+
+        /** A timelapse (0.5.2): one camera frame every [lapseNs] is drawn (0 = every frame). */
+        val lapseNs get() = rule.lapseNs
+
+        /** No frames drawn: a paused timelapse (its clock held), or a paused WebM take, whose encoder
+         *  must not get frames that are then thrown away (#397). */
+        var held
+            get() = rule.held
+            set(v) { rule.held = v }
+
+        fun setLapse(intervalNs: Long, fps: Int) = rule.setLapse(intervalNs, fps)
+
+        /** A fractional rate (#299): about one frame per [intervalNs] kept and stamped that far apart. */
+        fun setPace(intervalNs: Long) = rule.setPace(intervalNs)
+
+        /** The presentation time for the camera frame at [ts], or -1 when this target skips it. */
+        internal fun stamp(ts: Long): Long = rule.stamp(ts)
+    }
+
+    /** Which camera frames a target draws and the presentation time of each (pure; unit-tested):
+     *  every frame at its own time; a timelapse one every [lapseNs], stamped a frame apart; a
+     *  fractional rate about one per pace interval, stamped on its grid (#299, #394). While [held]
+     *  nothing is drawn (1.1.1, #397: a paused WebM take's encoder got frames that were dropped after
+     *  encoding, so the frames after the resume referred to missing ones). */
+    class StampRule {
         @Volatile var lapseNs = 0L
             private set
         @Volatile private var stepNs = 0L
-        /** A paused timelapse: no frames drawn, its clock held. */
+        @Volatile private var paceNs = 0L
         @Volatile var held = false
-        internal var lapseDue = -1L      // GL thread
-        internal var lapseStamp = -1L    // GL thread
+        private var due = -1L      // GL thread
+        private var last = -1L     // GL thread
 
         fun setLapse(intervalNs: Long, fps: Int) {
             stepNs = 1_000_000_000L / maxOf(1, fps)
             lapseNs = intervalNs
         }
 
-        /** A fractional rate (#299): about one frame per [paceNs] kept and stamped exactly that far
-         *  apart, close to the real time, so the sound stays in step (0 = every frame as it comes). */
-        @Volatile private var paceNs = 0L
-
         fun setPace(intervalNs: Long) {
             paceNs = intervalNs
         }
 
-        /** The presentation time for the camera frame at [ts], or -1 when this target skips it. */
-        internal fun stamp(ts: Long): Long {
+        fun stamp(ts: Long): Long {
+            if (held) {
+                due = -1L   // after the pause, the next frame is kept at once (a timelapse, a pace)
+                return -1L
+            }
             if (lapseNs <= 0L && paceNs > 0L) {
                 // a frame arriving up to half an interval early still counts: camera jitter never drops
                 // one; after a gap (a pause, a stall) the stamps take the real time up again, and the
                 // keeping starts again from that stamp, one grid for both (#394)
-                val r = app.reelmark.camera.TakeKind.paceFrame(lapseDue, lapseStamp, ts, paceNs) ?: return -1L
-                lapseDue = r[0]
-                lapseStamp = r[1]
-                return lapseStamp
+                val r = app.reelmark.camera.TakeKind.paceFrame(due, last, ts, paceNs) ?: return -1L
+                due = r[0]
+                last = r[1]
+                return last
             }
             if (lapseNs <= 0L) return ts
-            if (held) {
-                lapseDue = -1L   // after the pause, the next frame is kept at once
-                return -1L
-            }
-            lapseDue = app.reelmark.camera.TakeKind.lapseKeep(lapseDue, ts, lapseNs) ?: return -1L
-            lapseStamp = if (lapseStamp < 0) ts else lapseStamp + stepNs
-            return lapseStamp
+            due = app.reelmark.camera.TakeKind.lapseKeep(due, ts, lapseNs) ?: return -1L
+            last = if (last < 0) ts else last + stepNs
+            return last
         }
     }
 

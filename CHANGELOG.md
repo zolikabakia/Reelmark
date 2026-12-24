@@ -9,6 +9,43 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.1.2 (2026-12-24)
+
+**Media plays and shows your takes itself** (`#408`). Tapping a tile opens Reelmark's own viewer,
+offline, upright or sideways:
+
+- a clip plays with sound, with a scrub bar, a frame back and forward, the timecode against the
+  clip's length, sound on or off, and the take's slate data and colour note; a clip with a proxy
+  can show the proxy; MP4 and WebM (VP9) both play;
+- a photo shows its processed picture, with pinch and double-tap zoom; a RAW + JPEG shot switches
+  between the JPEG and the RAW;
+- "Open in…" hands the file to another app through Android's chooser.
+
+From the phone (`#410`-`#414`):
+
+- The level meter catches up after a stall instead of lagging behind (`#410`); the Peak scale is
+  marked as the fast one.
+- Upright, the timecode keeps clear of the round buttons (`#411`), and with a 16:9 clip the spare
+  height is spread out instead of one empty band (`#412`).
+- With the screen kept upright and the phone held sideways, the icons, readouts, tab labels and
+  messages turn to face you (`#413`).
+- Tablets: every screen checked at tablet sizes; Settings and the camera's panels stay a column
+  instead of stretching across a wide screen (`#414`).
+
+Fixes from the validation of 1.1.1 (`#397`-`#407`):
+
+- A paused VP9 take no longer damages the picture after the resume (`#397`), its sound stays in
+  place when the encoder is busy (`#398`) and when the microphone's clock arrives late (`#399`), a
+  full storage keeps the take (`#400`), and a stop before the sound starts keeps the picture (`#401`).
+- Track mode's lens file uses the turn of the press, not of the stop (`#402`).
+- A RAW + JPEG burst or bracket stays one tile per shot (`#403`).
+- A take's track stays when its clip couldn't be deleted (`#404`).
+- An install updated from 1.1.0 is asked for the photos permission (`#405`).
+- Focus assist and false colour can't show a stale mask after they are turned off (`#406`).
+- Sideways between the bars, the round buttons never cover the storage card (`#407`).
+
+Known limits: as for 1.1.0 below.
+
 ## 1.1.1 (2026-12-24)
 
 Fixes from the validation of 1.1.0 (review cycle 17, `#375`-`#396`):

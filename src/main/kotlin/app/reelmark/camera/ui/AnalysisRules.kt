@@ -47,6 +47,15 @@ object AnalysisRules {
 
         /** Whether the loop of generation [g] may go on (copy, publish, post itself again). */
         fun current(g: Int): Boolean = running && g == generation
+
+        /** Runs [publish] only while generation [g] is current, under the same lock as [stop], so a
+         *  stop can't fall between the check and the write (1.1.2, #406); true when it ran. */
+        @Synchronized
+        fun publish(g: Int, publish: () -> Unit): Boolean {
+            if (!current(g)) return false
+            publish()
+            return true
+        }
     }
 
     /** A reused pixel buffer for this thread (#396): the analysis filter runs on the engine's

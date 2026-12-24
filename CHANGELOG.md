@@ -9,6 +9,19 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.1.9 (2026-12-24)
+
+Re-fixes of two 1.1.8 changes that a separate check found to hold only in part:
+
+- **A long exposure cut short by the camera closing** (`#473`, completing `#469`): pressing Power or
+  Home mid-exposure now saves the frames gathered so far as a shorter long exposure (or says that
+  there were none) and turns the exposure lock the long exposure set back off.
+- **The phone test's 1.1.x checks** (`#474`, completing `#465`) judge only their own step: an earlier
+  slow take no longer fails the meter check, and the screen tour's turns no longer stand in for the
+  hand-held turn.
+
+Known limits: as for 1.1.0 below.
+
 ## 1.1.8 (2026-12-24)
 
 Fixes from review cycle 19:

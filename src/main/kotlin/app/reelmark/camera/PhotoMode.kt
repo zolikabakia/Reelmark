@@ -352,20 +352,30 @@ internal class PhotoMode(private val a: CineActivity) {
      *  saved. Without it the shutter stayed dead until the app was killed. */
     fun onCameraClosed() = a.ui.post {
         val before = state
-        val after = stateAfterClose(before)
-        if (after == before) return@post
+        val pl = a.pipelineOrNull()
+        val plan = closePlan(before, if (pl != null) pl.stackFrames else 0, Prefs.bool(Prefs.AE_LOCK), aeLockBefore, intervalTaken)
+        if (plan.state == before) return@post
         a.ui.removeCallbacks(tick)
         a.ui.removeCallbacks(nextInterval)
         a.ui.removeCallbacks(stackTimeUp)
+        intervalCapturing = false
+        // a long exposure's AE lock goes back as it was before the stack (1.1.8 left it on for good, #473)
+        if (plan.aeLock != Prefs.bool(Prefs.AE_LOCK)) {
+            Prefs.put(Prefs.AE_LOCK, plan.aeLock)
+            a.applyRequestKeys()
+        }
+        Log.w(TAG, "photo: the camera closed during the press (${before.name}); ${plan.message}; AE lock ${if (plan.aeLock) "on" else "off"} (#469, #473)")
+        a.showToast(plan.message)
+        if (plan.saveStack && pl != null) {
+            // the frames stacked so far are the picture: saved as a shorter long exposure (#473)
+            finishStack()
+            return@post
+        }
         if (before == State.STACKING) {
-            a.pipelineOrNull()?.stopStack()
+            pl?.stopStack()
             a.colour.showStack(false)
         }
-        state = after
-        intervalCapturing = false
-        Log.w(TAG, "photo: the camera closed during the press (${before.name}); the shutter is free again (#469)")
-        a.showToast(if (before == State.INTERVAL) "Interval pictures stopped after $intervalTaken: the camera closed"
-                    else "The camera closed before the picture was finished")
+        state = plan.state
         a.refreshShutter()
     }
 
@@ -437,7 +447,7 @@ internal class PhotoMode(private val a: CineActivity) {
         }
         // the exposure stays as it is for the whole stack, where the lens can lock it
         aeLockBefore = Prefs.bool(Prefs.AE_LOCK)
-        if (a.currentLens?.caps?.aeLock == true && !aeLockBefore) {
+        if ((a.currentLens?.caps?.aeLock == true || stackAeLockForTest) && !aeLockBefore) {
             Prefs.put(Prefs.AE_LOCK, true)
             a.applyRequestKeys()
         }
@@ -448,6 +458,8 @@ internal class PhotoMode(private val a: CineActivity) {
         val secs = Prefs.integer(Prefs.LONG_S)
         if (secs > 0) a.ui.postDelayed(stackTimeUp, secs * 1000L)
         a.showToast("Long exposure: ${longKind().short}" + if (secs > 0) ", $secs s" else ", until the shutter is pressed again")
+        Log.i(TAG, "long exposure started: ${longKind().short}, " + (if (secs > 0) "$secs s" else "until the next press") +
+                ", AE lock ${if (Prefs.bool(Prefs.AE_LOCK)) "on" else "off"} (was ${if (aeLockBefore) "on" else "off"})")
         a.ui.post(stackTicker)
     }
 
@@ -469,6 +481,10 @@ internal class PhotoMode(private val a: CineActivity) {
     /** Ends the stack and saves it (as JPEG for the RAW formats: a stack has no RAW). */
     /** Debug builds' test hook (stack_fail): the long exposure's read-back gives nothing (#344). */
     @Volatile var stackFailForTest = false
+
+    /** Debug builds' test hook (stack_ae_lock_test, 1.1.9, #473): the stack locks the exposure even on
+     *  a lens that doesn't list AE lock (the emulator's), so its restore can be seen. */
+    @Volatile var stackAeLockForTest = false
 
     fun finishStack() {
         val pl = a.pipelineOrNull() ?: return cancel()
@@ -550,6 +566,24 @@ internal class PhotoMode(private val a: CineActivity) {
 
     companion object {
         private const val TAG = "Reelmark"
+
+        /** What the camera closing does to a press (1.1.9, #473): the state after, the AE lock, and
+         *  for a long exposure whether the frames stacked so far are saved. */
+        data class ClosePlan(val state: State, val aeLock: Boolean, val saveStack: Boolean, val message: String)
+
+        /** The camera closed during [s] (#469, #473): a press being taken ends; a long exposure gives
+         *  its AE lock back as it was before the stack ([aeLockBefore], else it stayed locked for
+         *  good) and saves the [stackFrames] it has (none: says nothing was saved). Pure;
+         *  unit-tested. */
+        fun closePlan(s: State, stackFrames: Int, aeLockNow: Boolean, aeLockBefore: Boolean, intervalTaken: Int = 0): ClosePlan = when {
+            s == State.STACKING && stackFrames > 0 -> ClosePlan(State.SAVING, aeLockBefore, true,
+                    "The camera closed: the long exposure so far ($stackFrames frames) is saved")
+            s == State.STACKING -> ClosePlan(State.IDLE, aeLockBefore, false,
+                    "The camera closed before the long exposure had any frames: nothing saved")
+            s == State.INTERVAL -> ClosePlan(State.IDLE, aeLockNow, false, "Interval pictures stopped after $intervalTaken: the camera closed")
+            capturingIn(s) -> ClosePlan(State.IDLE, aeLockNow, false, "The camera closed before the picture was finished")
+            else -> ClosePlan(s, aeLockNow, false, "")
+        }
 
         /** The state after the camera closes (#469): a press being taken (a countdown, a capture, an
          *  interval run, a stack) ends; saving what is in hand goes on; idle stays idle. Pure;

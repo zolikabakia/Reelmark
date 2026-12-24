@@ -16,6 +16,52 @@ if [ "${1:-}" = "--list-checks" ]; then
   grep -oE '(^|[^a-z_.])check "?[a-z0-9_$-]+' "$0" | sed 's/.*check //' | tr -d '"' | sort -u
   exit 0
 fi
+
+# ---- the 1.1.x checks (1.1.8, #465), each on its own step's lines of the log only (1.1.9, #474:
+# they read the whole run's log, so an earlier slow take failed meter-poll and the screen tour's
+# forced turns passed labels-turned without the hand-held step). Each takes the log and the number
+# of lines it had before the step began.
+log_lines() { [ -f "$1" ] && wc -l < "$1" | tr -d ' ' || echo 0; }
+log_from() { tail -n +"$(( $2 + 1 ))" "$1" 2>/dev/null; }   # log, lines before the step
+check_viewer_log() {   # log, lines before
+  local vl
+  vl=$(log_from "$1" "$2" | grep -cE "viewer: (clip|photo)" || true)
+  check viewer "$([ "${vl:-0}" -ge 3 ] && echo 1 || echo 0)" "$vl viewer opens logged for clip, VP9, photo and RAW + JPEG (screens/viewer-*.png)"
+}
+check_meter_log() {   # log, lines before, what the VP9 take recorded, where to keep the step's meter lines
+  local ml longest lag lagmax
+  ml=$(log_from "$1" "$2" | grep -E "meter during the take|WebM sound read lag" || true)
+  [ -n "${4:-}" ] && printf '%s\n' "$ml" > "$4"
+  longest=$(printf '%s\n' "$ml" | grep -oE "the longest [0-9.]+ ms \([0-9]+ polls" | grep -oE "[0-9.]+ ms" | tr -d ' ms' | sort -n | tail -1)
+  if [ -n "$longest" ]; then
+    check meter-poll "$(awk -v l="$longest" 'BEGIN { print (l <= 50) ? 1 : 0 }')" "the longest poll of the take meter ${longest} ms in the clap takes (want <= 50 ms; meter-log.txt)"
+  else
+    check meter-poll 0 "no 'meter during the take' poll line in the clap takes (a debug APK logs it every 5 s)"
+  fi
+  lag=$(printf '%s\n' "$ml" | grep -oE "WebM sound read lag: [0-9]+ ms on average, the longest [0-9]+ ms" | tail -1)
+  if [ -n "$lag" ]; then
+    lagmax=$(echo "$lag" | grep -oE "longest [0-9]+" | grep -oE "[0-9]+")
+    check webm-read-lag "$([ "$lagmax" -le 100 ] && echo 1 || echo 0)" "$lag (want the longest <= 100 ms)"
+  elif [ "${3:-}" = vp9 ]; then
+    check webm-read-lag 0 "the VP9 take logged no sound read lag"
+  else
+    check webm-read-lag skip "no VP9 encoder: the take was recorded as ${3:-nothing}"
+  fi
+}
+check_labels_log() {   # log, lines before
+  local tl
+  tl=$(log_from "$1" "$2" | grep -c "labels turned -\?90" || true)
+  check labels-turned "$([ "${tl:-0}" -ge 1 ] && echo 1 || echo 0)" "${tl:-0} 'labels turned' lines for a quarter turn in the hand-held step (screens/turned-labels.png)"
+}
+# a dry run of the 1.1.x checks on a saved log, no phone needed (#474):
+#   bash tools/phone-test.sh --checks-on-log <log> <lines before the viewer> <before the clap takes> <before the turned labels> [VP9 take's codec]
+if [ "${1:-}" = "--checks-on-log" ]; then
+  check() { case "$2" in 1) echo "PASS $1: $3";; skip) echo "SKIP $1: $3";; *) echo "FAIL $1: $3";; esac; }
+  check_viewer_log "$2" "$3"
+  check_meter_log "$2" "$4" "${6:-vp9}" ""
+  check_labels_log "$2" "$5"
+  exit 0
+fi
 REPO="${REELMARK_REPO:-zolikabakia/Reelmark}"
 PKG=app.reelmark.camera
 FILES=/sdcard/Android/data/$PKG/files
@@ -473,6 +519,7 @@ fi
 say "1.1.x: Media's viewer, the meter during a take (you clap), the labels turned (about 3 minutes)"
 # the viewer on the newest clip, VP9 clip, photo and RAW + JPEG shot (the media_view hook, #408);
 # each opens Media and its viewer; a screenshot of each goes into screens/
+n_viewer=$(log_lines "$OUT/logcat-reelmark.txt")   # the step's lines start after these (#474)
 for k in clip webm photo pair; do
   adb shell am force-stop $PKG
   adb shell am start -n $PKG/.CineActivity --es media_view "$k" >/dev/null
@@ -480,8 +527,7 @@ for k in clip webm photo pair; do
   adb exec-out screencap -p > "$OUT/screens/viewer-$k.png" 2>>"$LOG"
 done
 sleep 1
-vl=$(grep -cE "viewer: (clip|photo)" "$OUT/logcat-reelmark.txt" 2>/dev/null || true)
-check viewer "$([ "${vl:-0}" -ge 3 ] && echo 1 || echo 0)" "$vl viewer opens logged for clip, VP9, photo and RAW + JPEG (screens/viewer-*.png)"
+check_viewer_log "$OUT/logcat-reelmark.txt" "$n_viewer"
 # the meter during a take (#410, #417, #431): an MP4 and a VP9 take of 12 s each; clap when asked,
 # and say whether the meter jumped with each clap. The log gives the meter's poll interval and the
 # VP9 take's sound read lag every 5 s
@@ -489,6 +535,7 @@ echo
 echo ">>> Two takes of 12 s follow (MP4, then VP9). During each, CLAP TWICE near the phone, a few"
 echo ">>> seconds apart, and watch the level meter. Press Enter to start the first one."
 read -r _
+n_meter=$(log_lines "$OUT/logcat-reelmark.txt")
 rec meter-mp4 "$MAIN" 12000 --es codec h264
 echo ">>> Now the VP9 take: clap twice again. Press Enter to start it."
 read -r _
@@ -497,25 +544,11 @@ echo ">>> Did the meter jump at once with each clap, in both takes? Type what yo
 read -r meter_seen
 echo "meter by hand: $meter_seen" | tee -a "$OUT/by-hand.txt"
 sleep 2
-grep -E "meter during the take|WebM sound read lag" "$OUT/logcat-reelmark.txt" > "$OUT/meter-log.txt" 2>/dev/null || true
-longest=$(grep -oE "the longest [0-9.]+ ms \([0-9]+ polls" "$OUT/meter-log.txt" | grep -oE "[0-9.]+ ms" | tr -d ' ms' | sort -n | tail -1)
-if [ -n "$longest" ]; then
-  check meter-poll "$(awk -v l="$longest" 'BEGIN { print (l <= 50) ? 1 : 0 }')" "the longest poll of the take meter ${longest} ms (want <= 50 ms; meter-log.txt)"
-else
-  check meter-poll 0 "no 'meter during the take' poll line in the log (a debug APK logs it every 5 s)"
-fi
-lag=$(grep -oE "WebM sound read lag: [0-9]+ ms on average, the longest [0-9]+ ms" "$OUT/meter-log.txt" | tail -1)
-if [ -n "$lag" ]; then
-  lagmax=$(echo "$lag" | grep -oE "longest [0-9]+" | grep -oE "[0-9]+")
-  check webm-read-lag "$([ "$lagmax" -le 100 ] && echo 1 || echo 0)" "$lag (want the longest <= 100 ms)"
-elif [ "$(took meter-vp9 codec_recorded)" = vp9 ]; then
-  check webm-read-lag 0 "the VP9 take logged no sound read lag"
-else
-  check webm-read-lag skip "no VP9 encoder: the take was recorded as $(took meter-vp9 codec_recorded)"
-fi
+check_meter_log "$OUT/logcat-reelmark.txt" "$n_meter" "$(took meter-vp9 codec_recorded)" "$OUT/meter-log.txt"
 # the labels turned (#413, #433): Reelmark's rotate button keeps its screen upright (no phone
 # setting changes), and you hold the phone sideways by hand
 adb shell am force-stop $PKG
+n_labels=$(log_lines "$OUT/logcat-reelmark.txt")
 adb shell am start -n $PKG/.CineActivity --ei rotate_to 0 --ez exposure_auto true >/dev/null
 sleep 6
 echo ">>> Hold the phone SIDEWAYS (its left side up) and keep it there, then press Enter."
@@ -525,8 +558,7 @@ adb exec-out screencap -p > "$OUT/screens/turned-labels.png" 2>>"$LOG"
 echo ">>> You can hold it normally again. Did the labels and readouts turn to read level? Type what you saw:"
 read -r turned_seen
 echo "labels by hand: $turned_seen" | tee -a "$OUT/by-hand.txt"
-tl=$(grep -c "labels turned -\?90" "$OUT/logcat-reelmark.txt" 2>/dev/null || true)
-check labels-turned "$([ "${tl:-0}" -ge 1 ] && echo 1 || echo 0)" "${tl:-0} 'labels turned' lines for a quarter turn (screens/turned-labels.png)"
+check_labels_log "$OUT/logcat-reelmark.txt" "$n_labels"
 adb shell am force-stop $PKG
 adb shell am start -n $PKG/.CineActivity --ei rotate_to -1 >/dev/null   # the rotate button back to following the phone
 sleep 4

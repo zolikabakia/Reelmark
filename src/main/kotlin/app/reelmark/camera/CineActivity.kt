@@ -711,6 +711,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         intent.getStringExtra("layout_clip_shape")?.let { Prefs.put(Prefs.CLIP_SHAPE, ClipShape.Mode.of(it).key) }
         // any test: the long exposure's read-back fails (#344)
         photo.stackFailForTest = intent.getBooleanExtra("stack_fail", false)
+        photo.stackAeLockForTest = intent.getBooleanExtra("stack_ae_lock_test", false)   // #473
         // any test: the lens counts as giving no RAW (#330)
         photo.noRawForTest = intent.getBooleanExtra("no_raw", false)
         // any test: every still format but JPEG fails to encode (#356)

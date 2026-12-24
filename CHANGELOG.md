@@ -9,6 +9,22 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.1.3 (2026-12-24)
+
+Re-fixes of three 1.1.2 changes that a separate check found to hold only in part:
+
+- **The viewer works with TalkBack** (`#415`): every control is read and can be used (close, Open in…,
+  play, frame back and forward, sound, proxy, JPEG / RAW), the scrub bar moves with TalkBack's
+  scroll gestures, and the grid behind is hidden while the viewer is open.
+- **Each clip opens afresh** (`#416`): the next clip starts at its beginning with its own length and
+  frame step, and a WebM (VP9) clip steps by its own frame, read from the file.
+- **The level meter during a take** (`#417`) is read on its own thread every 40 ms, time-stamped, and
+  moves with the same VU or Peak ballistics as before recording.
+- **The rest of the camera screen turns with the phone** (`#418`): the storage card, the meters with
+  their scale, the rotate button's caption, the resolution badge and the battery.
+
+Known limits: as for 1.1.0 below.
+
 ## 1.1.2 (2026-12-24)
 
 **Media plays and shows your takes itself** (`#408`). Tapping a tile opens Reelmark's own viewer,

@@ -79,6 +79,66 @@ object ViewerRules {
         else -> null
     }
 
+    // ---- 1.1.3 (#415, #416) ----
+
+    /** The viewer's controls, as TalkBack lists them (#415). */
+    enum class Control { BACK, OPEN_IN, PLAY, FRAME_BACK, FRAME_FORWARD, SOUND, PROXY, POSITION, PROCESSED, RAW }
+
+    /** The controls a clip or a photo shows, in reading order. */
+    fun controls(photo: Boolean, hasProxy: Boolean, hasProcessed: Boolean, hasRaw: Boolean): List<Control> =
+            if (photo) listOfNotNull(Control.BACK, Control.OPEN_IN, Control.PROCESSED.takeIf { hasProcessed }, Control.RAW.takeIf { hasRaw })
+            else listOfNotNull(Control.BACK, Control.OPEN_IN, Control.POSITION, Control.FRAME_BACK, Control.PLAY, Control.FRAME_FORWARD,
+                    Control.SOUND, Control.PROXY.takeIf { hasProxy })
+
+    /** What TalkBack says for [c]: its action and, where it has one, its state. */
+    fun label(c: Control, playing: Boolean, muted: Boolean, showingProxy: Boolean, showingRaw: Boolean, processedName: String,
+              position: String, length: String): String = when (c) {
+        Control.BACK -> "Close the viewer"
+        Control.OPEN_IN -> "Open in another app"
+        Control.PLAY -> if (playing) "Pause" else "Play"
+        Control.FRAME_BACK -> "One frame back"
+        Control.FRAME_FORWARD -> "One frame forward"
+        Control.SOUND -> if (muted) "Sound off" else "Sound on"
+        Control.PROXY -> if (showingProxy) "Showing the proxy" else "Show the proxy"
+        Control.POSITION -> "Position $position of $length"
+        Control.PROCESSED -> if (!showingRaw) "Showing the $processedName" else "Show the $processedName"
+        Control.RAW -> if (showingRaw) "Showing the RAW" else "Show the RAW"
+    }
+
+    /** A clip's playing state in the viewer (#416): set afresh for every clip opened, so the next
+     *  clip never starts at the last one's place or steps by its frame length. */
+    class ClipState {
+        var wantedMs = -1L
+        var durationMs = 0L
+        var frameMs = DEFAULT_FRAME_MS
+        var videoW = 16
+        var videoH = 9
+        var prepared = false
+        var scrubbing = false
+
+        fun reset() {
+            wantedMs = -1L
+            durationMs = 0L
+            frameMs = DEFAULT_FRAME_MS
+            videoW = 16
+            videoH = 9
+            prepared = false
+            scrubbing = false
+        }
+    }
+
+    const val DEFAULT_FRAME_MS = 1000.0 / 30
+
+    /** A frame's length from a frame rate the file states (WebM has no frame count, #416). */
+    fun frameMsFromRate(fps: Float): Double = if (fps > 1f && fps < 1000f) 1000.0 / fps else DEFAULT_FRAME_MS
+
+    /** A frame's length from the first frames' times (µs, in order): the median step. */
+    fun frameMsFromStamps(us: List<Long>): Double {
+        val steps = us.zipWithNext { a, b -> b - a }.filter { it > 0 }.sorted()
+        if (steps.isEmpty()) return DEFAULT_FRAME_MS
+        return steps[steps.size / 2] / 1000.0
+    }
+
     /** The clip's slate data as lines for the viewer (empty when it has none). */
     fun slateLines(reel: Int, scene: Int, take: Int, interior: Boolean, day: Boolean, project: String, director: String,
                    camera: String, operator: String, good: Boolean, colour: String): List<String> = buildList {

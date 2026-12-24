@@ -970,6 +970,62 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     internal var deviceOrientation = -1
     private lateinit var orientation: OrientationEventListener
 
+    // ---- the level meter during a take (1.1.3, #417) ----
+
+    /** The run of the take's meter now (a new one ends the last). */
+    @Volatile private var takeMeterRun = 0
+    @Volatile private var takeDb = -90f
+    private val takeMeterPending = java.util.concurrent.atomic.AtomicBoolean()
+    /** Shows the newest level: one update waits at a time, so a busy screen never builds a queue. */
+    private val showTakeLevel = Runnable {
+        takeMeterPending.set(false)
+        if (isRecording) meters.set(takeDb, takeDb)
+    }
+
+    /** During a take the microphone is the recorder's: its level is read every 40 ms on a thread of
+     *  its own (not the screen's, which slips under load), time-stamped, and put through the same
+     *  ballistics as the idle meter (VU or Peak as chosen). */
+    private fun startTakeMeter() {
+        val run = ++takeMeterRun
+        val bal = AudioMeter.Ballistics(Prefs.str(Prefs.METER).startsWith("vu"))
+        Thread({
+            var last = SystemClock.elapsedRealtimeNanos()
+            var since = last
+            var polls = 0
+            var sum = 0.0
+            var longest = 0.0
+            while (takeMeterRun == run) {
+                try {
+                    Thread.sleep(TAKE_METER_MS)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                if (takeMeterRun != run) break
+                val now = SystemClock.elapsedRealtimeNanos()
+                val dt = (now - last) / 1e6   // the reading's real length
+                last = now
+                val p = recorder.maxAmplitude() / 32767.0
+                takeDb = bal.next(p, p / 1.414, dt)   // the recorder gives a peak: a sine's rms
+                if (takeMeterPending.compareAndSet(false, true)) ui.post(showTakeLevel)
+                polls++
+                sum += dt
+                if (dt > longest) longest = dt
+                if (BuildConfig.DEBUG && now - since > 5_000_000_000L) {
+                    Log.i(TAG, String.format(java.util.Locale.US, "meter during the take: a poll every %.1f ms on average, the longest %.1f ms (%d polls, %s, #417)",
+                            sum / polls, longest, polls, if (bal.vu) "VU" else "Peak"))
+                    since = now
+                    polls = 0
+                    sum = 0.0
+                    longest = 0.0
+                }
+            }
+        }, "rm-meter").apply { isDaemon = true }.start()
+    }
+
+    private fun stopTakeMeter() {
+        takeMeterRun++
+    }
+
     // ---- labels and icons turned in place with the phone (1.1.2, #413) ----
 
     private var glyphTarget = 0f
@@ -1005,6 +1061,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private fun turnGlyphsNow() {
         if (!::toast.isInitialized) return
         toast.rotation = GlyphTurn.deg
+        // the short labels turn too (#418): the battery and the resolution badge
+        battery.rotation = GlyphTurn.deg
+        resBadge.rotation = GlyphTurn.deg
         invalidateAll(root)
     }
 
@@ -2355,6 +2414,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private val recListener = object : ClipRecorder.Listener {
         override fun onStarted(pressToStartMs: Long) {
             startTrack()   // track mode's motion and lens files (#297)
+            startTakeMeter()   // the level meter during the take (#417)
             lastPressToStart = pressToStartMs
             resetFrameWatch()   // each clip watches its own frames (#58)
             // the controls step aside for the take (0.5.1), unless already hidden
@@ -2395,6 +2455,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }
 
         override fun onStopped(uri: Uri?, durationMs: Long) {
+            stopTakeMeter()
             if (recState != RecState.STOPPING)
                 autoStopUptime = SystemClock.uptimeMillis()   // the clip stopped by itself
             lastClipMs = durationMs
@@ -2542,12 +2603,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             timecode.set(if (rec) recorder.elapsedMs() else lastClipMs, fps, rec)
             if (histogram.visibility == View.VISIBLE)
                 histogram.set(preview.histogram)
-            if (rec) {
-                val amp = recorder.maxAmplitude()
-                val db = if (amp <= 0) -90f else (20 * log10(amp / 32767.0)).toFloat()
-                meters.set(db, db)
-                watchFrames(fps)
-            }
+            if (rec)
+                watchFrames(fps)   // the meter has its own thread during a take (#417)
             val now = SystemClock.uptimeMillis()
             if (now - lastSlow > 1000) {
                 lastSlow = now
@@ -3811,6 +3868,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         const val LEVEL_PERIOD_US = 8333
         const val TAB_CAMERA = 0
         const val TAB_MEDIA = 1
+        /** How often the take's meter reads the recorder's level (#417). */
+        private const val TAKE_METER_MS = 40L
         /** The request for the photos permission Media asks for (#405). */
         private const val REQ_MEDIA_IMAGES = 77
         const val TAB_SETTINGS = 2

@@ -52,7 +52,23 @@ internal class MediaScreen(private val a: CineActivity) {
     private val sidebar = Sidebar(a)
     private val frame = Frame(a)
     /** The viewer a tap opens (#408). */
-    private val viewer = MediaViewer(a) { refreshViews() }
+    private val viewer = MediaViewer(a) {
+        hiddenForViewer(false)
+        refreshViews()
+    }
+
+    /** While the viewer is open TalkBack reads only it, not the grid behind it (#415). */
+    private fun hiddenForViewer(h: Boolean) {
+        val mode = if (h) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        header.importantForAccessibility = mode
+        grid.importantForAccessibility = mode
+        sidebar.importantForAccessibility = mode
+    }
+
+    private fun showViewer(c: Clip, p: Uri?) {
+        hiddenForViewer(true)
+        viewer.show(c, p)
+    }
     private val all = ArrayList<Clip>()
     private val shown = ArrayList<Clip>()
     private val selected = HashSet<Long>()
@@ -107,12 +123,12 @@ internal class MediaScreen(private val a: CineActivity) {
     /** Opens [c] in the viewer, with its proxy when it has one (looked up off the UI thread). */
     private fun openViewer(c: Clip) {
         if (c.photo) {
-            viewer.show(c, null)
+            showViewer(c, null)
             return
         }
         IO.execute {
             val p = proxiesOf(a.contentResolver, c.name).firstOrNull()
-            a.ui.post { viewer.show(c, p) }
+            a.ui.post { showViewer(c, p) }
         }
     }
 
@@ -122,6 +138,14 @@ internal class MediaScreen(private val a: CineActivity) {
     fun viewForTest(kind: String, tries: Int = 20) {
         if (all.isEmpty()) {
             if (tries > 0) a.ui.postDelayed({ viewForTest(kind, tries - 1) }, 500)
+            return
+        }
+        // two kinds (#416): the first opened and moved to 70 %, then the second opened in its place
+        if (',' in kind) {
+            val (k1, k2) = kind.split(',', limit = 2)
+            viewForTest(k1)
+            a.ui.postDelayed({ viewer.seekForTest(0.7f) }, 3000)
+            a.ui.postDelayed({ viewForTest(k2) }, 5000)
             return
         }
         IO.execute {
@@ -138,7 +162,12 @@ internal class MediaScreen(private val a: CineActivity) {
                 if (c == null) Log.w(TAG, "test: no $kind to view")
                 else {
                     Log.i(TAG, "test: viewing the newest $kind ${c.name} (#408)")
-                    viewer.show(c, p)
+                    showViewer(c, p)
+                    // what TalkBack gets (#415): the viewer's nodes, and the grid behind hidden
+                    a.ui.postDelayed({
+                        Log.i(TAG, viewer.nodesForTest())
+                        Log.i(TAG, "grid hidden from TalkBack: ${grid.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS}")
+                    }, 2500)
                 }
             }
         }

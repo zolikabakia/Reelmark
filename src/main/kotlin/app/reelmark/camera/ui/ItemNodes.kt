@@ -29,6 +29,12 @@ class ItemNodes(private val host: View, private val items: Items) : Accessibilit
         fun present(i: Int): Boolean = true
         /** What a tap on the item does. */
         fun click(i: Int)
+
+        /** Whether the item moves through a range with TalkBack's scroll actions (a scrub bar). */
+        fun scrollable(i: Int): Boolean = false
+
+        /** One step forward or back through the range; true when it moved. */
+        fun scroll(i: Int, forward: Boolean): Boolean = false
     }
 
     private var focused = NONE
@@ -70,6 +76,11 @@ class ItemNodes(private val host: View, private val items: Items) : Accessibilit
             info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
         else
             info.className = "android.widget.TextView"
+        if (items.scrollable(id)) {
+            info.className = "android.widget.SeekBar"
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+        }
         info.isAccessibilityFocused = focused == id
         info.addAction(if (focused == id) AccessibilityNodeInfo.AccessibilityAction.ACTION_CLEAR_ACCESSIBILITY_FOCUS
                        else AccessibilityNodeInfo.AccessibilityAction.ACTION_ACCESSIBILITY_FOCUS)
@@ -87,6 +98,12 @@ class ItemNodes(private val host: View, private val items: Items) : Accessibilit
                 items.click(id)
                 send(id, AccessibilityEvent.TYPE_VIEW_CLICKED)
                 true
+            }
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> {
+                if (!items.scrollable(id)) return false
+                val moved = items.scroll(id, action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                if (moved) send(id, AccessibilityEvent.TYPE_VIEW_SCROLLED)
+                moved
             }
             AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> {
                 if (focused == id) return false

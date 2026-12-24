@@ -45,15 +45,17 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
     // the clip
     private var player: MediaPlayer? = null
     private var surface: Surface? = null
-    private var prepared = false
-    private var durationMs = 0L
-    private var frameMs = 1000.0 / 30
-    private var videoW = 16
-    private var videoH = 9
+    /** The clip's playing state, set afresh for every clip opened (#416). */
+    private val st = ViewerRules.ClipState()
+    private var prepared: Boolean by st::prepared
+    private var durationMs: Long by st::durationMs
+    private var frameMs: Double by st::frameMs
+    private var videoW: Int by st::videoW
+    private var videoH: Int by st::videoH
     private var muted = false
-    private var scrubbing = false
+    private var scrubbing: Boolean by st::scrubbing
     /** The last position asked for (a seek takes a moment to show in getCurrentPosition). */
-    private var wantedMs = -1L
+    private var wantedMs: Long by st::wantedMs
     private var slate: List<String> = emptyList()
 
     // the photo
@@ -93,6 +95,8 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
     /** Opens [c]: [proxyUri] is its proxy, if it has one. */
     fun show(c: MediaScreen.Clip, proxyUri: Uri?) {
         close(false)
+        // nothing of the last clip carries over: its place, length, frame step, size (#416)
+        st.reset()
         item = c
         proxy = proxyUri
         showingProxy = false
@@ -115,6 +119,7 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
         }
         root.requestLayout()
         root.invalidate()
+        root.nodesChanged()
         Log.i(TAG, "viewer: ${if (c.photo) "photo" else "clip"} ${c.name}${if (proxyUri != null) " (has a proxy)" else ""}")
     }
 
@@ -127,6 +132,37 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
         item = null
         if (tell) onClose()
         return true
+    }
+
+    /** Debug test hook (#415): what TalkBack is given, read from the viewer's own node provider. */
+    fun nodesForTest(): String {
+        val p = root.nodes
+        val host = p.createAccessibilityNodeInfo(android.view.View.NO_ID) ?: return "no host node"
+        val sb = StringBuilder("viewer nodes (${host.childCount}):")
+        val r = android.graphics.Rect()
+        for (i in 0 until host.childCount) {
+            val n = p.createAccessibilityNodeInfo(i) ?: continue
+            n.getBoundsInScreen(r)
+            val acts = n.actionList.joinToString("+") { a ->
+                when (a.id) {
+                    android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK -> "click"
+                    android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> "fwd"
+                    android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> "back"
+                    else -> ""
+                }
+            }.split('+').filter { it.isNotEmpty() }.joinToString("+")
+            sb.append("\n  ").append(n.contentDescription).append(" [").append(n.className?.toString()?.substringAfterLast('.')).append(", ")
+                    .append(acts).append(", ").append(r.toShortString()).append(if (n.isSelected) ", selected" else "").append("]")
+        }
+        return sb.toString()
+    }
+
+    /** Debug test hook (#416): the clip moved to [fraction] of its length. */
+    fun seekForTest(fraction: Float) {
+        if (!prepared) return
+        val ms = (durationMs * fraction).toLong()
+        seek(ms, true)
+        Log.i(TAG, "test: moved to $ms ms of $durationMs")
     }
 
     /** The app went to the background: the clip stops playing. */
@@ -156,8 +192,12 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
                 val w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
                 val h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
                 val rot = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                // a WebM states no frame count: its frame rate, or its first frames' times (#416)
+                val fm = if (frames > 1) ViewerRules.frameMs(frames, dur) else frameMsOf(uri)
+                Log.i(TAG, "viewer: frame step ${"%.2f".format(Locale.US, fm)} ms (${if (frames > 1) "$frames frames" else "from the file's frame rate or times"})")
                 a.ui.post {
-                    if (frames > 1) frameMs = ViewerRules.frameMs(frames, dur)
+                    if (item !== c) return@post   // another clip was opened meanwhile
+                    frameMs = fm
                     if (w > 0 && h > 0) {
                         videoW = if (rot % 180 == 90) h else w
                         videoH = if (rot % 180 == 90) w else h
@@ -176,7 +216,7 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
             mp.setDataSource(a, uri)
             mp.setSurface(s)
             mp.setOnPreparedListener {
-                if (player !== it) return@setOnPreparedListener
+                if (player !== it || item !== c) return@setOnPreparedListener
                 prepared = true
                 durationMs = it.duration.toLong().coerceAtLeast(0)
                 if (it.videoWidth > 0 && it.videoHeight > 0 && videoW == 16 && videoH == 9) {
@@ -187,7 +227,7 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
                 it.seekTo(startAt, MediaPlayer.SEEK_CLOSEST)   // the first frame shows, paused
                 root.requestLayout()
                 root.invalidate()
-                Log.i(TAG, "viewer: playing ${uri.lastPathSegment} (${durationMs} ms, ${it.videoWidth}x${it.videoHeight}, frame ${"%.1f".format(Locale.US, frameMs)} ms)")
+                Log.i(TAG, "viewer: playing ${uri.lastPathSegment} from $startAt ms (${durationMs} ms, ${it.videoWidth}x${it.videoHeight}, frame ${"%.1f".format(Locale.US, frameMs)} ms)")
             }
             mp.setOnVideoSizeChangedListener { _, w, h ->
                 if (w > 0 && h > 0) {
@@ -209,6 +249,34 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
             releasePlayer()
         }
         root.post(ticker)
+    }
+
+    /** A clip's frame length from MediaExtractor: KEY_FRAME_RATE, else the first frames' times. */
+    private fun frameMsOf(uri: Uri): Double {
+        val ex = android.media.MediaExtractor()
+        try {
+            ex.setDataSource(a, uri, null)
+            for (i in 0 until ex.trackCount) {
+                val f = ex.getTrackFormat(i)
+                if (f.getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") != true) continue
+                if (f.containsKey(android.media.MediaFormat.KEY_FRAME_RATE)) {
+                    val fps = try { f.getInteger(android.media.MediaFormat.KEY_FRAME_RATE).toFloat() } catch (_: Exception) { f.getFloat(android.media.MediaFormat.KEY_FRAME_RATE) }
+                    if (fps > 1f) return ViewerRules.frameMsFromRate(fps)
+                }
+                ex.selectTrack(i)
+                val stamps = ArrayList<Long>()
+                while (stamps.size < 12 && ex.sampleTime >= 0) {
+                    stamps += ex.sampleTime
+                    ex.advance()
+                }
+                return ViewerRules.frameMsFromStamps(stamps.sorted())
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "viewer: no frame rate from the file: $e")
+        } finally {
+            try { ex.release() } catch (_: Exception) { }
+        }
+        return ViewerRules.DEFAULT_FRAME_MS
     }
 
     private fun releasePlayer() {
@@ -245,6 +313,7 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
             mp.start()
         }
         root.invalidate()
+        root.nodesChanged()
     }
 
     private fun step(dir: Int) {
@@ -402,6 +471,82 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
     // ---- the screen ----------------------------------------------------------------------------
 
     private inner class Root(c: Context) : ViewGroup(c) {
+        // TalkBack (#415): one labelled node per control, the scrub bar a seek bar
+        private fun controlList(): List<ViewerRules.Control> {
+            val it = item ?: return emptyList()
+            return ViewerRules.controls(it.photo, proxy != null, processedIndex >= 0, rawIndex >= 0)
+        }
+
+        private fun rectOf(k: ViewerRules.Control): RectF = when (k) {
+            ViewerRules.Control.BACK -> backR
+            ViewerRules.Control.OPEN_IN -> openR
+            ViewerRules.Control.PLAY -> playR
+            ViewerRules.Control.FRAME_BACK -> prevR
+            ViewerRules.Control.FRAME_FORWARD -> nextR
+            ViewerRules.Control.SOUND -> muteR
+            ViewerRules.Control.PROXY -> proxyR
+            ViewerRules.Control.POSITION -> scrubR
+            ViewerRules.Control.PROCESSED -> jpegR
+            ViewerRules.Control.RAW -> rawR
+        }
+
+        private fun processedName(): String = if (processedIndex >= 0)
+            MediaItems.formatOf(MediaItems.PhotoFile(0, names.getOrNull(processedIndex) ?: "", mimes.getOrNull(processedIndex) ?: "", 0, 0, 0, 0)) else "picture"
+
+        private fun labelOf(k: ViewerRules.Control): String {
+            val fps = 1000.0 / frameMs
+            return ViewerRules.label(k, player?.isPlaying == true, muted, showingProxy, showingRaw, processedName(),
+                    ViewerRules.timecode(positionMs(), fps), ViewerRules.timecode(durationMs, fps))
+        }
+
+        private fun act(k: ViewerRules.Control) {
+            when (k) {
+                ViewerRules.Control.BACK -> close()
+                ViewerRules.Control.OPEN_IN -> openIn()
+                ViewerRules.Control.PLAY -> togglePlay()
+                ViewerRules.Control.FRAME_BACK -> step(-1)
+                ViewerRules.Control.FRAME_FORWARD -> step(1)
+                ViewerRules.Control.SOUND -> { muted = !muted; applyVolume(); invalidate() }
+                ViewerRules.Control.PROXY -> switchProxy()
+                ViewerRules.Control.POSITION -> togglePlay()
+                ViewerRules.Control.PROCESSED -> switchRaw(false)
+                ViewerRules.Control.RAW -> switchRaw(true)
+            }
+            nodesChanged()
+        }
+
+        val nodes = app.reelmark.camera.ui.ItemNodes(this, object : app.reelmark.camera.ui.ItemNodes.Items {
+            override fun count() = controlList().size
+            override fun bounds(i: Int, out: android.graphics.Rect) {
+                controlList().getOrNull(i)?.let { rectOf(it).roundOut(out) } ?: out.setEmpty()
+            }
+            override fun label(i: Int) = controlList().getOrNull(i)?.let { labelOf(it) } ?: ""
+            override fun selected(i: Int) = when (controlList().getOrNull(i)) {
+                ViewerRules.Control.SOUND -> !muted
+                ViewerRules.Control.PROXY -> showingProxy
+                ViewerRules.Control.RAW -> showingRaw
+                ViewerRules.Control.PROCESSED -> !showingRaw
+                else -> false
+            }
+            override fun click(i: Int) {
+                controlList().getOrNull(i)?.let { act(it) }
+            }
+            override fun scrollable(i: Int) = controlList().getOrNull(i) == ViewerRules.Control.POSITION
+            override fun scroll(i: Int, forward: Boolean): Boolean {
+                if (!prepared || durationMs <= 0) return false
+                // a twentieth of the clip a step, at least a second
+                val stepMs = maxOf(1000L, durationMs / 20)
+                seek((positionMs() + if (forward) stepMs else -stepMs).coerceIn(0L, maxOf(0L, durationMs - 1)), true)
+                return true
+            }
+        })
+
+        override fun getAccessibilityNodeProvider() = nodes
+
+        override fun dispatchHoverEvent(e: MotionEvent) = nodes.onHover(e) || super.dispatchHoverEvent(e)
+
+        fun nodesChanged() = nodes.changed()
+
         private val barBg = Theme.fill(0xCC141312.toInt())
         private val title = Theme.text(17f, Theme.TEXT, Theme.BOLD)
         private val small = Theme.text(13f, Theme.TEXT_DIM, Theme.REG)
@@ -629,7 +774,7 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
                 item?.photo == false && playR.contains(x, y) -> togglePlay()
                 item?.photo == false && prevR.contains(x, y) -> step(-1)
                 item?.photo == false && nextR.contains(x, y) -> step(1)
-                item?.photo == false && muteR.contains(x, y) -> { muted = !muted; applyVolume(); invalidate() }
+                item?.photo == false && muteR.contains(x, y) -> { muted = !muted; applyVolume(); invalidate(); nodesChanged() }
                 item?.photo == false && proxyR.contains(x, y) -> switchProxy()
                 item?.photo == false && y > topH() && y < height - bottomH() -> togglePlay()
             }

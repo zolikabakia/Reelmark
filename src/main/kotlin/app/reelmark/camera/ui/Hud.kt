@@ -204,9 +204,52 @@ object Hud {
         private fun x(db: Float, l: Float, w: Float) = l + w * maxOf(0f, (db + 48) / 48f)
 
         override fun onDraw(c: Canvas) {
-            val pad = Theme.dp(6f)
             r.set(0f, 0f, width.toFloat(), height.toFloat())
             c.drawRoundRect(r, Theme.dp(6f), Theme.dp(6f), bg)
+            // turned with the phone (#418): standing bars when the box is tall
+            GlyphTurn.withTurn(c, width.toFloat(), height.toFloat()) { bw, bh ->
+                if (bw >= bh) drawAcross(c, bw, bh) else drawUp(c, bw, bh)
+            }
+        }
+
+        /** The meter standing up (a tall box, the phone turned): bars rising from -48 to 0 dB. */
+        private fun drawUp(c: Canvas, bw: Float, bh: Float) {
+            val pad = Theme.dp(4f)
+            val labelH = Theme.dp(12f)
+            val scaleW = minOf(Theme.dp(18f), bw * 0.38f)
+            val top = pad + Theme.dp(4f)
+            val bottom = bh - pad - labelH
+            val len = bottom - top
+            val gap = Theme.dp(3f)
+            val barW = (bw - pad * 2 - scaleW - gap) / 2f
+            fun y(db: Float) = bottom - len * maxOf(0f, (db + 48) / 48f)
+            txt.textSize = minOf(Theme.dp(9.5f), scaleW * 0.5f)
+            for (db in SCALE) c.drawText(db.toString(), pad + scaleW / 2, y(db.toFloat()) + txt.textSize * 0.35f, txt)
+            seg.shader = null
+            for (i in 0..1) {
+                val left = pad + scaleW + i * (barW + gap)
+                c.drawRect(left, top, left + barW, bottom, dim)
+                val ly = y(level[i])
+                seg.color = when {
+                    level[i] > -6f -> Theme.REC
+                    level[i] > reference -> 0xFFE8C23A.toInt()
+                    else -> 0xFF3FAE55.toInt()
+                }
+                c.drawRect(left, ly, left + barW, bottom, seg)
+                val py = y(peak[i])
+                c.drawRect(left, py - Theme.dp(1f), left + barW, py + Theme.dp(1f), peakP)
+                c.drawText((i + 1).toString(), left + barW / 2, bh - pad - Theme.dp(1f), txt)
+            }
+            val ry = y(reference.toFloat())
+            peakP.color = Theme.ACCENT
+            c.drawRect(pad + scaleW - Theme.dp(3f), ry - Theme.dp(1f), pad + scaleW, ry + Theme.dp(1f), peakP)
+            peakP.color = Theme.TEXT
+            shader = null   // the across view makes its gradient again
+            txt.textSize = Theme.dp(9.5f)
+        }
+
+        private fun drawAcross(c: Canvas, width: Float, height: Float) {
+            val pad = Theme.dp(6f)
             val l = pad + Theme.dp(12f)
             val w = width - l - pad - Theme.dp(4f)
             val scaleH = Theme.dp(13f)
@@ -285,12 +328,52 @@ object Hud {
         }
 
         override fun onDraw(c: Canvas) {
-            val h = height.toFloat()
-            val w = width.toFloat()
-            r.set(0f, 0f, w, h)
+            r.set(0f, 0f, width.toFloat(), height.toFloat())
             c.drawRoundRect(r, Theme.dp(8f), Theme.dp(8f), bg)
+            // turned with the phone (#418): stacked when the box is tall
+            GlyphTurn.withTurn(c, width.toFloat(), height.toFloat()) { bw, bh ->
+                if (bw >= bh) drawAcross(c, bw, bh) else drawStacked(c, bw, bh)
+            }
+        }
+
+        /** The card stacked (a tall box, the phone turned): time left, the fill bar, used, free. */
+        private fun drawStacked(c: Canvas, w: Float, h: Float) {
+            val pad = Theme.dp(4f)
+            val inner = w - pad * 2
+            fun fit(p: Paint, s: String, size: Float) {
+                p.textSize = size
+                val tw = p.measureText(s)
+                if (tw > inner) p.textSize = size * inner / tw
+            }
+            val iconS = minOf(inner * 0.7f, Theme.dp(24f))
+            Icons.draw(c, Icons.STORAGE, w / 2, pad + iconS / 2, iconS, icon, turn = false)
+            var y = pad + iconS + Theme.dp(10f)
+            fit(big, remaining, Theme.dp(17f))
+            big.textAlign = Paint.Align.CENTER
+            c.drawText(remaining, w / 2, y + big.textSize * 0.8f, big)
+            y += big.textSize + Theme.dp(8f)
+            r.set(pad, y, w - pad, y + Theme.dp(4f))
+            c.drawRoundRect(r, Theme.dp(2f), Theme.dp(2f), track)
+            fillP.color = if (rec) Theme.REC else Theme.ACCENT
+            r.set(pad, y, pad + inner * maxOf(0.02f, used), y + Theme.dp(4f))
+            c.drawRoundRect(r, Theme.dp(2f), Theme.dp(2f), fillP)
+            y += Theme.dp(18f)
+            small.textAlign = Paint.Align.CENTER
+            val u = "${(used * 100).roundToInt()}% used"
+            fit(small, u, Theme.dp(11.5f))
+            c.drawText(u, w / 2, y, small)
+            y += small.textSize + Theme.dp(6f)
+            fit(small, free, Theme.dp(11.5f))
+            if (y < h - pad) c.drawText(free, w / 2, y, small)
+            big.textAlign = Paint.Align.LEFT
+            small.textAlign = Paint.Align.LEFT
+            big.textSize = Theme.dp(17f)
+            small.textSize = Theme.dp(11.5f)
+        }
+
+        private fun drawAcross(c: Canvas, w: Float, h: Float) {
             val iconW = h * 0.8f
-            Icons.draw(c, Icons.STORAGE, Theme.dp(6f) + iconW / 2, h / 2, minOf(iconW, Theme.dp(30f)), icon)
+            Icons.draw(c, Icons.STORAGE, Theme.dp(6f) + iconW / 2, h / 2, minOf(iconW, Theme.dp(30f)), icon, turn = false)
             val l = Theme.dp(10f) + iconW
             val rr = w - Theme.dp(10f)
             c.drawText(remaining, l, h * 0.40f, big)
@@ -431,12 +514,16 @@ object Hud {
             c.drawCircle(cx, cy, s / 2f - Theme.dp(1f), if (on) litBg else bg)
             stroke.color = if (on) Theme.ACCENT_INK else Theme.TEXT
             val b = badge
-            Icons.draw(c, icon, cx, if (b != null) cy - s * 0.08f else cy, s * 0.56f, stroke)
+            // the icon and its caption (UP, AUTO) turn together with the phone (#418)
+            c.save()
+            if (GlyphTurn.deg != 0f) c.rotate(GlyphTurn.deg, cx, cy)
+            Icons.draw(c, icon, cx, if (b != null) cy - s * 0.08f else cy, s * 0.56f, stroke, turn = false)
             if (b != null) {
                 badgeP.color = if (on) Theme.ACCENT_INK else Theme.TEXT
                 badgeP.textSize = s * 0.22f
                 c.drawText(b, cx, cy + s * 0.38f, badgeP)
             }
+            c.restore()
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {

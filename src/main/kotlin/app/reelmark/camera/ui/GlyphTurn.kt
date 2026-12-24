@@ -29,6 +29,33 @@ object GlyphTurn {
         return from + d
     }
 
+    /** Whether a turn of [deg] is nearer a quarter than level: a box's sides swap (1.1.3, #418). */
+    fun quarter(deg: Float): Boolean {
+        val r = ((deg % 180f) + 180f) % 180f
+        return r in 45f..135f
+    }
+
+    /** The box content of a [w] x [h] view is drawn in, turned by [deg]: the sides swapped for a
+     *  quarter turn, so the content lays itself out upright to the person (a card stacks, a meter
+     *  stands up) instead of shrinking. Pure; unit-tested. */
+    fun box(w: Float, h: Float, deg: Float): FloatArray = if (quarter(deg)) floatArrayOf(h, w) else floatArrayOf(w, h)
+
+    /** Draws a view's content turned in place with the phone (#418): [draw] gets the box to lay out
+     *  in (see [box]), its origin at the box's corner, already turned. */
+    inline fun withTurn(c: android.graphics.Canvas, w: Float, h: Float, draw: (bw: Float, bh: Float) -> Unit) {
+        val g = deg
+        if (g == 0f) {
+            draw(w, h)
+            return
+        }
+        val b = box(w, h, g)
+        c.save()
+        c.rotate(g, w / 2, h / 2)
+        c.translate((w - b[0]) / 2, (h - b[1]) / 2)
+        draw(b[0], b[1])
+        c.restore()
+    }
+
     /** How far content of [w] x [h] must shrink to fit its own box when turned by [deg]. */
     fun fitScale(w: Float, h: Float, deg: Float): Float {
         if (w <= 0f || h <= 0f) return 1f

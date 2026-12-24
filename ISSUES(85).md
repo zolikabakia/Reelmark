@@ -11,10 +11,10 @@ themselves; a separate review or the person checks the proof and moves it.
 
 | | Count |
 |---|---|
-| Open | 5 |
+| Open | 15 |
 | Fixed in part | 3 |
-| Fixed, not yet verified by a separate check | 81 |
-| Total here | 89 |
+| Fixed, not yet verified by a separate check | 67 |
+| Total here | 85 |
 
 Review cycle 1 (2026-12-22, four medium-depth reviews of Reelmark's own code, its engine changes, tools and build; see [REVIEW.md](REVIEW.md)) added #27-#74: 4 High, 19 Medium, 25 Low.
 
@@ -169,6 +169,10 @@ Review cycle 17 (phone feedback) (2026-12-24) verified 0 fixes (moved to FIXED.m
 
 1.1.2 (2026-12-24, the fix round after the 1.1.1 validation and the phone feedback): #397-#408 and #410-#414 fixed, Medium first: the paused VP9 take (#397), the lens file's turn (#402), the photo grouping (#403) and Media's own viewer (#408); then the phone feedback (#410-#414) and the Low ones. #297, #299, #388 and #395 are completed by them. Every rule with logic has a unit test (Release112Test, 14 tests) that was checked to fail with its fix reverted (build/r25_revert.py, 15 reverts); #397, #400, #408, #411-#414 have dated emulator runs with screenshots. The counts now follow each row's current status (the last marker in it: an older 'Fixed in part' followed by 'Completed' or a later 'Fixed <date>' counts as fixed): 5 open, 3 fixed in part (#151, #157, #365), 81 fixed but not verified. Version 1.1.2 (code 17). **Test phone only:** the meter during a take, the labels turning with auto-rotate off, HEVC 10-bit and HLG clips in the viewer, a real tablet, and a VP9 clap test.
 
+Review cycle 17 (1.1.2 validation) (2026-12-24) verified 18 fixes (moved to FIXED.md), found 3 fixed only in part, and added #415-#428: 0 High, 4 Medium, 10 Low.
+
+1.1.3 (2026-12-24, the re-fixes of #408, #410 and #413): #415 (the viewer with TalkBack), #416 (each clip opened afresh, WebM's own frame step), #417 (the meter during a take on its own thread with the idle ballistics) and #418 (the rest of the camera screen's text turns) fixed; #408, #410 and #413 are completed by them; #419-#428 are left for the next cycle. Each has a unit test (Release113Test, 5 tests) checked to fail with its fix reverted (build/r26_revert.py, 6 reverts) and a dated emulator run. Counted by each row's latest status: 15 open, 3 fixed in part (#151, #157, #365), 67 fixed but not verified. Version 1.1.3 (code 18). **Test phone only:** TalkBack in the viewer, a clap against the meter during a take, a 24 fps VP9 clip's frame step, and the turned labels with the battery shown.
+
 ## Work list
 
 | # | Area | Finding | Status |
@@ -208,8 +212,6 @@ Review cycle 17 (phone feedback) (2026-12-24) verified 0 fixes (moved to FIXED.m
 | 292 | Feature | Sound input choice: auto, built-in, camcorder, unprocessed, voice. Asked 2026-12-23. | Fixed 2026-12-23: Settings > Input adds Automatic and Voice (noise and echo reduced). **Real phone:** each input recorded. |
 | 293 | Feature | 20 accent swatches and the phone's own colour. Asked 2026-12-23. | Fixed 2026-12-23: Settings > Accent colour: Reelmark's 7 and the 17 colours of the person's other app, and 'The phone's own colour' (Android 12+ wallpaper accent). To verify: the list in Settings; not screenshotted this round. |
 | 294 | Feature | Monitoring from the person's other apps: a 120 Hz level, grids and frame shapes. Asked 2026-12-23. | Fixed 2026-12-23: the level's sensor at 120 Hz; frame guides add 16:9 and 3:2 (2.39, 1.85, 4:3, 1:1, 9:16 were there); thirds, 4x4, golden, diagonals and centre grids, three histogram styles, zebras with a level and false colour were there (0.4.0 and before). Open parts: #298. |
-| 297 | Feature | Track mode for VFX: video with the phone's motion (poses CSV) and the lens intrinsics (JSON). Asked 2026-12-23. | Fixed 2026-12-24 (1.1.0): Settings > Track mode for VFX. With each clip (MotionTrack): the rotation vector (or the game rotation vector) and the gyroscope asked for every 5 ms on their own thread, written as `<clip>_track.csv` (t_s, frame, qw, qx, qy, qz, gx, gy, gz), with clip time counted from the first recorded frame's stamp, pauses left out, and the video frame it falls in on the pipeline's own interval (TrackRules); and `<clip>_lens.json` (TrackRules.json: focal length, sensor size, the clip's share of the sensor, fx / fy / cx / cy in the clip's pixels, the horizontal field of view, the camera's LENS_INTRINSIC_CALIBRATION and LENS_DISTORTION where it gives them). Both go to Documents/Reelmark and are deleted with the clip; not used for slow motion or timelapse. To verify: Release110Test.trackRowsMatchTheVideoFrames, lensIntrinsicsInTheClipsPixels (fails with its rule reverted, build/r22_revert.py); emulator 2026-12-24 (build/r22_takes.py and a 23.976 take): 831 rows for an 8 s take (the emulator's sensors give 100 Hz), frame numbers on the 23.976 grid, the JSON pulled; `--ez media_delete_clip true` deleted the clip's two track files. **Test phone only:** 200 Hz from real sensors, the camera's calibration and distortion (the emulator's lenses give none), and a matchmove in a VFX tool. Cycle 17 (1.1.0 validation) found it fixed in part (see #375, #376, #377, #378, #379, #381). Completed 2026-12-24 by #375, #376, #377, #378, #379, #381 (1.1.1; Fixed, not yet verified). Cycle 17 (1.1.1 validation) found it fixed in part (see #402). Completed 2026-12-24 by #402 (1.1.2; Fixed, not yet verified). |
-| 299 | Feature | Fractional rates 23.976 and 29.97 (timestamps rewritten), and VP9 in WebM. Asked 2026-12-23. | Fixed 2026-12-24 (1.1.0): (1) **Fractional rates** by timestamp rewriting in Reelmark's GPU pipeline, not MediaCodec: MediaRecorder keeps the whole rate (24, 30, 60), and the pipeline keeps about one frame per 1001/(1000 fps) s (TakeKind.lapseKeep with half an interval of slack for camera jitter) and stamps the kept frames on that grid (TakeKind.paceStamp: one step after the last, or as many whole steps as bring the stamp within 3/4 of a step of real time when the camera falls behind), so one frame in 1001 is left out and the clip stays in step with its sound. Settings switch 'Fractional frame rates (23.976, 29.97, 59.94)'; the readout shows 23.976; not on takes straight from the camera, slow motion or timelapse. (2) **VP9 in WebM** by Reelmark's own MediaCodec VP9 encoder + MediaMuxer (WEBM) with Opus sound (rec/WebmWriter.kt), offered where the phone has a VP9 encoder, otherwise greyed out with 'this phone has no VP9 encoder'; greyed for direct takes; no proxy or file roll-over for it. To verify: Release110Test.fractionalRatesAndTheirLabels, pacingKeepsOneFrameIn1001AndStaysInStepWithTheSound (1001 s at 24 and 30 fps with 2 ms jitter: 1000 frames in 1001, every step exactly the interval, within a frame of real time), aCameraSlowerThanThePaceStaysOnTheGridAndInStep, webmTimingStartsAtTheFirstPictureAndLeavesPausesOut, vp9IsGreyedWithTheReasonWithoutAnEncoder (fails with its rule reverted, build/r22_revert.py); emulator 2026-12-24 (build/r22_takes.py, frame steps from the MP4's stts): 29.97: 238 frames all 33.367 ms apart; 23.976 on the emulator's 16 fps camera: steps of 41.7 / 83.4 ms only, the length real time; VP9: a .webm with V_VP9 and A_OPUS. **Test phone:** 23.976 on a camera that gives 24 fps (every step 41.708 ms), 29.97, and whether its encoder list has VP9 (phone-test's fps23976, fps2997 and vp9 takes check them). Cycle 17 (1.1.0 validation) found it fixed in part (see #388, #389, #390, #391, #392, #393, #394). Completed 2026-12-24 by #388, #389, #390, #391, #392, #393, #394 (1.1.1; Fixed, not yet verified). Cycle 17 (1.1.1 validation) found it fixed in part (see #397, #398, #399, #400, #401). Completed 2026-12-24 by #397 (1.1.2; Fixed, not yet verified). |
 | 303 | Privacy | The published 0.4.0 commit names the test phone's GPU family in the issue list and one code comment (Low). Found 2026-12-23, 0.5.0 work (the new privacy rule). | Open: both are fixed in the files now; whether to rewrite the published history is the person's decision. |
 | 304 | Recording | Recordings came out black (High). Found 2026-12-23, the person. | Fixed 2026-12-23 (0.5.1) with #314: the person confirmed a low shutter and ISO; run 2's log shows an AE/AF lock from a long press that stayed on across restarts (#314). To verify: #314's checks. Real-phone run 3 2026-12-23 (test phone, 0.5.0): no black takes (every take starts automatic, #314). Cycle 14: not verified: run 3 was 0.5.0; a 0.5.1+ phone run is owed. |
 | 305 | Camera | Held sideways with auto-rotate on, the landscape clip still looks cropped as before; vertical is much better now (High). Found 2026-12-23, the person. | Fixed 2026-12-23 (0.5.1), to be confirmed on the test phone (#316): held sideways the clip is the whole picture of its shape. On the emulator 2026-12-23 (build/r17_takes.py): held sideways by the motion sensor, as if sideways (`--ei test_orientation 90`) and turned by the new rotate button (#313) with the phone upright, each a 1280x720 clip showing 100% of the width of the 1280x960 stream (75% of its 4:3 height: a 16:9 clip of a 4:3 sensor). Run 2 recorded no take held sideways: the crops it logged are #316's. phone-test now records landscape-sideways and landscape-sideways-4k takes (their JSON gives 'held', view_w and view_h). **Test phone:** those takes show view_w 1.0; if the clip still looks cropped by hand, this reopens with that clip. Cycle 14: not verified: no phone take held sideways yet; emulator shows 100% width. |
@@ -242,26 +244,24 @@ Review cycle 17 (phone feedback) (2026-12-24) verified 0 fixes (moved to FIXED.m
 | 371 | Build | A push during a version's build cancels its release; the version is published from the later commit (Medium). Found 2026-12-23, review cycle 16. | Fixed 2026-12-23 (outside the builder): build.yml's android job no longer cancels in progress on main. To verify: the next push's Build run and a read of the file. |
 | 373 | Docs | README's 1.0 text still had outdated claims (Low). Found 2026-12-23, review cycle 16. | Fixed 2026-12-23 (outside the builder): README says 18 looks and picture styles, 'else HEVC, then H.264', and about 0.06-0.2 s. To verify: the next push's Build run and a read of the file. |
 | 374 | Docs | The release notes pointed at an issue file that is gone, and their #numbers auto-link to GitHub issues (Low). Found 2026-12-23, review cycle 16. | Fixed 2026-12-23 (outside the builder): CHANGELOG names the issue list generically and writes finding numbers in backticks. To verify: the next push's Build run and a read of the file. |
-| 388 | WebM | WebM pause is decided when a frame leaves the encoder, so timestamps can go backwards after resume (Medium). Found 2026-12-24, review cycle 17 (1.1.0 validation). | Fixed 2026-12-24 (1.1.1): pauses are time ranges on the monotonic clock (WebmTiming.Pauses): a sample is left out when its own time falls in one, and only the pauses that ended before it come off its time, so a frame drawn before a pause and handed out during it is kept, one drawn in it is dropped; each track's times never go back (WebmTiming.monotonic). The sound has its own timeline counting only the samples queued (the Opus encoder numbers its output that way, so a pause left as a gap in its input times was lost and the sound after a pause fell into the pause: found on the emulator and fixed), placed against the picture's pause-free start (WebmTiming.placeSound). To verify: Release111Test.aFrameDrawnInAPauseIsLeftOutWhenItComesLater (fails with its fix reverted, build/r23_revert.py); emulator 2026-12-24 (build/r23_webm_runs.py, a 2 s pause, the WebM's block times read per track): picture 94 blocks 0..5807 ms, sound 286 blocks 151..5851 ms, no gaps, none going back (before the sound fix: sound only to 3921 ms). **Test phone:** ffprobe of a paused VP9 take. Cycle 17 (1.1.1 validation) found it fixed in part (see #397). Completed 2026-12-24 by #397, #398, #399, #400, #401 (1.1.2; Fixed, not yet verified). |
-| 395 | Media | Photos from before a reinstall aren't listed on Android 13+ (Low). Found 2026-12-24, review cycle 17 (1.1.0 validation). | Fixed 2026-12-24 (1.1.1): READ_MEDIA_IMAGES is declared and asked for with READ_MEDIA_VIDEO (and READ_MEDIA_VISUAL_USER_SELECTED from Android 14); the onboarding row reads 'Videos and photos'. To verify: Release111Test.mediaAsksForPhotosToo (fails with its fix reverted, build/r23_revert.py); emulator 2026-12-24: 156 photos listed before and after a reinstall (0 with READ_MEDIA_IMAGES revoked, as 1.1.0 asked). Cycle 17 (1.1.1 validation) found it fixed in part (see #405). Completed 2026-12-24 by #405 (1.1.2; Fixed, not yet verified). |
-| 397 | WebM | A paused VP9 take damages the picture for up to 1 s after resume (Medium). Found 2026-12-24, review cycle 17 (1.1.1 validation). | Fixed 2026-12-24 (1.1.2): a paused WebM take's target is held: nothing is drawn into the VP9 encoder while paused (FramePipeline.StampRule: held now applies to every target, not only a timelapse), and the resume asks the encoder for a key frame (PARAMETER_KEY_REQUEST_SYNC_FRAME). To verify: Release112Test.aHeldTargetDrawsNoFrames (fails with its fix reverted, build/r25_revert.py); emulator 2026-12-24 (build/r25_webm_runs.py, a 2 s pause at 2600 ms, the WebM's key flags read): key frames at 0, 1500, 2607, 2982, 4482 ms, so the first frame after the resume is a key frame. **Test phone:** a paused VP9 take played back in another player. |
-| 398 | WebM | WebM sound slips 20 ms early for every buffer that isn't queued (Low). Found 2026-12-24, review cycle 17 (1.1.1 validation). | Fixed 2026-12-24 (1.1.2): the sound's timeline counts only the samples really queued (WebmTiming.SoundTimeline.queued with what queueSound returns: 0 on a dequeue timeout, fewer when the encoder's buffer is smaller), after one retry. To verify: Release112Test.onlySoundReallyQueuedMovesTheTimeline (fails with its fix reverted, build/r25_revert.py). |
-| 399 | WebM | WebM sound start can stay on the fallback clock for the whole take (Low). Found 2026-12-24, review cycle 17 (1.1.1 validation). | Fixed 2026-12-24 (1.1.2): a sound start timed on the fallback clock is corrected when the microphone's clock arrives (SoundTimeline.anchor: the first sample's real time less the fallback start), applied to every sound time. To verify: Release112Test.aStartOnTheFallbackClockIsCorrected (fails with its fix reverted, build/r25_revert.py). **Test phone only:** a clap test on a VP9 take where the microphone's clock comes late. |
-| 400 | WebM | A storage-full write error probably deletes the WebM take (Low). Found 2026-12-24, review cycle 17 (1.1.1 validation). | Fixed 2026-12-24 (1.1.2): after a failed write the end of the muxer may fail too: the file is kept as written. To verify: emulator 2026-12-24 (hook `--ei webm_fail_write 30`): the take stopped at the failed write and was kept, a 119 KB WebM with 29 readable blocks. **Test phone:** a VP9 take on a really full phone. |
-| 401 | WebM | Stopping a WebM take before the muxer starts throws the take away (Low). Found 2026-12-24, review cycle 17 (1.1.1 validation). | Fixed 2026-12-24 (1.1.2): a stop before the sound's format came starts the muxer with the picture alone (WebmTiming.muxerStart stopping), so the take is kept. To verify: Release112Test.aStopBeforeTheSoundsFormatKeepsThePictures (fails with its fix reverted, build/r25_revert.py). **Test phone:** a VP9 take stopped within a second with a silent microphone. |
-| 402 | Track mode | The lens file uses the phone's orientation at stop, not at the press (Medium). Found 2026-12-24, review cycle 17 (1.1.1 validation). | Fixed 2026-12-24 (1.1.2): the lens file's share of the stream comes from the press's turn (TrackRules.pressShare), which the clip's crop follows for the whole take, not from how the phone is held at the stop. To verify: Release112Test.theLensShareFollowsThePressTurn (fails with its fix reverted, build/r25_revert.py). **Test phone:** a track take started sideways and stopped upright, fx == fy. |
-| 403 | Media | The 2 s grouping window can split one shot's RAW + JPEG into two tiles (Medium). Found 2026-12-24, review cycle 17 (1.1.1 validation). | Fixed 2026-12-24 (1.1.2): the 2 s window splits only names in the old, second-only format; a name to the millisecond (MediaItems.uniqueName) is one shot however far apart its files were saved. To verify: Release112Test.uniqueNamesKeepTheirFilesTogether (a JPEG and its DNG 8 s apart: one shot; the old format still splits) (fails with its fix reverted, build/r25_revert.py). **Test phone:** a RAW + JPEG burst of 7 at full size. |
-| 404 | Media | A take's track is deleted even when its clip's delete failed (Low). Found 2026-12-24, review cycle 17 (1.1.1 validation). | Fixed 2026-12-24 (1.1.2): a take's track goes only when every file of its clip was deleted or was already gone; after a confirmation when one waits for it; never when a delete failed (MediaItems.trackStep). To verify: Release112Test.theTrackGoesOnlyWithItsClip (fails with its fix reverted, build/r25_revert.py). |
-| 405 | Media | Installs updated from 1.1.0 are never asked for READ_MEDIA_IMAGES (Low). Found 2026-12-24, review cycle 17 (1.1.1 validation). | Fixed 2026-12-24 (1.1.2): on Android 13+ the Videos and photos row counts as allowed only with READ_MEDIA_IMAGES too (OnboardingScreen.required, rowGranted), and Media asks once for it when an updated install lacks it. To verify: Release112Test.theMediaRowNeedsPhotosToo (fails with its fix reverted, build/r25_revert.py). **Test phone:** an update from 1.1.0 with videos allowed: Media asks for the photos. |
-| 406 | Focus assist | An old analysis copy can publish a mask just after a stop (Low). Found 2026-12-24, review cycle 17 (1.1.1 validation). | Fixed 2026-12-24 (1.1.2): the copy's check and its mask's write are one step under the loop's lock (AnalysisRules.Loop.publish), so a stop can't fall between them. To verify: Release112Test.aStopCantFallBetweenTheCheckAndTheWrite (fails with its fix reverted, build/r25_revert.py). |
-| 407 | Layout | Sideways in Between the bars, the round buttons can cover the storage card on narrow screens (Low). Found 2026-12-24, review cycle 17 (1.1.1 validation). | Fixed 2026-12-24 (1.1.2): where neither the strip's gap nor the side of the picture has room for the round buttons, they shrink to fit the gap or go one each side of the storage card (ControlRules.barsRoundButtons), never over it. To verify: Release112Test.theRoundButtonsStayOffTheStorageCard (600, 520 and 460 dp) (fails with its fix reverted, build/r25_revert.py). |
-| 408 | Media | Media has no player of its own: clips and photos open in whatever app is the phone's default, and some show nothing (Medium). Found 2026-12-24, review cycle 17 (1.1.1 validation). | Fixed 2026-12-24 (1.1.2): Media's own viewer (MediaViewer): a tap opens it, offline, upright or sideways, in Reelmark's look. A clip: MediaPlayer on a TextureView, play and pause (also a tap on the picture), a scrub bar, a frame back and forward (one frame from the clip's frame count), sound on or off, the timecode against the length, the slate data and colour note, and its proxy where it has one; MP4 and WebM (VP9) play. A photo: the processed picture, pinch and double-tap zoom with panning, and for a RAW + JPEG shot a JPEG / RAW switch (the DNG turned by its EXIF orientation). Open in... hands the file to Android's chooser. Back closes it. To verify: Release112Test.theViewersRules (frame steps, scrub, timecode, fit, pair, pan, EXIF) (fails with its fix reverted, build/r25_revert.py); emulator 2026-12-24 (build/r25_viewer.py, shots/r25/sheet_viewer.png): an MP4 clip and a WebM clip played (the timecode moved on 2.5 s), a clip with its proxy switch, a photo, a RAW + JPEG shot with its RAW shown upright, upright and in both landscape directions; Open in... went through the chooser (with one app able to open a DNG, Android opens it at once). **Test phone:** HEVC 10-bit and HLG clips, a 4K take, and the phone's other apps in the chooser. |
+| 408 | Media | Media has no player of its own: clips and photos open in whatever app is the phone's default, and some show nothing (Medium). Found 2026-12-24, review cycle 17 (1.1.1 validation). | Fixed 2026-12-24 (1.1.2): Media's own viewer (MediaViewer): a tap opens it, offline, upright or sideways, in Reelmark's look. A clip: MediaPlayer on a TextureView, play and pause (also a tap on the picture), a scrub bar, a frame back and forward (one frame from the clip's frame count), sound on or off, the timecode against the length, the slate data and colour note, and its proxy where it has one; MP4 and WebM (VP9) play. A photo: the processed picture, pinch and double-tap zoom with panning, and for a RAW + JPEG shot a JPEG / RAW switch (the DNG turned by its EXIF orientation). Open in... hands the file to Android's chooser. Back closes it. To verify: Release112Test.theViewersRules (frame steps, scrub, timecode, fit, pair, pan, EXIF) (fails with its fix reverted, build/r25_revert.py); emulator 2026-12-24 (build/r25_viewer.py, shots/r25/sheet_viewer.png): an MP4 clip and a WebM clip played (the timecode moved on 2.5 s), a clip with its proxy switch, a photo, a RAW + JPEG shot with its RAW shown upright, upright and in both landscape directions; Open in... went through the chooser (with one app able to open a DNG, Android opens it at once). **Test phone:** HEVC 10-bit and HLG clips, a 4K take, and the phone's other apps in the chooser. Cycle 17 (1.1.2 validation) found it fixed in part (see #415, #416). Completed 2026-12-24 by #415, #416 (1.1.3; Fixed, not yet verified). |
 | 409 | Tools | phone-test.sh fails from Git Bash on Windows and when an emulator is also attached (Low). Found 2026-12-24, review cycle 17 (1.1.1 validation). | Fixed 2026-12-24 (commit 039516a, by Claude): MSYS path rewriting turned off and a phone named in ANDROID_SERIAL accepted. To verify: phone run 4 from Git Bash with the emulator attached got past the self-test. |
-| 410 | Audio | The level meter falls behind the sound while recording and never catches up (Medium). Found 2026-12-24, review cycle 17 (phone feedback). | Fixed 2026-12-24 (1.1.2): after each block the meter takes what else is waiting without blocking (READ_NON_BLOCKING) and measures only the newest full block, reported at once; its buffer is smaller; the Peak scale is named the fast one in Settings. During a take the meter reads the recorder's own level (MediaRecorder.getMaxAmplitude), which the app can't drain. To verify: Release112Test.theMeterSkipsItsBacklog (200 ms waiting: the first level is the newest block's) (fails with its fix reverted, build/r25_revert.py). **Test phone only:** whether the meter keeps up during a take (if it still lags there, the recorder's level is the cause). |
-| 411 | Layout | Upright, the timecode runs under the rotate and hide buttons (Medium). Found 2026-12-24, review cycle 17 (phone feedback). | Fixed 2026-12-24 (1.1.2): upright with a 16:9 clip the timecode's box leaves room for the round buttons (it shrinks its digits to fit). To verify: emulator 2026-12-24 (build/r23_layouts.py at 1080x2400 and 1080x2340, all layouts, shots/r25/sheet_layouts_*): no overlap between the timecode and the buttons. **Test phone:** the same at 1080x2400. |
-| 412 | Layout | With the phone sideways and the screen locked upright, a third of the screen is empty (Medium). Found 2026-12-24, review cycle 17 (phone feedback). | Fixed 2026-12-24 (1.1.2): upright with a 16:9 clip the panel's room is kept only while it is open, and the height left over is spread over three gaps (above the picture, below it, above the storage card: ControlRules.uprightGap) instead of one band. To verify: Release112Test.theSpareHeightIsSpreadOut (fails with its fix reverted, build/r25_revert.py); emulator 2026-12-24 (1080x2400 sheets): gaps of about 74 dp, under 10 % of the screen. **Test phone:** the phone sideways with the screen kept upright. |
-| 413 | Layout | Labels and icons don't turn with the phone when the screen is locked upright (Medium). Found 2026-12-24, review cycle 17 (phone feedback). | Fixed 2026-12-24 (1.1.2): when the screen doesn't turn with the phone, the camera screen's icons (Icons.draw), readout cells, tab labels and toasts turn a quarter in place, animated, by what the screen didn't turn (GlyphTurn.target: the phone's turn plus the screen's, turned back); the layout stays, the timecode stays level (too wide to turn in its row). To verify: Release112Test.labelsTurnBackByWhatTheScreenDidntTurn (fails with its fix reverted, build/r25_revert.py); emulator 2026-12-24 (the screen kept upright with the rotate lock, the virtual phone turned both ways, shots/r25/turn_1.png, turn_3.png): 'labels turned 90 degrees (phone at 270)' and '-90 (phone at 90)', the labels reading upright with the scene. **Test phone:** auto-rotate off, held sideways. |
-| 414 | Layout | The screens aren't checked on tablets (Medium). Found 2026-12-24, review cycle 17 (phone feedback). | Fixed 2026-12-24 (1.1.2): every screen checked at tablet sizes; Settings is a column of at most 640 dp (ControlRules.readingPad) and the camera's panel at most 560 dp, instead of stretching across; Media already shows more columns (4 upright, 6 sideways at 800 dp). To verify: emulator 2026-12-24 (build/r25_tablet.py at 1600x2560 / 320 dpi and 1200x1920 / 240 dpi, upright and turned: the camera in three layouts, Media, the viewer on a clip and a photo, Settings, onboarding; shots/r25/sheet_tablet_*.png). **Test phone:** a real tablet. |
+| 410 | Audio | The level meter falls behind the sound while recording and never catches up (Medium). Found 2026-12-24, review cycle 17 (phone feedback). | Fixed 2026-12-24 (1.1.2): after each block the meter takes what else is waiting without blocking (READ_NON_BLOCKING) and measures only the newest full block, reported at once; its buffer is smaller; the Peak scale is named the fast one in Settings. During a take the meter reads the recorder's own level (MediaRecorder.getMaxAmplitude), which the app can't drain. To verify: Release112Test.theMeterSkipsItsBacklog (200 ms waiting: the first level is the newest block's) (fails with its fix reverted, build/r25_revert.py). **Test phone only:** whether the meter keeps up during a take (if it still lags there, the recorder's level is the cause). Cycle 17 (1.1.2 validation) found it fixed in part (see #417). Completed 2026-12-24 by #417 (1.1.3; Fixed, not yet verified). |
+| 413 | Layout | Labels and icons don't turn with the phone when the screen is locked upright (Medium). Found 2026-12-24, review cycle 17 (phone feedback). | Fixed 2026-12-24 (1.1.2): when the screen doesn't turn with the phone, the camera screen's icons (Icons.draw), readout cells, tab labels and toasts turn a quarter in place, animated, by what the screen didn't turn (GlyphTurn.target: the phone's turn plus the screen's, turned back); the layout stays, the timecode stays level (too wide to turn in its row). To verify: Release112Test.labelsTurnBackByWhatTheScreenDidntTurn (fails with its fix reverted, build/r25_revert.py); emulator 2026-12-24 (the screen kept upright with the rotate lock, the virtual phone turned both ways, shots/r25/turn_1.png, turn_3.png): 'labels turned 90 degrees (phone at 270)' and '-90 (phone at 90)', the labels reading upright with the scene. **Test phone:** auto-rotate off, held sideways. Cycle 17 (1.1.2 validation) found it fixed in part (see #418). Completed 2026-12-24 by #418 (1.1.3; Fixed, not yet verified). |
+| 415 | Media | The viewer's controls are invisible to TalkBack (Medium). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Fixed 2026-12-24 (1.1.3): the viewer has an AccessibilityNodeProvider (ItemNodes) with one labelled node per control: Close the viewer, Open in another app, Position (a seek bar: TalkBack's scroll forward and back move a twentieth of the clip, at least a second), One frame back, Play / Pause, One frame forward, Sound on / off, Show the proxy, and for a photo the processed picture and the RAW, each with its state (ViewerRules.controls, label); Media's header, grid and sidebar are hidden from TalkBack while the viewer is open (NO_HIDE_DESCENDANTS). To verify: Release113Test.theViewersControlsAreListedForTalkBack (fails with its fix reverted, build/r26_revert.py); emulator 2026-12-24: the nodes logged from the viewer's own provider (uiautomator can't get an idle state while the camera runs behind, #275): 8 for a clip with a proxy (the position a SeekBar with click, scroll forward and back; Sound selected) and 4 for a RAW + JPEG shot, and 'grid hidden from TalkBack: true'. **Test phone:** a run with TalkBack on. |
+| 416 | Media | The viewer keeps the last clip's position and frame length, and WebM steps at 30 fps (Medium). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Fixed 2026-12-24 (1.1.3): the clip's state (place, length, frame step, size, prepared, scrubbing) is one ViewerRules.ClipState, reset whenever a clip is opened; a result read in the background for an earlier clip is dropped; a clip without a frame count (WebM) gets its frame from MediaExtractor's KEY_FRAME_RATE or the median step of its first frames' times (ViewerRules.frameMsFromRate, frameMsFromStamps). To verify: Release113Test.theNextClipStartsAfresh and aWebmStepsByItsOwnFrame (fails with its fix reverted, build/r26_revert.py); emulator 2026-12-24 (`--es media_view clip,webm`): the MP4 moved to 1789 ms, then the WebM opened 'from 0 ms' with a frame step of 62.00 ms read from its own frame times (the emulator's camera gives 16 fps), not 33.3 ms. **Test phone:** a 24 fps VP9 clip steps 41.7 ms. |
+| 417 | Audio | The level meter during a take is polled on the UI thread and ignores the chosen ballistics (Medium). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Fixed 2026-12-24 (1.1.3): during a take the level is read on a thread of its own ('rm-meter') every 40 ms, each reading time-stamped with its real length, put through the same ballistics as the idle meter (AudioMeter.Ballistics: VU's ~300 ms rise scaled to the reading's length, or Peak), and the newest level shown with one update waiting at a time, so a busy screen can't queue them; the UI ticker no longer reads it. Debug builds log the poll interval and a WebM take's sound read lag every 5 s. To verify: Release113Test.theTakesMeterHasTheIdleMetersBallistics (the same tone gives the same level after 100 and 400 ms in 10 ms blocks and in 40 or 50 ms polls, and the same scale) (fails with its fix reverted, build/r26_revert.py); emulator 2026-12-24: 'a poll every 42.5 ms on average, the longest 66.0 ms (118 polls, VU)' in an H.264 take, '41.8 ms, the longest 47.7 ms' in a VP9 take, its sound read 14 ms behind on average. **Test phone only:** a clap against the meter during a take, and the logged intervals under the phone's load. |
+| 418 | Layout | Some camera-screen text still doesn't turn with the phone when the screen is locked upright (Medium). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Fixed 2026-12-24 (1.1.3): the storage card and the meters draw in GlyphTurn's box (GlyphTurn.withTurn, box): turned a quarter, the card stacks (time left, the bar, used, free) and the meters stand up (bars rising from -48 to 0 dB with their scale, the reference mark and the channel numbers); the round buttons' captions (UP, AUTO) turn with their icons; the battery and the resolution badge turn with the toast. To verify: Release113Test.aTurnedViewLaysOutInTheSwappedBox (fails with its fix reverted, build/r26_revert.py); emulator 2026-12-24 (the screen kept upright with the rotate lock, tools/emu.py turn both ways, shots/r26/turn_1.png and turn_3.png): the storage card, the meters and the UP caption read upright with the rest; the timecode stays level as before (too wide for its row). **Test phone:** auto-rotate off, held sideways, with the battery shown. |
+| 419 | Media | The viewer's redraw loop multiplies with each clip or proxy toggle (Low). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Open |
+| 420 | Media | A huge or HDR picture can crash the viewer (Low). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Open |
+| 421 | Media | The viewer holds its decoder while the app is in the background (Low). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Open |
+| 422 | Media | A multi-part take's track can be deleted while one part remains (Low). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Open |
+| 423 | Onboarding | The Videos and photos row can't recover when only the photos permission is blocked (Low). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Open |
+| 424 | WebM | A late sound-clock correction squeezes the first WebM sound packets (Low). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Open |
+| 425 | Layout | Tablets upright with a 16:9 clip aren't checked, and the spread gaps would be ~140 dp (Low). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Open |
+| 426 | Layout | On very narrow sideways widths the round buttons can still cover the card or meters (Low). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Open |
+| 427 | Tools | Sideways layout sheets are taken with a forced screen rotation, so since #413 they show turned labels (Low). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Open |
+| 428 | WebM | A full disk reported only at the muxer's stop still deletes the WebM take (Low). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Open |
 
 ## Reference folder
 
@@ -507,16 +507,6 @@ Found while checking 0.4.0 on the emulator: `uiautomator dump` answers 'could no
 - **Status:** Fixed 2026-12-23: the level's sensor at 120 Hz; frame guides add 16:9 and 3:2 (2.39, 1.85, 4:3, 1:1, 9:16 were there); thirds, 4x4, golden, diagonals and centre grids, three histogram styles, zebras with a level and false colour were there (0.4.0 and before). Open parts: #298.
 - **Found:** 2026-12-23, the person's request (0.5.0)
 
-### - [x] 297. Track mode for VFX: video with the phone's motion (poses CSV) and the lens intrinsics (JSON)
-
-- **Status:** Fixed 2026-12-24 (1.1.0): Settings > Track mode for VFX. With each clip (MotionTrack): the rotation vector (or the game rotation vector) and the gyroscope asked for every 5 ms on their own thread, written as `<clip>_track.csv` (t_s, frame, qw, qx, qy, qz, gx, gy, gz), with clip time counted from the first recorded frame's stamp, pauses left out, and the video frame it falls in on the pipeline's own interval (TrackRules); and `<clip>_lens.json` (TrackRules.json: focal length, sensor size, the clip's share of the sensor, fx / fy / cx / cy in the clip's pixels, the horizontal field of view, the camera's LENS_INTRINSIC_CALIBRATION and LENS_DISTORTION where it gives them). Both go to Documents/Reelmark and are deleted with the clip; not used for slow motion or timelapse. To verify: Release110Test.trackRowsMatchTheVideoFrames, lensIntrinsicsInTheClipsPixels (fails with its rule reverted, build/r22_revert.py); emulator 2026-12-24 (build/r22_takes.py and a 23.976 take): 831 rows for an 8 s take (the emulator's sensors give 100 Hz), frame numbers on the 23.976 grid, the JSON pulled; `--ez media_delete_clip true` deleted the clip's two track files. **Test phone only:** 200 Hz from real sensors, the camera's calibration and distortion (the emulator's lenses give none), and a matchmove in a VFX tool. Completed 2026-12-24 by #375, #376, #377, #378, #379, #381 (1.1.1; Fixed, not yet verified). Completed 2026-12-24 by #402 (1.1.2; Fixed, not yet verified).
-- **Found:** 2026-12-23, the person's request (0.5.0)
-
-### - [x] 299. Fractional rates 23.976 and 29.97 (timestamps rewritten), and VP9 in WebM
-
-- **Status:** Fixed 2026-12-24 (1.1.0): (1) **Fractional rates** by timestamp rewriting in Reelmark's GPU pipeline, not MediaCodec: MediaRecorder keeps the whole rate (24, 30, 60), and the pipeline keeps about one frame per 1001/(1000 fps) s (TakeKind.lapseKeep with half an interval of slack for camera jitter) and stamps the kept frames on that grid (TakeKind.paceStamp: one step after the last, or as many whole steps as bring the stamp within 3/4 of a step of real time when the camera falls behind), so one frame in 1001 is left out and the clip stays in step with its sound. Settings switch 'Fractional frame rates (23.976, 29.97, 59.94)'; the readout shows 23.976; not on takes straight from the camera, slow motion or timelapse. (2) **VP9 in WebM** by Reelmark's own MediaCodec VP9 encoder + MediaMuxer (WEBM) with Opus sound (rec/WebmWriter.kt), offered where the phone has a VP9 encoder, otherwise greyed out with 'this phone has no VP9 encoder'; greyed for direct takes; no proxy or file roll-over for it. To verify: Release110Test.fractionalRatesAndTheirLabels, pacingKeepsOneFrameIn1001AndStaysInStepWithTheSound (1001 s at 24 and 30 fps with 2 ms jitter: 1000 frames in 1001, every step exactly the interval, within a frame of real time), aCameraSlowerThanThePaceStaysOnTheGridAndInStep, webmTimingStartsAtTheFirstPictureAndLeavesPausesOut, vp9IsGreyedWithTheReasonWithoutAnEncoder (fails with its rule reverted, build/r22_revert.py); emulator 2026-12-24 (build/r22_takes.py, frame steps from the MP4's stts): 29.97: 238 frames all 33.367 ms apart; 23.976 on the emulator's 16 fps camera: steps of 41.7 / 83.4 ms only, the length real time; VP9: a .webm with V_VP9 and A_OPUS. **Test phone:** 23.976 on a camera that gives 24 fps (every step 41.708 ms), 29.97, and whether its encoder list has VP9 (phone-test's fps23976, fps2997 and vp9 takes check them). Completed 2026-12-24 by #388, #389, #390, #391, #392, #393, #394 (1.1.1; Fixed, not yet verified). Completed 2026-12-24 by #397 (1.1.2; Fixed, not yet verified).
-- **Found:** 2026-12-23, the person's request (0.5.0)
-
 ### - [ ] 303. The published 0.4.0 commit names the test phone's GPU family in the issue list and one code comment (Low)
 
 - **Status:** Open: both are fixed in the files now; whether to rewrite the published history is the person's decision.
@@ -759,128 +749,11 @@ Run 3 tested 0.5.0 on the test phone (docs/phone-runs/2026-12-23-phone-run3, git
 
 ## Review cycle 17 (1.1.0 validation) findings in full
 
-### - [x] 388. WebM pause is decided when a frame leaves the encoder, so timestamps can go backwards after resume (Medium)
-
-- **Status:** Fixed 2026-12-24 (1.1.1): pauses are time ranges on the monotonic clock (WebmTiming.Pauses): a sample is left out when its own time falls in one, and only the pauses that ended before it come off its time, so a frame drawn before a pause and handed out during it is kept, one drawn in it is dropped; each track's times never go back (WebmTiming.monotonic). The sound has its own timeline counting only the samples queued (the Opus encoder numbers its output that way, so a pause left as a gap in its input times was lost and the sound after a pause fell into the pause: found on the emulator and fixed), placed against the picture's pause-free start (WebmTiming.placeSound). To verify: Release111Test.aFrameDrawnInAPauseIsLeftOutWhenItComesLater (fails with its fix reverted, build/r23_revert.py); emulator 2026-12-24 (build/r23_webm_runs.py, a 2 s pause, the WebM's block times read per track): picture 94 blocks 0..5807 ms, sound 286 blocks 151..5851 ms, no gaps, none going back (before the sound fix: sound only to 3921 ms). **Test phone:** ffprobe of a paused VP9 take. Completed 2026-12-24 by #397, #398, #399, #400, #401 (1.1.2; Fixed, not yet verified).
-- **Found:** 2026-12-24, review cycle 17 (1.1.0 validation)
-
-`rec/WebmWriter.kt:94-104, 236-239, 266-271; rec/ClipRecorder.kt:243-245`: paused/pauseOffsetUs are read at encoder output, not against the frame's PTS; frames drawn during the pause and handed out after resume get pts - offset, earlier than the last frame before the pause; frames from just before the pause handed out during it are lost.
-
-**Fix:** Keep pause intervals as PTS ranges on the frames' clock: drop samples inside one, subtract only pauses that ended before the PTS; stop drawing to the target while paused; enforce monotonic PTS per track. **Test:** Unit test of the placement with a frame inside a pause delivered after resume; ffprobe a paused VP9 take for monotonic PTS.
-
-### - [x] 395. Photos from before a reinstall aren't listed on Android 13+ (Low)
-
-- **Status:** Fixed 2026-12-24 (1.1.1): READ_MEDIA_IMAGES is declared and asked for with READ_MEDIA_VIDEO (and READ_MEDIA_VISUAL_USER_SELECTED from Android 14); the onboarding row reads 'Videos and photos'. To verify: Release111Test.mediaAsksForPhotosToo (fails with its fix reverted, build/r23_revert.py); emulator 2026-12-24: 156 photos listed before and after a reinstall (0 with READ_MEDIA_IMAGES revoked, as 1.1.0 asked). Completed 2026-12-24 by #405 (1.1.2; Fixed, not yet verified).
-- **Found:** 2026-12-24, review cycle 17 (1.1.0 validation)
-
-`AndroidManifest.xml:9; MediaScreen.kt:767-789`: There's no READ_MEDIA_IMAGES, so only photos this install wrote are visible, while older clips show (READ_MEDIA_VIDEO).
-
-**Fix:** Ask READ_MEDIA_IMAGES together with READ_MEDIA_VIDEO (and READ_MEDIA_VISUAL_USER_SELECTED where needed). **Test:** Manifest test or lint check; emulator: reinstall, older photos listed.
-
 ## Review cycle 17 (1.1.1 validation) findings in full
-
-### - [x] 397. A paused VP9 take damages the picture for up to 1 s after resume (Medium)
-
-- **Status:** Fixed 2026-12-24 (1.1.2): a paused WebM take's target is held: nothing is drawn into the VP9 encoder while paused (FramePipeline.StampRule: held now applies to every target, not only a timelapse), and the resume asks the encoder for a key frame (PARAMETER_KEY_REQUEST_SYNC_FRAME). To verify: Release112Test.aHeldTargetDrawsNoFrames (fails with its fix reverted, build/r25_revert.py); emulator 2026-12-24 (build/r25_webm_runs.py, a 2 s pause at 2600 ms, the WebM's key flags read): key frames at 0, 1500, 2607, 2982, 4482 ms, so the first frame after the resume is a key frame. **Test phone:** a paused VP9 take played back in another player.
-- **Found:** 2026-12-24, review cycle 17 (1.1.1 validation)
-
-`rec/ClipRecorder.kt:250-256; rec/FramePipeline.kt:91-101; rec/WebmWriter.kt:368`: During a WebM pause the pipeline keeps drawing into the VP9 encoder ('held' only applies to timelapse) and the encoded frames are dropped after encoding, so inter frames after the resume refer to missing frames until the next keyframe (1 s). MediaRecorder takes drop before encoding.
-
-**Fix:** Stop drawing to the target while a WebM take is paused (honour held on the normal and paced paths) and request a sync frame on resume (PARAMETER_KEY_REQUEST_SYNC_FRAME). **Test:** Unit: Target.stamp() returns -1 while held with a pace or none; emulator: ffprobe -show_frames on a paused VP9 take shows key_frame=1 on the first frame after resume.
-
-### - [x] 398. WebM sound slips 20 ms early for every buffer that isn't queued (Low)
-
-- **Status:** Fixed 2026-12-24 (1.1.2): the sound's timeline counts only the samples really queued (WebmTiming.SoundTimeline.queued with what queueSound returns: 0 on a dequeue timeout, fewer when the encoder's buffer is smaller), after one retry. To verify: Release112Test.onlySoundReallyQueuedMovesTheTimeline (fails with its fix reverted, build/r25_revert.py).
-- **Found:** 2026-12-24, review cycle 17 (1.1.1 validation)
-
-`rec/WebmWriter.kt:272-273, 300-307`: queueSound returns quietly on a dequeue timeout or trims to capacity, but the queued count grows by the full amount; Opus numbers output by samples actually received, so later sound moves early.
-
-**Fix:** Return the frames really queued and count only those; on a timeout retry or queue silence. **Test:** Pure helper with a fault-injected dequeue of -1: the timeline stays right.
-
-### - [x] 399. WebM sound start can stay on the fallback clock for the whole take (Low)
-
-- **Status:** Fixed 2026-12-24 (1.1.2): a sound start timed on the fallback clock is corrected when the microphone's clock arrives (SoundTimeline.anchor: the first sample's real time less the fallback start), applied to every sound time. To verify: Release112Test.aStartOnTheFallbackClockIsCorrected (fails with its fix reverted, build/r25_revert.py). **Test phone only:** a clap test on a VP9 take where the microphone's clock comes late.
-- **Found:** 2026-12-24, review cycle 17 (1.1.1 validation)
-
-`rec/WebmWriter.kt:248-250, 266-277`: s0 is fixed at the first read; if getTimestamp isn't ready then, the start leaves out input latency and later anchors only affect pause checks, so #391's 20-60 ms lateness remains on those phones.
-
-**Fix:** When the first anchor arrives, compute the offset against s0 and apply it in placeSound. **Test:** Unit test of a correction helper; phone clap test.
-
-### - [x] 400. A storage-full write error probably deletes the WebM take (Low)
-
-- **Status:** Fixed 2026-12-24 (1.1.2): after a failed write the end of the muxer may fail too: the file is kept as written. To verify: emulator 2026-12-24 (hook `--ei webm_fail_write 30`): the take stopped at the failed write and was kept, a 119 KB WebM with 29 readable blocks. **Test phone:** a VP9 take on a really full phone.
-- **Found:** 2026-12-24, review cycle 17 (1.1.1 validation)
-
-`rec/WebmWriter.kt:181, 389-397; rec/ClipRecorder.kt:514-552`: After writeSampleData throws, stop() still calls muxer.stop(), which then typically throws, so finish marks the take failed and deletes it; only the size-limit path keeps the file.
-
-**Fix:** Remember a failed write and in that case catch the muxer stop failure and keep the file. **Test:** Debug hook making the Nth write throw: the WebM is kept and plays.
-
-### - [x] 401. Stopping a WebM take before the muxer starts throws the take away (Low)
-
-- **Status:** Fixed 2026-12-24 (1.1.2): a stop before the sound's format came starts the muxer with the picture alone (WebmTiming.muxerStart stopping), so the take is kept. To verify: Release112Test.aStopBeforeTheSoundsFormatKeepsThePictures (fails with its fix reverted, build/r25_revert.py). **Test phone:** a VP9 take stopped within a second with a silent microphone.
-- **Found:** 2026-12-24, review cycle 17 (1.1.1 validation)
-
-`rec/WebmWriter.kt:177-182`: If the Opus format hasn't arrived, video waits up to 2 s; a stop in that window hits check(started) and the clip is deleted though it has pictures.
-
-**Fix:** In stop(), if not started and a video track exists, start video-only first. **Test:** Unit: the start rule with 'stopping' gives video-only; emulator: stop a VP9 take within 1 s with a silent mic.
-
-### - [x] 402. The lens file uses the phone's orientation at stop, not at the press (Medium)
-
-- **Status:** Fixed 2026-12-24 (1.1.2): the lens file's share of the stream comes from the press's turn (TrackRules.pressShare), which the clip's crop follows for the whole take, not from how the phone is held at the stop. To verify: Release112Test.theLensShareFollowsThePressTurn (fails with its fix reverted, build/r25_revert.py). **Test phone:** a track take started sideways and stopped upright, fx == fy.
-- **Found:** 2026-12-24, review cycle 17 (1.1.1 validation)
-
-`CineActivity.kt:1748`: finishTrack computes the field-of-view share with heldUpright() at stop, while the clip's crop follows the turn fixed at the press; turning the phone during a take gives a wrong share (e.g. 1 x 0.316 instead of 1 x 1), so fy and cy are badly wrong.
-
-**Fix:** Use the press turn (pressTurn % 180 == 0) or compute the share in startTrack. **Test:** Unit test that the share follows pressTurn whatever the orientation at stop; emulator: start landscape, turn upright, stop, fx == fy.
-
-### - [x] 403. The 2 s grouping window can split one shot's RAW + JPEG into two tiles (Medium)
-
-- **Status:** Fixed 2026-12-24 (1.1.2): the 2 s window splits only names in the old, second-only format; a name to the millisecond (MediaItems.uniqueName) is one shot however far apart its files were saved. To verify: Release112Test.uniqueNamesKeepTheirFilesTogether (a JPEG and its DNG 8 s apart: one shot; the old format still splits) (fails with its fix reverted, build/r25_revert.py). **Test phone:** a RAW + JPEG burst of 7 at full size.
-- **Found:** 2026-12-24, review cycle 17 (1.1.1 validation)
-
-`MediaItems.kt:38, 49; PhotoMode.kt:361-363, 535`: Saves run on one thread, so in a RAW+JPEG burst or bracket the DNGs are inserted many seconds after their JPEGs (DATE_ADDED in whole seconds); the pair shows as two tiles and deleting one leaves the other. With the new unique names the window is only needed for old names.
-
-**Fix:** Apply the time split only to names in the old (second-only) format. **Test:** Unit: X_1.jpg at 100 and X_1.dng at 108 in the new format give one shot; the old-format case stays split.
-
-### - [x] 404. A take's track is deleted even when its clip's delete failed (Low)
-
-- **Status:** Fixed 2026-12-24 (1.1.2): a take's track goes only when every file of its clip was deleted or was already gone; after a confirmation when one waits for it; never when a delete failed (MediaItems.trackStep). To verify: Release112Test.theTrackGoesOnlyWithItsClip (fails with its fix reverted, build/r25_revert.py).
-- **Found:** 2026-12-24, review cycle 17 (1.1.1 validation)
-
-`MediaScreen.kt:218-238`: waiting is set only on RecoverableSecurityException; any other exception leaves the clip but still deletes its track.
-
-**Fix:** Delete the track only when every URI of the take was really deleted or already gone. **Test:** Fake resolver throwing a generic exception: the track stays.
-
-### - [x] 405. Installs updated from 1.1.0 are never asked for READ_MEDIA_IMAGES (Low)
-
-- **Status:** Fixed 2026-12-24 (1.1.2): on Android 13+ the Videos and photos row counts as allowed only with READ_MEDIA_IMAGES too (OnboardingScreen.required, rowGranted), and Media asks once for it when an updated install lacks it. To verify: Release112Test.theMediaRowNeedsPhotosToo (fails with its fix reverted, build/r25_revert.py). **Test phone:** an update from 1.1.0 with videos allowed: Media asks for the photos.
-- **Found:** 2026-12-24, review cycle 17 (1.1.1 validation)
-
-`OnboardingScreen.kt:102, 105, 279`: The Media row counts as granted when READ_MEDIA_VIDEO is granted, so #395's new permission is never asked for after an update, and older photos stay hidden.
-
-**Fix:** On API 33+ count the row as granted only with READ_MEDIA_IMAGES too, or have Media ask for the missing one. **Test:** Unit test of the granted check (video yes, images no gives not granted); emulator: 1.1.0 with video granted, update, the prompt shows.
-
-### - [x] 406. An old analysis copy can publish a mask just after a stop (Low)
-
-- **Status:** Fixed 2026-12-24 (1.1.2): the copy's check and its mask's write are one step under the loop's lock (AnalysisRules.Loop.publish), so a stop can't fall between them. To verify: Release112Test.aStopCantFallBetweenTheCheckAndTheWrite (fails with its fix reverted, build/r25_revert.py).
-- **Found:** 2026-12-24, review cycle 17 (1.1.1 validation)
-
-`ui/OverlayDrawer.kt:526, 534`: The generation check and the mask write are separate steps, so a stop between them is undone: a stale mask for about 120 ms on resume or re-enable.
-
-**Fix:** Check and publish under the Loop's lock, or drop masks tagged with an old generation on the UI thread. **Test:** Unit test of the publish helper with stop() between check and write: nothing published.
-
-### - [x] 407. Sideways in Between the bars, the round buttons can cover the storage card on narrow screens (Low)
-
-- **Status:** Fixed 2026-12-24 (1.1.2): where neither the strip's gap nor the side of the picture has room for the round buttons, they shrink to fit the gap or go one each side of the storage card (ControlRules.barsRoundButtons), never over it. To verify: Release112Test.theRoundButtonsStayOffTheStorageCard (600, 520 and 460 dp) (fails with its fix reverted, build/r25_revert.py).
-- **Found:** 2026-12-24, review cycle 17 (1.1.1 validation)
-
-`CineActivity.kt sideways Between-the-bars branch (gap >= 2*bs+8*d || sideRoom < bs+12*d)`: When the gap is under 88dp and there's no room beside the picture, the button pair starts at the histogram edge and covers the storage card under 76dp (not the picture).
-
-**Fix:** When neither place fits, shrink the buttons or move them to the top strip. **Test:** Pure placement rule with a unit case at about 600dp usable width and a 16:9 clip.
 
 ### - [x] 408. Media has no player of its own: clips and photos open in whatever app is the phone's default, and some show nothing (Medium)
 
-- **Status:** Fixed 2026-12-24 (1.1.2): Media's own viewer (MediaViewer): a tap opens it, offline, upright or sideways, in Reelmark's look. A clip: MediaPlayer on a TextureView, play and pause (also a tap on the picture), a scrub bar, a frame back and forward (one frame from the clip's frame count), sound on or off, the timecode against the length, the slate data and colour note, and its proxy where it has one; MP4 and WebM (VP9) play. A photo: the processed picture, pinch and double-tap zoom with panning, and for a RAW + JPEG shot a JPEG / RAW switch (the DNG turned by its EXIF orientation). Open in... hands the file to Android's chooser. Back closes it. To verify: Release112Test.theViewersRules (frame steps, scrub, timecode, fit, pair, pan, EXIF) (fails with its fix reverted, build/r25_revert.py); emulator 2026-12-24 (build/r25_viewer.py, shots/r25/sheet_viewer.png): an MP4 clip and a WebM clip played (the timecode moved on 2.5 s), a clip with its proxy switch, a photo, a RAW + JPEG shot with its RAW shown upright, upright and in both landscape directions; Open in... went through the chooser (with one app able to open a DNG, Android opens it at once). **Test phone:** HEVC 10-bit and HLG clips, a 4K take, and the phone's other apps in the chooser.
+- **Status:** Fixed 2026-12-24 (1.1.2): Media's own viewer (MediaViewer): a tap opens it, offline, upright or sideways, in Reelmark's look. A clip: MediaPlayer on a TextureView, play and pause (also a tap on the picture), a scrub bar, a frame back and forward (one frame from the clip's frame count), sound on or off, the timecode against the length, the slate data and colour note, and its proxy where it has one; MP4 and WebM (VP9) play. A photo: the processed picture, pinch and double-tap zoom with panning, and for a RAW + JPEG shot a JPEG / RAW switch (the DNG turned by its EXIF orientation). Open in... hands the file to Android's chooser. Back closes it. To verify: Release112Test.theViewersRules (frame steps, scrub, timecode, fit, pair, pan, EXIF) (fails with its fix reverted, build/r25_revert.py); emulator 2026-12-24 (build/r25_viewer.py, shots/r25/sheet_viewer.png): an MP4 clip and a WebM clip played (the timecode moved on 2.5 s), a clip with its proxy switch, a photo, a RAW + JPEG shot with its RAW shown upright, upright and in both landscape directions; Open in... went through the chooser (with one app able to open a DNG, Android opens it at once). **Test phone:** HEVC 10-bit and HLG clips, a 4K take, and the phone's other apps in the chooser. Completed 2026-12-24 by #415, #416 (1.1.3; Fixed, not yet verified).
 - **Found:** 2026-12-24, review cycle 17 (1.1.1 validation)
 
 `MediaScreen.kt:150-164`: A tap sends ACTION_VIEW to the phone's default handler. On the test phone the default for video is a photo-backup app, which opened to a black screen, so the person could not play a clip or open a photo from Media (seen 2026-12-24 on the phone). A pro camera should review its own takes offline.
@@ -900,45 +773,146 @@ Run 3 tested 0.5.0 on the test phone (docs/phone-runs/2026-12-23-phone-run3, git
 
 ### - [x] 410. The level meter falls behind the sound while recording and never catches up (Medium)
 
-- **Status:** Fixed 2026-12-24 (1.1.2): after each block the meter takes what else is waiting without blocking (READ_NON_BLOCKING) and measures only the newest full block, reported at once; its buffer is smaller; the Peak scale is named the fast one in Settings. During a take the meter reads the recorder's own level (MediaRecorder.getMaxAmplitude), which the app can't drain. To verify: Release112Test.theMeterSkipsItsBacklog (200 ms waiting: the first level is the newest block's) (fails with its fix reverted, build/r25_revert.py). **Test phone only:** whether the meter keeps up during a take (if it still lags there, the recorder's level is the cause).
+- **Status:** Fixed 2026-12-24 (1.1.2): after each block the meter takes what else is waiting without blocking (READ_NON_BLOCKING) and measures only the newest full block, reported at once; its buffer is smaller; the Peak scale is named the fast one in Settings. During a take the meter reads the recorder's own level (MediaRecorder.getMaxAmplitude), which the app can't drain. To verify: Release112Test.theMeterSkipsItsBacklog (200 ms waiting: the first level is the newest block's) (fails with its fix reverted, build/r25_revert.py). **Test phone only:** whether the meter keeps up during a take (if it still lags there, the recorder's level is the cause). Completed 2026-12-24 by #417 (1.1.3; Fixed, not yet verified).
 - **Found:** 2026-12-24, review cycle 17 (phone feedback)
 
 `AudioMeter.kt:151, 175-210`: Seen on the test phone 2026-12-24: the dB meter runs clearly behind the sound during a take. The meter's AudioRecord buffer holds up to 200 ms and the loop reads one 10 ms block at a time at real-time pace; any stall (record start, camera and encoder starting, a GC) leaves a backlog that is never drained, so the meter stays that far behind for the rest of the take. The VU styles also integrate over ~300 ms by design.
 
 **Fix:** After each read, drain everything available (READ_NON_BLOCKING) and measure only the newest block; a smaller buffer; log the meter's latency from AudioRecord.getTimestamp; keep VU ballistics but make PPM the clearly fast choice in Settings. **Test:** Unit test of the loop with a fake reader holding a 200 ms backlog: the next reported level comes from the newest block; phone-test logs the meter latency during a take (under 50 ms).
 
-### - [x] 411. Upright, the timecode runs under the rotate and hide buttons (Medium)
-
-- **Status:** Fixed 2026-12-24 (1.1.2): upright with a 16:9 clip the timecode's box leaves room for the round buttons (it shrinks its digits to fit). To verify: emulator 2026-12-24 (build/r23_layouts.py at 1080x2400 and 1080x2340, all layouts, shots/r25/sheet_layouts_*): no overlap between the timecode and the buttons. **Test phone:** the same at 1080x2400.
-- **Found:** 2026-12-24, review cycle 17 (phone feedback)
-
-`CineActivity.kt upright top bar`: Phone screenshot 2026-12-24 (1080x2400, upright, 16:9 clip): the frame digits of the timecode sit under the rotate (AUTO) button, with the hide button beside it.
-
-**Fix:** Reserve the buttons' width in the top bar and size the timecode to the space left (smaller digits or the buttons moved). **Test:** Contact sheets at 1080x2400 and 1080x2340, upright and sideways, all layouts: no overlap between the timecode and the buttons.
-
-### - [x] 412. With the phone sideways and the screen locked upright, a third of the screen is empty (Medium)
-
-- **Status:** Fixed 2026-12-24 (1.1.2): upright with a 16:9 clip the panel's room is kept only while it is open, and the height left over is spread over three gaps (above the picture, below it, above the storage card: ControlRules.uprightGap) instead of one band. To verify: Release112Test.theSpareHeightIsSpreadOut (fails with its fix reverted, build/r25_revert.py); emulator 2026-12-24 (1080x2400 sheets): gaps of about 74 dp, under 10 % of the screen. **Test phone:** the phone sideways with the screen kept upright.
-- **Found:** 2026-12-24, review cycle 17 (phone feedback)
-
-`CineActivity.kt upright layout with a horizontal clip`: Phone screenshot 2026-12-24: phone turned sideways with auto-rotate off, so the screen stays upright and the clip becomes 16:9; the picture fills only the top part and a large blank band sits between the tool row and the storage card.
-
-**Fix:** Use the free height: a bigger picture (Full screen layout) or the controls arranged to fill it; no large blank bands in any layout. **Test:** Contact sheets of the upright screen with a 16:9 clip at phone sizes: no blank band taller than about 10% of the screen.
-
 ### - [x] 413. Labels and icons don't turn with the phone when the screen is locked upright (Medium)
 
-- **Status:** Fixed 2026-12-24 (1.1.2): when the screen doesn't turn with the phone, the camera screen's icons (Icons.draw), readout cells, tab labels and toasts turn a quarter in place, animated, by what the screen didn't turn (GlyphTurn.target: the phone's turn plus the screen's, turned back); the layout stays, the timecode stays level (too wide to turn in its row). To verify: Release112Test.labelsTurnBackByWhatTheScreenDidntTurn (fails with its fix reverted, build/r25_revert.py); emulator 2026-12-24 (the screen kept upright with the rotate lock, the virtual phone turned both ways, shots/r25/turn_1.png, turn_3.png): 'labels turned 90 degrees (phone at 270)' and '-90 (phone at 90)', the labels reading upright with the scene. **Test phone:** auto-rotate off, held sideways.
+- **Status:** Fixed 2026-12-24 (1.1.2): when the screen doesn't turn with the phone, the camera screen's icons (Icons.draw), readout cells, tab labels and toasts turn a quarter in place, animated, by what the screen didn't turn (GlyphTurn.target: the phone's turn plus the screen's, turned back); the layout stays, the timecode stays level (too wide to turn in its row). To verify: Release112Test.labelsTurnBackByWhatTheScreenDidntTurn (fails with its fix reverted, build/r25_revert.py); emulator 2026-12-24 (the screen kept upright with the rotate lock, the virtual phone turned both ways, shots/r25/turn_1.png, turn_3.png): 'labels turned 90 degrees (phone at 270)' and '-90 (phone at 90)', the labels reading upright with the scene. **Test phone:** auto-rotate off, held sideways. Completed 2026-12-24 by #418 (1.1.3; Fixed, not yet verified).
 - **Found:** 2026-12-24, review cycle 17 (phone feedback)
 
 `CineActivity.kt; ui/ItemNodes.kt; ui/Hud.kt`: With auto-rotate off and the phone held sideways, the readouts, icons and buttons stay upright to the screen, so they read sideways to the person (as noted on the phone 2026-12-24). Camera apps usually turn their icons and text in place with the phone.
 
 **Fix:** Turn the readouts, icons, button glyphs and toasts in place (animated quarter turns) by the device orientation when the screen doesn't rotate; the layout stays. **Test:** Emulator: auto-rotate off, tools/emu.py turn to both landscape ways; screenshots show the labels upright to the person.
 
-### - [x] 414. The screens aren't checked on tablets (Medium)
+## Review cycle 17 (1.1.2 validation) findings in full
 
-- **Status:** Fixed 2026-12-24 (1.1.2): every screen checked at tablet sizes; Settings is a column of at most 640 dp (ControlRules.readingPad) and the camera's panel at most 560 dp, instead of stretching across; Media already shows more columns (4 upright, 6 sideways at 800 dp). To verify: emulator 2026-12-24 (build/r25_tablet.py at 1600x2560 / 320 dpi and 1200x1920 / 240 dpi, upright and turned: the camera in three layouts, Media, the viewer on a clip and a photo, Settings, onboarding; shots/r25/sheet_tablet_*.png). **Test phone:** a real tablet.
-- **Found:** 2026-12-24, review cycle 17 (phone feedback)
+### - [x] 415. The viewer's controls are invisible to TalkBack (Medium)
 
-`CineActivity.kt layouts; SettingsScreen.kt; MediaScreen.kt; OnboardingScreen.kt`: Asked 2026-12-24: the app must scale well on tablets too. Layouts are only checked at phone sizes and the 4K emulator.
+- **Status:** Fixed 2026-12-24 (1.1.3): the viewer has an AccessibilityNodeProvider (ItemNodes) with one labelled node per control: Close the viewer, Open in another app, Position (a seek bar: TalkBack's scroll forward and back move a twentieth of the clip, at least a second), One frame back, Play / Pause, One frame forward, Sound on / off, Show the proxy, and for a photo the processed picture and the RAW, each with its state (ViewerRules.controls, label); Media's header, grid and sidebar are hidden from TalkBack while the viewer is open (NO_HIDE_DESCENDANTS). To verify: Release113Test.theViewersControlsAreListedForTalkBack (fails with its fix reverted, build/r26_revert.py); emulator 2026-12-24: the nodes logged from the viewer's own provider (uiautomator can't get an idle state while the camera runs behind, #275): 8 for a clip with a proxy (the position a SeekBar with click, scroll forward and back; Sound selected) and 4 for a RAW + JPEG shot, and 'grid hidden from TalkBack: true'. **Test phone:** a run with TalkBack on.
+- **Found:** 2026-12-24, review cycle 17 (1.1.2 validation)
 
-**Fix:** Lay out every screen sensibly at tablet sizes (e.g. 1600x2560 at 320 dpi and 1200x1920 at 240 dpi, both ways up): controls at a sensible size, the picture as big as possible, Media with more columns, Settings and panels not stretched across the width. **Test:** Contact sheets of the camera screen (all layouts), Media, the viewer, Settings and onboarding at both tablet sizes, upright and sideways.
+`MediaViewer.kt:90, 404-640`: The viewer is one custom-drawn view labelled 'Viewer' with no AccessibilityNodeProvider, so Back, Open in..., play/pause, frame steps, sound, proxy, JPEG/RAW and the scrub bar can't be reached; the Media grid below isn't hidden.
+
+**Fix:** An AccessibilityNodeProvider with labelled virtual nodes for each control (as MediaScreen does); hide the grid (NO_HIDE_DESCENDANTS) while the viewer is open. **Test:** uiautomator dump with the viewer open lists the labelled controls; unit test of the node list.
+
+### - [x] 416. The viewer keeps the last clip's position and frame length, and WebM steps at 30 fps (Medium)
+
+- **Status:** Fixed 2026-12-24 (1.1.3): the clip's state (place, length, frame step, size, prepared, scrubbing) is one ViewerRules.ClipState, reset whenever a clip is opened; a result read in the background for an earlier clip is dropped; a clip without a frame count (WebM) gets its frame from MediaExtractor's KEY_FRAME_RATE or the median step of its first frames' times (ViewerRules.frameMsFromRate, frameMsFromStamps). To verify: Release113Test.theNextClipStartsAfresh and aWebmStepsByItsOwnFrame (fails with its fix reverted, build/r26_revert.py); emulator 2026-12-24 (`--es media_view clip,webm`): the MP4 moved to 1789 ms, then the WebM opened 'from 0 ms' with a frame step of 62.00 ms read from its own frame times (the emulator's camera gives 16 fps), not 33.3 ms. **Test phone:** a 24 fps VP9 clip steps 41.7 ms.
+- **Found:** 2026-12-24, review cycle 17 (1.1.2 validation)
+
+`MediaViewer.kt:94-160, 234; ViewerRules.kt:8-9`: wantedMs, durationMs, frameMs and the video size are never reset, so a second clip opens at the first one's position (or past its end) with its frame length; WebM has no frame count, so its frame step falls back to 1000/30 ms.
+
+**Fix:** Reset the clip state in show(); read the frame rate from MediaExtractor (KEY_FRAME_RATE) or the first frame stamps. **Test:** Unit test of the reset and of the frame length from a frame rate; emulator: step an MP4, back, open a 24 fps WebM: starts at 0 and steps 41.7 ms.
+
+### - [x] 417. The level meter during a take is polled on the UI thread and ignores the chosen ballistics (Medium)
+
+- **Status:** Fixed 2026-12-24 (1.1.3): during a take the level is read on a thread of its own ('rm-meter') every 40 ms, each reading time-stamped with its real length, put through the same ballistics as the idle meter (AudioMeter.Ballistics: VU's ~300 ms rise scaled to the reading's length, or Peak), and the newest level shown with one update waiting at a time, so a busy screen can't queue them; the UI ticker no longer reads it. Debug builds log the poll interval and a WebM take's sound read lag every 5 s. To verify: Release113Test.theTakesMeterHasTheIdleMetersBallistics (the same tone gives the same level after 100 and 400 ms in 10 ms blocks and in 40 or 50 ms polls, and the same scale) (fails with its fix reverted, build/r26_revert.py); emulator 2026-12-24: 'a poll every 42.5 ms on average, the longest 66.0 ms (118 polls, VU)' in an H.264 take, '41.8 ms, the longest 47.7 ms' in a VP9 take, its sound read 14 ms behind on average. **Test phone only:** a clap against the meter during a take, and the logged intervals under the phone's load.
+- **Found:** 2026-12-24, review cycle 17 (1.1.2 validation)
+
+`CineActivity.kt ticker (~2538-2560); rec/ClipRecorder.kt maxAmplitude; rec/WebmWriter.kt soundLoop`: During a take AudioMeter is stopped and the meter comes from recorder.maxAmplitude() polled every 40 ms by postDelayed on the UI thread (slips under load); for WebM the level follows soundLoop's reading; the VU/PPM choice is ignored. The person saw the meter lag during takes; the 1.1.2 change only touched the idle meter.
+
+**Fix:** Poll the amplitude on its own thread/timer (or Choreographer) and time-stamp it; apply the chosen ballistics during takes too; log the poll interval and the WebM read lag for the phone run. **Test:** Unit test that the meter rules give the same scale and ballistics recording and idle; debug log shows ~40 ms polls under load; phone: clap against the meter.
+
+### - [x] 418. Some camera-screen text still doesn't turn with the phone when the screen is locked upright (Medium)
+
+- **Status:** Fixed 2026-12-24 (1.1.3): the storage card and the meters draw in GlyphTurn's box (GlyphTurn.withTurn, box): turned a quarter, the card stacks (time left, the bar, used, free) and the meters stand up (bars rising from -48 to 0 dB with their scale, the reference mark and the channel numbers); the round buttons' captions (UP, AUTO) turn with their icons; the battery and the resolution badge turn with the toast. To verify: Release113Test.aTurnedViewLaysOutInTheSwappedBox (fails with its fix reverted, build/r26_revert.py); emulator 2026-12-24 (the screen kept upright with the rotate lock, tools/emu.py turn both ways, shots/r26/turn_1.png and turn_3.png): the storage card, the meters and the UP caption read upright with the rest; the timecode stays level as before (too wide for its row). **Test phone:** auto-rotate off, held sideways, with the battery shown.
+- **Found:** 2026-12-24, review cycle 17 (1.1.2 validation)
+
+`ui/Hud.kt storage card and Meters; rotate/hide caption; resolution badge; battery`: In turn_1.png / turn_3.png the storage card text, the meter scale and labels, the UP/AUTO caption, the resolution badge and the battery stay level while everything around them turns.
+
+**Fix:** Apply GlyphTurn with fitScale to them, and turn the caption with its icon. **Test:** Emulator: tools/emu.py turn both ways with the screen locked upright; nothing left reading sideways (screenshots).
+
+### - [ ] 419. The viewer's redraw loop multiplies with each clip or proxy toggle (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17 (1.1.2 validation)
+
+`MediaViewer.kt:211, 221-227`: Each startClip posts the ticker again without removing it, and it keeps redrawing while paused, so after N toggles N+1 loops redraw 20 times a second.
+
+**Fix:** removeCallbacks before posting; only re-post while playing, scrubbing or seeking. **Test:** Toggle the proxy 10 times, gfxinfo while paused shows no redraws.
+
+### - [ ] 420. A huge or HDR picture can crash the viewer (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17 (1.1.2 validation)
+
+`MediaViewer.kt:332-341`: Only Exception is caught, so an OutOfMemoryError on rm-viewer kills the app; an F16 decode at the size limit exceeds Canvas's 100 MB draw limit.
+
+**Fix:** Catch OOM/Throwable; decode to ARGB_8888 or cap the bytes. **Test:** Emulator: open a 16-bit PNG / 10-bit HEIF at 8000 px.
+
+### - [ ] 421. The viewer holds its decoder while the app is in the background (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17 (1.1.2 validation)
+
+`MediaViewer.kt:133-136`: pause() only pauses the MediaPlayer, so the hardware decoder stays held when the app is backgrounded with the viewer open.
+
+**Fix:** Release in onStop, keep the position, restart on resume. **Test:** Open a clip, Home, dumpsys media.player shows no player.
+
+### - [ ] 422. A multi-part take's track can be deleted while one part remains (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17 (1.1.2 validation)
+
+`MediaScreen.kt:253-290; TrackRules.kt:262`: Results are judged per clip, not per take: if part 1 fails (or its confirmation is cancelled) and part 2 is deleted, the track goes.
+
+**Fix:** Gather all parts' results and decide the track per take. **Test:** Unit test: part 1 FAILED, part 2 DELETED keeps the track.
+
+### - [ ] 423. The Videos and photos row can't recover when only the photos permission is blocked (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17 (1.1.2 validation)
+
+`OnboardingScreen.kt:104-134`: ask and onResult judge only READ_MEDIA_VIDEO, so after two denials of photos the row does nothing (no dialog, no settings offer).
+
+**Fix:** Decide blocked/rationale from the first missing permission. **Test:** Unit test of the first-missing pick; emulator: deny photos twice, tap the row, the settings offer shows.
+
+### - [ ] 424. A late sound-clock correction squeezes the first WebM sound packets (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17 (1.1.2 validation)
+
+`rec/WebmWriter.kt:399, 407-408`: Packets written before the anchor have no correction; later ones move back 20-60 ms and land before them, so monotonic() spaces them 1 us apart until they catch up.
+
+**Fix:** Hold the sound until the anchor arrives (about 100 ms), or correct before writing anything. **Test:** Unit test: packets before and after an anchor get evenly spaced times.
+
+### - [ ] 425. Tablets upright with a 16:9 clip aren't checked, and the spread gaps would be ~140 dp (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17 (1.1.2 validation)
+
+`build/r25_tablet.py; ControlRules uprightGap`: The tablet sheets show only the tall-clip layout upright; with a 16:9 clip each of the three gaps would be about 140 dp.
+
+**Fix:** Add that layout to the tablet sheets; cap the gaps (grow the picture or controls) on tall screens. **Test:** Tablet contact sheets of the upright 16:9 layout.
+
+### - [ ] 426. On very narrow sideways widths the round buttons can still cover the card or meters (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17 (1.1.2 validation)
+
+`ControlRules.barsRoundButtons else branch`: s = max(minS, ...) forces 28 dp even when the gap is smaller (e.g. multi-window).
+
+**Fix:** Under 28 dp fall back or hide the buttons, never over the card. **Test:** Extend the unit test to ~360 dp and check the meters' edge too.
+
+### - [ ] 427. Sideways layout sheets are taken with a forced screen rotation, so since #413 they show turned labels (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17 (1.1.2 validation)
+
+`build/r23_layouts.py`: rot forces the screen while the virtual phone stays upright, so the labels turn and the sheets don't show a phone really held sideways.
+
+**Fix:** Take sideways sheets with tools/emu.py turn. **Test:** Re-shot r1/r3 sheets show level labels.
+
+### - [ ] 428. A full disk reported only at the muxer's stop still deletes the WebM take (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17 (1.1.2 validation)
+
+`rec/WebmWriter.kt:196-203, 417-427`: The webm_fail_write hook throws before writeSampleData, so the stop-failure catch was likely never exercised; if MediaMuxer reports a full disk only at stop(), writeFailed is false and the take is deleted (the free-space margin is the real guard).
+
+**Fix:** Keep the file when stop() fails and the file holds data, whatever the cause; exercise it with a hook that makes the muxer itself fail. **Test:** Emulator with a nearly full image: the take is kept and plays.

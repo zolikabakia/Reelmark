@@ -62,7 +62,7 @@ person's decision as with #303). Don't change the repository's git config.
 ## Tests and checks
 
 ```
-gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 281): the 1.1.2 fixes (Release112Test: the held stamp rule, the WebM sound timeline and muxer start, the press share, photo grouping, track deletion, the photos permission, the analysis publish, the round buttons, the viewer's rules, the meter's backlog, the upright gaps, the label turn); the 1.1.1 fixes (Release111Test: the track mode's clock, lens geometry, turns, names and frame ring, the analysis copy's size and loop, the colour profile rules, WebM pauses, sound timeline, muxer start and size limit, the pacing after a stall, the photo permission); the 1.1.0 features (Release110Test: photo shots and the Media filter, noise-robust peaking, log strengths and profiles, fractional pacing, WebM timing, VP9 greying, preview layouts, track rows and lens intrinsics); clip notes (incl. the move out of the
+gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 286): the 1.1.3 re-fixes (Release113Test: the viewer's TalkBack controls, its clip reset and WebM frame step, one meter ballistics for idle and takes, the turned box); the 1.1.2 fixes (Release112Test: the held stamp rule, the WebM sound timeline and muxer start, the press share, photo grouping, track deletion, the photos permission, the analysis publish, the round buttons, the viewer's rules, the meter's backlog, the upright gaps, the label turn); the 1.1.1 fixes (Release111Test: the track mode's clock, lens geometry, turns, names and frame ring, the analysis copy's size and loop, the colour profile rules, WebM pauses, sound timeline, muxer start and size limit, the pacing after a stall, the photo permission); the 1.1.0 features (Release110Test: photo shots and the Media filter, noise-robust peaking, log strengths and profiles, fractional pacing, WebM timing, VP9 greying, preview layouts, track rows and lens intrinsics); clip notes (incl. the move out of the
                             settings file and one save per burst), presets and lens limits, frame
                             watch, audio meter (incl. who releases the microphone), orientation,
                             lens rules (frame rates, correction, listing, LEGACY stream cap),
@@ -176,6 +176,11 @@ several screenshots for comparison. Screenshots are full device resolution (2160
   fails, #370), `--el build_delay_ms <ms>` (each direct build waits that long, #368), `--ez
   press_again true` (a refused press is made once more 1.5 s later). The record test's JSON also gives `codec_recorded`, `direct` and
   `capture_fps` (#349), and since 1.0.0 `lens_high_speed`, `lens_hlg10`, `lens_ten_bit` (#357); the screen tour has 18 screens (a take with the ISO panel open, #339).
+- 1.1.3 (debug builds): `--es media_view clip,webm` opens the first, moves it to 70 %, then opens the
+  second (#416: it must start at 0); every `media_view` launch logs the viewer's TalkBack nodes and
+  whether the grid behind is hidden (#415, tag MediaScreen). During a take the log gives the meter's
+  poll interval ('meter during the take', tag Reelmark) and a WebM take's sound read lag (tag
+  WebmWriter), every 5 s (#417). Scripts: `build/r26_revert.py`.
 - 1.1.2 test extras (debug builds, any launch): `--es media_view clip|webm|proxy|photo|pair` (Media's
   viewer on the newest one, #408), `--es open_tab camera|media|settings`, `--ez show_onboarding true`,
   `--ez skip_onboarding true` (the first-run screen counts as seen; the desktop launcher passes it),

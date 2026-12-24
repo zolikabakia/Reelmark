@@ -290,6 +290,7 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
                     val monoUs = if (anchorNs >= 0) (anchorNs + first * 1_000_000_000L / RATE) / 1000
                     else System.nanoTime() / 1000 - (n / channels) * 1_000_000L / RATE
                     begin(monoUs, anchorNs < 0, first)
+                    noteReadLag(monoUs + (n / channels) * 1_000_000L / RATE)
                     if (!pauses.inside(monoUs)) {
                         // only what really went in counts: a full encoder costs those samples, and
                         // the encoder's own count of samples stays the timeline's (#398)
@@ -320,6 +321,30 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
         }
         val t0 = System.currentTimeMillis()
         while (soundOn && System.currentTimeMillis() - t0 < 1000 && !drainSound(s, info)) Thread.sleep(5)
+    }
+
+    private var lagSince = 0L
+    private var lagSum = 0L
+    private var lagMax = 0L
+    private var lagN = 0
+
+    /** Debug builds: how far behind the microphone the sound is read (its last sample's time
+     *  [endUs] against now), logged every 5 s for the phone run (#417). */
+    private fun noteReadLag(endUs: Long) {
+        if (!net.sourceforge.opencamera.BuildConfig.DEBUG) return
+        val now = System.nanoTime() / 1000
+        val lag = (now - endUs).coerceAtLeast(0)
+        lagSum += lag
+        lagN++
+        if (lag > lagMax) lagMax = lag
+        if (lagSince == 0L) lagSince = now
+        if (now - lagSince > 5_000_000L) {
+            Log.i(TAG, "WebM sound read lag: ${lagSum / lagN / 1000} ms on average, the longest ${lagMax / 1000} ms ($lagN reads, #417)")
+            lagSince = now
+            lagSum = 0
+            lagMax = 0
+            lagN = 0
+        }
     }
 
     /** Queues [n] samples of [buf] at [ptsUs]; returns how many really went in (0 when the encoder

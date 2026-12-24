@@ -134,6 +134,29 @@ internal class AudioMeter(
         post { out.onLevels(-90f, -90f) }
     }
 
+    /** The meter's ballistics (1.1.2, #417), one rule for the idle meter and a take's: VU averages
+     *  the level (rms x 1.414, so a sine reads its peak) with a ~300 ms rise, PPM shows each reading's
+     *  peak. [next] takes a reading of [dtMs] (10 ms blocks when idle, the recorder's ~40 ms polls in
+     *  a take), so the same sound moves the needle at the same speed either way. Pure; unit-tested. */
+    class Ballistics(val vu: Boolean) {
+        private var avg = 0.0
+
+        /** A reading's peak and rms (0..1, full scale = 1) lasting [dtMs]: the level in dBFS. */
+        fun next(peak: Double, rms: Double, dtMs: Double): Float {
+            val lvl = if (vu) {
+                // 0.099 of the way per 10 ms block, as before, for any reading's length
+                val k = 1 - Math.pow(1 - VU_STEP, dtMs.coerceAtLeast(0.0) / 10.0)
+                avg += (rms * 1.414 - avg) * k
+                avg
+            } else peak
+            return if (lvl <= 1e-5) -90f else (20 * log10(lvl)).toFloat()
+        }
+
+        companion object {
+            const val VU_STEP = 0.033 * 3   // ~300 ms integration in 10 ms blocks
+        }
+    }
+
     companion object {
         private const val RATE = 48000
 
@@ -192,7 +215,7 @@ internal class AudioMeter(
         fun loop(reader: Reader, ch: Int, vu: Boolean, r: Run, sink: Levels): Int {
             val buf = ShortArray(RATE / 100 * ch)   // 10 ms blocks
             val spare = ShortArray(buf.size)
-            val avg = DoubleArray(2)
+            val bal = arrayOf(Ballistics(vu), Ballistics(vu))   // the same rule a take's meter uses (#417)
             val peak = DoubleArray(2)
             val sq = DoubleArray(2)
             val db = FloatArray(2)
@@ -229,16 +252,8 @@ internal class AudioMeter(
                     peak[1] = peak[0]
                     sq[1] = sq[0]
                 }
-                for (c in 0..1) {
-                    val lvl = if (vu) {
-                        val rms = sqrt(sq[c] / maxOf(1, got / ch))
-                        avg[c] += (rms * 1.414 - avg[c]) * 0.033 * 3   // ~300 ms integration
-                        avg[c]
-                    } else {
-                        peak[c]
-                    }
-                    db[c] = if (lvl <= 1e-5) -90f else (20 * log10(lvl)).toFloat()
-                }
+                for (c in 0..1)
+                    db[c] = bal[c].next(peak[c], sqrt(sq[c] / maxOf(1, got / ch)), 10.0)
                 if (++n % 3 == 0 || skipped > 0)   // ~33 updates a second; at once after a backlog
                     sink.onLevels(db[0], db[1])
             }

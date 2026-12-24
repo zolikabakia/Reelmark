@@ -83,7 +83,11 @@ class OverlayDrawer {
     private fun drawBanner(c: Canvas, w: Int, h: Int) {
         val t = banner ?: return
         bannerText.textSize = minOf(Theme.dp(64f), minOf(w, h) * 0.22f)
+        // upright to the person, as the controls (1.2.2)
+        c.save()
+        c.rotate(turnTarget, w / 2f, h / 2f)
         c.drawText(t, w / 2f, h / 2f + bannerText.textSize * 0.35f, bannerText)
+        c.restore()
     }
 
     // the tap marker and the AE/AF lock label (B11)
@@ -106,8 +110,9 @@ class OverlayDrawer {
         if (style == app.reelmark.camera.Level.Style.OFF || !Prefs.bool(Prefs.LEVEL_ON) || !levelKnown) return
         val cx = w / 2f
         val cy = h / 2f
-        // measured and drawn in the same turn (#480): the turn drawn now, the screen's rotation now
-        val g = GlyphTurn.deg
+        // measured and drawn in the same turn (#480): the controls' turn now (1.2.2: they turn whole,
+        // at once), the screen's rotation now
+        val g = turnTarget
         val geo = app.reelmark.camera.Level.geometry(gravity.x, gravity.y, displayRot, g, host180, hostMirror)
         val tilt = tilt()
         val flat = app.reelmark.camera.Level.flat(tilt)
@@ -419,8 +424,12 @@ class OverlayDrawer {
                 val tw = lockText.measureText(lock) + Theme.dp(12f)
                 val ty = fy - s - Theme.dp(8f)
                 lockBg.color = Theme.ACCENT
+                // above the marker as the person holds the phone (1.2.2)
+                c.save()
+                c.rotate(turnTarget, fx, fy)
                 c.drawRoundRect(fx - tw / 2, ty - Theme.dp(20f), fx + tw / 2, ty, Theme.dp(4f), Theme.dp(4f), lockBg)
                 c.drawText(lock, fx - tw / 2 + Theme.dp(6f), ty - Theme.dp(6f), lockText)
+                c.restore()
             }
         }
     }

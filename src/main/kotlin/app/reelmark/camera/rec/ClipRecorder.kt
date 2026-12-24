@@ -296,7 +296,8 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
         }
     }
 
-    /** Peak microphone level since the last call (0..32767) while recording. */
+    /** Peak microphone level since the last call while recording: 0..32767 from MediaRecorder,
+     *  0..32768 on the WebM path (its full scale, WebmWriter.FULL_SCALE, #464). */
     fun maxAmplitude(): Int {
         val s = recording ?: return 0
         s.webm?.let { return if (s.spec.audio) it.maxAmplitude() else 0 }

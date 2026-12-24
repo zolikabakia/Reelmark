@@ -927,7 +927,12 @@ internal class SettingsScreen(private val a: CineActivity) {
         dialog().setTitle("Reset all settings?")
                 .setMessage("Every setting goes back to how it was when Reelmark was new. Clips, their slate notes, the slate (reel, scene, take, names) and presets stay.")
                 .setPositiveButton("Reset") { _, _ ->
-                    if (a.isRecording) return@setPositiveButton
+                    // checked again at the press (1.2.2, #476): a take or a picture may have started
+                    // while the dialog was open
+                    if (!resetAllowedNow(a.isRecording, a.photo.capturing)) {
+                        refuseWhileRecording()
+                        return@setPositiveButton
+                    }
                     Prefs.reset()
                     reapply()
                 }
@@ -1176,16 +1181,43 @@ internal class SettingsScreen(private val a: CineActivity) {
             // the camera screen's rotate button first (0.5.1): it turns Reelmark without the
             // system's auto-rotate, and the clips follow it
             val rotateTo = Prefs.integer(Prefs.ROTATE_TO)
-            a.requestedOrientation = when {
-                rotateTo in 0..3 -> lockedOrientation(rotateTo)
-                Prefs.bool(Prefs.LOCK_ORIENT) -> lockedOrientation(Prefs.integer(Prefs.LOCK_ORIENT_ROT))
-                else -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+            val cr = a.contentResolver
+            val auto = try {
+                android.provider.Settings.System.getInt(cr, android.provider.Settings.System.ACCELEROMETER_ROTATION, 1) == 1
+            } catch (_: Exception) {
+                true
             }
+            val userRot = try {
+                android.provider.Settings.System.getInt(cr, android.provider.Settings.System.USER_ROTATION, 0)
+            } catch (_: Exception) {
+                0
+            }
+            val want = orientationRequest(rotateTo, Prefs.bool(Prefs.LOCK_ORIENT), Prefs.integer(Prefs.LOCK_ORIENT_ROT), auto, userRot)
+            if (a.requestedOrientation != want) a.requestedOrientation = want
             Log.i("Reelmark", "orientation " + when {
                 rotateTo in 0..3 -> "turned by the rotate button: rotation ${rotateTo * 90}"
                 Prefs.bool(Prefs.LOCK_ORIENT) -> "lock on: rotation ${Prefs.integer(Prefs.LOCK_ORIENT_ROT) * 90}"
+                !auto -> "kept by the system's auto-rotate off: rotation ${userRot * 90}, asked for as fixed (#489)"
                 else -> "lock off"
             })
+        }
+
+        /** Whether Reset may go ahead at the confirm's press (1.2.2, #476): not during a take nor while a
+         *  picture is being taken (a countdown, a capture, an interval or a long exposure). Pure;
+         *  unit-tested. */
+        fun resetAllowedNow(recording: Boolean, capturing: Boolean): Boolean = !recording && !capturing
+
+        /** The screen orientation asked for (1.2.2, #489): the rotate button's ([rotateTo] 0-3), the
+         *  lock's ([lockRot]), or following the phone; with the system's auto-rotate off the rotation the
+         *  system keeps ([userRotation]) is asked for as a fixed one, which it already is: while an app
+         *  lets the screen turn, Android offers its own round rotate button in the corner whenever the
+         *  phone is turned, and it lay over the Photo tab. Reelmark's rotate button turns the screen
+         *  instead. Pure; unit-tested. */
+        fun orientationRequest(rotateTo: Int, lockOn: Boolean, lockRot: Int, autoRotate: Boolean, userRotation: Int): Int = when {
+            rotateTo in 0..3 -> lockedOrientation(rotateTo)
+            lockOn -> lockedOrientation(lockRot)
+            !autoRotate -> lockedOrientation(userRotation and 3)
+            else -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         }
 
         /** The screen orientation that keeps display rotation [rotation] (0-3). Pure. */

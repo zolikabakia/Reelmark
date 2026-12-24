@@ -68,14 +68,16 @@ class Release051Test {
         assertEquals(0, ClipShape.deviceDegFor(0))
         assertEquals(270, ClipShape.deviceDegFor(1))
         assertEquals(90, ClipShape.deviceDegFor(3))
-        // the button's choice comes first, then a test's, then the motion sensor
-        assertEquals(270, ClipShape.effectiveDeg(rotateTo = 1, testDeg = -1, sensorDeg = 0))
+        // 1.2.2 (#488): a test's first, then the motion sensor, whatever keeps the screen still; the
+        // button's choice only while the sensor doesn't know (0.5.1 put the button first)
+        assertEquals(0, ClipShape.effectiveDeg(rotateTo = 1, testDeg = -1, sensorDeg = 0))
+        assertEquals(270, ClipShape.effectiveDeg(rotateTo = 1, testDeg = -1, sensorDeg = -1))
         assertEquals(90, ClipShape.effectiveDeg(-1, 90, 0))
         assertEquals(180, ClipShape.effectiveDeg(-1, -1, 180))
-        // landscape by the button with the phone upright in the hand: a landscape clip
-        assertFalse(ClipShape.heldUpright(ClipShape.effectiveDeg(1, -1, 0), screenLandscape = true))
-        assertFalse(ClipShape.vertical(ClipShape.Mode.AUTO, ClipShape.effectiveDeg(3, -1, 0), true))
-        assertTrue(ClipShape.vertical(ClipShape.Mode.AUTO, ClipShape.effectiveDeg(0, -1, 90), false))
+        // lying flat (the sensor not known): landscape by the button gives a landscape clip
+        assertFalse(ClipShape.heldUpright(ClipShape.effectiveDeg(1, -1, -1), screenLandscape = true))
+        assertFalse(ClipShape.vertical(ClipShape.Mode.AUTO, ClipShape.effectiveDeg(3, -1, -1), true))
+        assertTrue(ClipShape.vertical(ClipShape.Mode.AUTO, ClipShape.effectiveDeg(0, -1, -1), false))
     }
 
     @Test

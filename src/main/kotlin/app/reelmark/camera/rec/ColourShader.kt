@@ -47,12 +47,20 @@ object ColourShader {
                 " return rmlog3(mix(hi, lo, step(c, vec3(0.04045)))); }\n")
         sb.append("float hlg(float c){ return c <= 0.5 ? c * c / 3.0 : (exp((c - 0.55991073) / 0.17883277) + 0.28466892) / 12.0; }\n")
         sb.append("vec3 fromHlg(vec3 c){ return rmlog3(vec3(hlg(c.r), hlg(c.g), hlg(c.b)) * ${f(ColourPlan.HLG_SCALE)}); }\n")
-        // HLG to Rec.709 SDR (#471): as Transfer.hlgTo709
+        // HLG to Rec.709 SDR (#471): as Transfer.hlgTo709, the highlights rolled off and the colours
+        // outside Rec.709 brought towards grey of the same luminance (1.2.2, #475)
         val m = app.reelmark.camera.colour.Transfer.BT2020_TO_709
+        val knee = app.reelmark.camera.colour.Transfer.KNEE
         sb.append("float oetf709(float x){ return x < 0.018 ? 4.5 * x : 1.099 * pow(x, 0.45) - 0.099; }\n")
+        sb.append("float shoulder(float y){ return y <= ${f(knee)} ? y : ${f(knee)} + ${f(1.0 - knee)} * (y - ${f(knee)}) / ((y - ${f(knee)}) + ${f(1.0 - knee)}); }\n")
+        sb.append("float gamutLim(float c, float y){ float d = c - y; return (c > 1.0 && d > 0.0) ? (1.0 - y) / d : ((c < 0.0 && d < 0.0) ? -y / d : 1.0); }\n")
+        sb.append("vec3 fitGamut(vec3 c){ float y = clamp(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);" +
+                " float t = min(1.0, min(gamutLim(c.r, y), min(gamutLim(c.g, y), gamutLim(c.b, y))));" +
+                " return clamp(vec3(y) + t * (c - vec3(y)), 0.0, 1.0); }\n")
         sb.append("vec3 hlgTo709(vec3 c){ vec3 l = vec3(hlg(c.r), hlg(c.g), hlg(c.b)) * ${f(ColourPlan.HLG_SCALE)};" +
-                " vec3 o = clamp(vec3(dot(vec3(${f(m[0])}, ${f(m[1])}, ${f(m[2])}), l), dot(vec3(${f(m[3])}, ${f(m[4])}, ${f(m[5])}), l)," +
-                " dot(vec3(${f(m[6])}, ${f(m[7])}, ${f(m[8])}), l)), 0.0, 1.0);" +
+                " vec3 o = vec3(dot(vec3(${f(m[0])}, ${f(m[1])}, ${f(m[2])}), l), dot(vec3(${f(m[3])}, ${f(m[4])}, ${f(m[5])}), l)," +
+                " dot(vec3(${f(m[6])}, ${f(m[7])}, ${f(m[8])}), l));" +
+                " float y = dot(o, vec3(0.2126, 0.7152, 0.0722)); if (y > 0.0) o *= shoulder(y) / y; o = fitGamut(o);" +
                 " return vec3(oetf709(o.r), oetf709(o.g), oetf709(o.b)); }\n")
         if (tex3d) {
             sb.append("vec3 node(vec3 i){ return TEX(uLut, (i + 0.5) / uN).rgb; }\n")

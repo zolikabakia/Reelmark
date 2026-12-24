@@ -82,11 +82,16 @@ object ClipShape {
      *  (0-3) stands for. */
     fun deviceDegFor(rotation: Int): Int = (360 - 90 * (rotation and 3)) % 360
 
-    /** How the phone counts as held for the clip (0.5.1): the rotate button's choice first
-     *  ([rotateTo] 0-3, -1 = follow the phone), then a test's ([testDeg]), then the motion sensor. */
+    /** How the phone counts as held for the clip (1.2.2, #488): a test's ([testDeg]) first, then the
+     *  motion sensor ([sensorDeg]), whatever keeps the screen still (the system's auto-rotate off or
+     *  the rotate button), so a take is upright as the phone is held and both give the same screen;
+     *  the rotate button's choice ([rotateTo] 0-3, -1 = follow the phone) only while the sensor
+     *  doesn't know (the phone lying flat since the screen opened). 0.5.1 put the button first: kept
+     *  upright with the phone sideways, the clip was vertical with the scene on its side. */
     fun effectiveDeg(rotateTo: Int, testDeg: Int, sensorDeg: Int): Int = when {
-        rotateTo in 0..3 -> deviceDegFor(rotateTo)
         testDeg >= 0 -> testDeg
+        sensorDeg >= 0 -> sensorDeg
+        rotateTo in 0..3 -> deviceDegFor(rotateTo)
         else -> sensorDeg
     }
 

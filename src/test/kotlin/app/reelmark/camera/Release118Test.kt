@@ -46,16 +46,19 @@ class Release118Test {
 
     @Test
     fun hlgToRec709KeepsWhiteAndGrey() {
+        // 1.2.2 (#475): reference white sits under SDR white with room for the highlights above it
+        // (1.1.8 put it at 1.0 and clipped everything brighter), and colours outside BT.709 go towards
+        // grey of the same luminance (Gamut.fit) instead of each channel being clipped
         val white = Transfer.hlgTo709(0.75, 0.75, 0.75)   // HLG reference white
-        for (c in white) assertEquals("reference white is SDR white", 1.0, c, 0.01)
+        for (c in white) assertEquals("reference white near 91 % of SDR", 0.91, c, 0.02)
         val grey = Transfer.hlgTo709(0.378, 0.378, 0.378)   // 18 % of reference white in HLG
-        for (c in grey) assertEquals("mid grey as Rec.709's", Transfer.rec709(0.18), c, 0.01)
+        for (c in grey) assertEquals("mid grey as Rec.709's (under the roll-off)", Transfer.rec709(0.18), c, 0.01)
         val red = Transfer.hlgTo709(0.75, 0.0, 0.0)
-        assertEquals(1.0, red[0], 0.01)
-        assertEquals("BT.2020 red is outside BT.709: clipped, not tinted", 0.0, red[1], 0.01)
-        // an orange: BT.2020's green row takes some of the red away (-0.1246 r + 1.1329 g)
+        assertTrue("BT.2020 red stays the reddest channel", red[0] > red[1] && red[0] > red[2])
+        for (c in red) assertTrue("inside 0..1", c in 0.0..1.0)
+        // an orange keeps its hue order after the primaries' change
         val orange = Transfer.hlgTo709(0.75, 0.5, 0.0)
-        assertEquals("the green after the primaries' change", 0.471, orange[1], 0.005)
+        assertTrue("red over green over blue", orange[0] > orange[1] && orange[1] > orange[2])
     }
 
     // ---- #470 the LUT in use isn't deleted during a take ----

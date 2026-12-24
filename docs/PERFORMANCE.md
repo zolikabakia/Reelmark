@@ -3,6 +3,22 @@
 Measured on the project's 4K AVD (local name in $REELMARK_AVD; Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
 RAM), debug build, back camera unless noted.
 
+## 1.2.2 (2026-12-24): the upright camera screen cleared (#492, #493) and the person's frame (#488)
+
+At 1080x2400 / 420 dpi, upright, preview layout fit, a 9:16 clip (`build/r35_perf.py`, after a cold boot;
+output in `build/r35_perf_after.txt`; no before run: the 1.2.0 figures below were taken sideways):
+
+| | after |
+|---|---|
+| cold start (am start -W TotalTime), median of 5 | 515 ms |
+| camera ready after onCreate, median of 5 | 498 ms |
+| idle camera screen, 10 s: janky frames / 90th percentile | 26.9 % / 18 ms |
+| a take, 10 s: janky frames / 90th percentile | 3.6 % / 18 ms |
+
+The upright screen now places two backing views and the same controls; the person's frame places each
+control with View.rotation, which costs nothing per frame. The idle screen's janky share is the
+emulator's (20-27 % in every run since 1.2.0, with the 90th percentile at 18 ms).
+
 ## 1.2.0 (2026-12-24): the camera screen held sideways redesigned (#479)
 
 At 1080x2400 / 420 dpi, the phone turned with tools/emu.py turn, preview layout fit (`build/r33_perf.py`,

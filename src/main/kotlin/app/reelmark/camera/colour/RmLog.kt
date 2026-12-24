@@ -175,18 +175,34 @@ object Transfer {
 
     /** HLG to Rec.709 SDR (1.1.8, #471), what an HLG take's proxy and stills get, as the GPU does it
      *  (ColourShader): scene light by the BT.2100 inverse OETF with reference white (75 % HLG) at
-     *  1.0, BT.2020 to BT.709 primaries, clipped to 0..1, then the BT.709 OETF. Pure; unit-tested. */
+     *  1.0, BT.2020 to BT.709 primaries, the highlights rolled off on the luminance ([shoulder]:
+     *  reference white near 91 % of the code, the HLG peak near 98 %, where 1.1.8 clipped everything
+     *  above reference white), colours outside Rec.709 brought towards grey of the same luminance
+     *  (Gamut.fit, not each channel clipped, which shifted their hue; 1.2.2, #475), then the BT.709
+     *  OETF. Pure; unit-tested. */
     fun hlgTo709(r: Double, g: Double, b: Double): DoubleArray {
         val s = ColourPlan.HLG_SCALE
         val lr = hlgToLinear(r) * s
         val lg = hlgToLinear(g) * s
         val lb = hlgToLinear(b) * s
         val m = BT2020_TO_709
-        return doubleArrayOf(
-                rec709((m[0] * lr + m[1] * lg + m[2] * lb).coerceIn(0.0, 1.0)),
-                rec709((m[3] * lr + m[4] * lg + m[5] * lb).coerceIn(0.0, 1.0)),
-                rec709((m[6] * lr + m[7] * lg + m[8] * lb).coerceIn(0.0, 1.0)))
+        val o = doubleArrayOf(m[0] * lr + m[1] * lg + m[2] * lb, m[3] * lr + m[4] * lg + m[5] * lb, m[6] * lr + m[7] * lg + m[8] * lb)
+        val y = Gamut.luma(o[0], o[1], o[2])
+        if (y > 0.0) {
+            val k = shoulder(y) / y
+            for (i in 0..2) o[i] *= k
+        }
+        Gamut.fit(o)
+        return doubleArrayOf(rec709(o[0]), rec709(o[1]), rec709(o[2]))
     }
+
+    /** Where the highlights' roll-off starts (linear light, reference white 1.0). */
+    const val KNEE = 0.65
+
+    /** The highlights' roll-off (1.2.2, #475): unchanged up to [KNEE], then bending smoothly (the
+     *  same slope at the knee) towards 1.0, which it never reaches: reference white (1.0) to 0.825,
+     *  the HLG peak (about 3.8) to about 0.965. Pure; unit-tested. */
+    fun shoulder(y: Double): Double = if (y <= KNEE) y else KNEE + (1.0 - KNEE) * (y - KNEE) / ((y - KNEE) + (1.0 - KNEE))
 
     /** Linear BT.2020 to BT.709 primaries (ITU-R BT.2087), rows. */
     val BT2020_TO_709 = doubleArrayOf(

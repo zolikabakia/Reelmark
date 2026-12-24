@@ -20,9 +20,9 @@ import java.util.List;
  *  Device: $EMU_SERIAL, else an attached emulator (emulator-5554 first; emulator-5562 is never
  *  used). A real phone is never chosen by itself, only named in $EMU_SERIAL: nothing is
  *  installed on a phone that happens to be plugged in. With no emulator running, the launcher
- *  starts the project's 4K AVD (its local name in $REELMARK_AVD; without it, the first AVD that
- *  `emulator -list-avds` prints) with a hidden window, so it never takes focus, and waits for its
- *  cameras.
+ *  starts the project's 4K AVD (its local name in $REELMARK_AVD; without it, the only AVD that
+ *  `emulator -list-avds` prints, and with several it refuses and says how to set the name, #466)
+ *  with a hidden window, so it never takes focus, and waits for its cameras.
  *
  *  The self-test is the app's own (SelfTest.kt): it opens the camera as a person would, steps
  *  through the lenses (move), records a short take (act) and reads the readouts back (hud), and

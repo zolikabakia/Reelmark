@@ -38,7 +38,10 @@ To test on your own phone from Linux, see [docs/PHONE-TESTING.md](docs/PHONE-TES
   column at the right with the record button under the thumb, the tools above and below it and the
   mode tabs as a slim icon strip at the edge; the timecode, readouts, histogram, meters and a
   storage chip in a column at the left (on a phone) or in strips above and below the picture (on a
-  tablet). Three preview layouts: full screen (the whole frame), between the bars (readouts above
+  tablet). Held upright (1.2.2) nothing lies on the picture either: a top bar with the storage chip,
+  the timecode and the round buttons, the readouts in a row, the tools and the record row below. With
+  the screen kept still (auto-rotate off, or the rotate button) the screen is laid out for the way the
+  phone is held, as if it had turned, and the clip follows the phone. Three preview layouts: full screen (the whole frame), between the bars (readouts above
   it, tools below), or filling the screen with what lies outside the recorded frame dimmed and the
   controls on dark backings over it; and a compact **retro** style of the same controls in
   monospaced lettering (1.1.0).

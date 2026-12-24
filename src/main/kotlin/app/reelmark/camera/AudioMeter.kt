@@ -171,6 +171,9 @@ internal class AudioMeter(
          *  ballistics get the sound's own length where it is known. Null: nothing to show. Pure;
          *  unit-tested. */
         fun takeReading(bal: Ballistics, levels: DoubleArray, pollMs: Double): Float? {
+            // the take's sound has stopped (1.2.2, #477): silence for the poll's length, so the meter
+            // falls to the floor rather than freezing on its last level
+            if (levels.size > 3 && levels[3] <= 0.0) return bal.next(0.0, 0.0, pollMs)
             val ms = if (levels.size > 2) levels[2] else pollMs
             if (levels.size > 2 && ms <= 0.0) return null
             return bal.next(levels[0], takeRms(levels[0], levels[1]), ms)

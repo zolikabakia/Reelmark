@@ -180,9 +180,13 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
     fun maxAmplitude(): Int = level.takePeak()
 
     /** The sound's peak and rms (0..1) since the last call (#431): the take's VU meter averages the
-     *  real level, as the idle meter does; and how much sound that was, in ms (1.1.8, #472: 0 for
-     *  a poll that came before any new sound, which the meter skips instead of reading silence). */
-    fun levels(): DoubleArray = level.take().let { doubleArrayOf(it[0], it[1], it[2] / maxOf(1, channels) * 1000.0 / RATE) }
+     *  real level, as the idle meter does; how much sound that was, in ms (1.1.8, #472: 0 for a poll
+     *  that came before any new sound, which the meter skips instead of reading silence); and whether
+     *  the sound is still on (1: yes, 0: the microphone stopped and the take goes on without it,
+     *  1.2.2, #477: the meter then falls instead of freezing on its last level). */
+    fun levels(): DoubleArray = level.take().let {
+        doubleArrayOf(it[0], it[1], it[2] / maxOf(1, channels) * 1000.0 / RATE, if (soundOn) 1.0 else 0.0)
+    }
 
     /** Ends the clip: the encoders finish, the file is closed. Throws if nothing was written. */
     fun stop() {

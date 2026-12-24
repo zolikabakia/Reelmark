@@ -9,6 +9,38 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.2.2 (2026-12-24)
+
+**One screen, however the screen is kept still** (`#488`, `#490`, `#491`). With the system's
+auto-rotate off, or with Reelmark's rotate button keeping the screen upright or sideways, the camera
+screen is now laid out for the way you hold the phone, as if the screen had turned with it: held
+sideways with the screen upright you get the sideways screen (the readouts in a column, one control
+column, a large picture), and held upright with the screen kept sideways you get the upright screen
+with its readouts at full size. The clip follows how you hold the phone in every case, so a take is
+never recorded with the scene on its side. The switch happens once, at the turn point, with no snap
+part way through the turn.
+
+- **Changed:** the rotate button no longer decides the clip's shape while the phone knows how it is
+  held (0.5.1 let "landscape" by the button make a landscape clip with the phone upright, which
+  recorded the scene on its side). It still decides while the phone lies flat.
+- Android's own round "rotate" button no longer appears over the Photo tab: with auto-rotate off,
+  Reelmark keeps the screen as the system does, and its own rotate button turns it (`#489`).
+
+**The upright screen, cleared like the sideways one** (`#492`, `#493`). Held upright, nothing lies on
+the picture any more in "Full screen" and "Between the bars": a top bar with the storage chip, the
+timecode and the round buttons, the readouts in a row on their own backing, the tools and the record
+row below the picture. In Photo the picture fills the room between them, with no empty band under the
+shutter. "Filling the screen" keeps the picture full and puts the rows over it on a dark backing.
+
+Also:
+
+- An HLG take's proxy and stills keep their highlights: they roll off smoothly instead of clipping
+  above reference white, and colours outside Rec.709 keep their luminance (`#475`).
+- Reset all settings checks again for a picture being taken when you confirm it (`#476`).
+- A WebM take's meter falls when its sound stops, and each take's meter starts from silence (`#477`).
+- Messages held sideways stay in the strip above the picture (one line, cut short) and clear of an
+  open panel in the left column (`#486`, `#487`).
+
 ## 1.2.1 (2026-12-24)
 
 **The level's horizon line points the right way** (`#482`). Tilting the phone counter-clockwise now

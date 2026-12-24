@@ -642,6 +642,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         tourTag = plainName(intent.getStringExtra("screen_tour"))
         // debug (1.2.1, #481): every panel opened in turn, a screenshot of each (panel_tour <tag>)
         if (BuildConfig.DEBUG) plainName(intent.getStringExtra("panel_tour"))?.let { t -> ui.postDelayed({ startPanelTour(t) }, 6000) }
+        // ...with a message shown over each open panel (1.2.2, #486, #487: where a message lies sideways)
+        if (BuildConfig.DEBUG) panelTourToast = intent.getStringExtra("panel_tour_toast")
         // timing benches at the test phone's picture sizes (0.5.2): hdr | heic | avif, logged
         intent.getStringExtra("bench")?.let { Bench.start(it) }
         // any launch: Media opened on a list (all, clips, photos), and the newest photo deleted (#302)
@@ -965,10 +967,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     }
 
     private fun applyOrientation() {
-        val l = landscape
-        // upright with a vertical picture, the readouts and tools lie over the picture; sideways they
-        // sit beside it on their own backing (1.2.0, #479)
-        val over = !l && frameVertical()
+        val l = layLand
+        // the readouts and tools sit outside the picture on their own backing, sideways (1.2.0, #479)
+        // and upright too (1.2.2, #492: their words vanished on a bright wall); in fill the backing is
+        // translucent
+        val over = false
         shapeShown = frameVertical()
         readouts.setOverlay(over)
         readoutsRight.setOverlay(false)
@@ -976,7 +979,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         histogram.setCard(!over)
         meters.setCard(!over)
         storage.setCard(!over)
-        storage.setChip(l)
+        storage.setChip(l || frameVertical())   // a chip in the upright top bar too (#492)
         tabs.setCompact(l)
         tools.setVertical(l)
         tools.setOverlay(over)
@@ -996,7 +999,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // the navigation bar stays (0.5.1): hidden, the first swipe from the edge only brings it
         // back, so the back gesture worked only at the second try; hiding it is a setting
         if (Prefs.bool(Prefs.HIDE_NAV)) c.hide(WindowInsets.Type.navigationBars()) else c.show(WindowInsets.Type.navigationBars())
-        if (landscape) c.hide(WindowInsets.Type.statusBars()) else c.show(WindowInsets.Type.statusBars())
+        // hidden laid out sideways, also when the controls are turned to the person (1.2.2, #490: it took
+        // the width of the picture)
+        if (layLand) c.hide(WindowInsets.Type.statusBars()) else c.show(WindowInsets.Type.statusBars())
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -1051,6 +1056,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
      *  ballistics as the idle meter (VU or Peak as chosen). */
     private fun startTakeMeter() {
         val run = ++takeMeterRun
+        takeDb = -90f   // a new take starts from silence, not the last take's level (1.2.2, #477)
         val vuChosen = Prefs.str(Prefs.METER).startsWith("vu")
         // VU needs the sound's rms: a WebM take gives it; MediaRecorder gives only its peak, so an
         // MP4 take's meter shows Peak (a peak taken as a sine's rms read 9-15 dB hot for speech, #431)
@@ -1101,33 +1107,26 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     // ---- labels and icons turned in place with the phone (1.1.2, #413) ----
 
     private var glyphTarget = 0f
-    private var glyphAnim: android.animation.ValueAnimator? = null
 
-    /** The screen stays upright (auto-rotate off) and the phone is held sideways: the camera
-     *  screen's icons, readouts, tab labels and toasts turn a quarter, animated, to read upright. */
+    /** The person's frame (1.2.2, #488, #490, #491): when the screen stays still (the system's
+     *  auto-rotate off, the rotate button, the lock) and the phone is held another way, the camera
+     *  screen is laid out for the way the person holds it and each control is turned onto the screen
+     *  as a whole (View.rotation, which turns its touches too), as if the screen had turned with the
+     *  phone; the picture stays as the camera sees it. It changes at once, at the motion sensor's turn
+     *  point (OrientationMath), together with the clip's shape. 1.1.2 (#413) turned the labels in
+     *  place over 260 ms and laid the screen out again when the animated turn passed 45 degrees (the
+     *  snap the person saw), and kept the screen's own layout with its readouts cramped. */
     internal fun updateGlyphTurn() {
         val target = if (tab == TAB_CAMERA) GlyphTurn.target(deviceOrientation, 90 * (display?.rotation ?: 0), screenFollows()) else 0f
         if (target == glyphTarget) return
         glyphTarget = target
-        val from = GlyphTurn.deg
-        val to = GlyphTurn.shortest(from, target)
-        glyphAnim?.cancel()
-        glyphAnim = android.animation.ValueAnimator.ofFloat(from, to).apply {
-            duration = 260
-            addUpdateListener {
-                GlyphTurn.deg = it.animatedValue as Float
-                turnGlyphsNow()
-            }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) {
-                    // kept between -180 and 180
-                    GlyphTurn.deg = GlyphTurn.shortest(0f, target)
-                    turnGlyphsNow()
-                }
-            })
-            start()
-        }
-        Log.i(TAG, "labels turned ${target.toInt()} degrees (phone at $deviceOrientation, screen at ${90 * (display?.rotation ?: 0)}) (#413)")
+        GlyphTurn.deg = 0f   // the controls turn whole: nothing turns in place
+        overlay.turnTarget = target
+        applyOrientation()
+        applySystemBars()
+        root.requestLayout()
+        invalidateAll(root)
+        Log.i(TAG, "layout (#488): controls turned ${target.toInt()} degrees from the screen (phone at $deviceOrientation, screen at ${90 * (display?.rotation ?: 0)}), laid out ${if (layLand) "sideways" else "upright"}, clip ${if (clipVertical()) "vertical" else "landscape"}")
     }
 
     /** Whether the screen turns with the phone by itself: auto-rotate on and nothing locked (the
@@ -1141,23 +1140,17 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }
     }
 
-    /** The toast's turned state last laid out (#434). */
-    private var toastQuarter = false
+    /** The camera screen is laid out sideways: as the person holds the phone (1.2.2), the screen's
+     *  own shape or, with the controls turned a quarter from it, the other one. */
+    private val layLand: Boolean get() = ControlRules.personLandscape(landscape, Math.round(glyphTarget))
 
-    private fun turnGlyphsNow() {
-        if (!::toast.isInitialized) return
-        toast.rotation = GlyphTurn.deg
-        // the short labels turn too (#418): the battery and the resolution badge, their text centred in
-        // their boxes so it turns in place (#434)
-        battery.rotation = GlyphTurn.deg
-        resBadge.rotation = GlyphTurn.deg
-        // a turned toast is measured against the screen's height and kept on it (#434)
-        val q = GlyphTurn.quarter(GlyphTurn.deg)
-        if (q != toastQuarter) {
-            toastQuarter = q
-            relayout()
+    /** The system's auto-rotate (or its kept rotation) changed while the screen is open (1.2.2, #489):
+     *  the orientation asked for again, and the controls' turn with it. */
+    private val rotationSetting = object : android.database.ContentObserver(ui) {
+        override fun onChange(selfChange: Boolean) {
+            SettingsScreen.applyOrientationLock(this@CineActivity)
+            updateGlyphTurn()
         }
-        invalidateAll(root)
     }
 
     private fun invalidateAll(v: View) {
@@ -1198,6 +1191,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         resumed = true
         recovery.reset()   // back to the app: a camera that gave up is tried afresh (#209)
         getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, ui)
+        for (k in arrayOf(android.provider.Settings.System.ACCELEROMETER_ROTATION, android.provider.Settings.System.USER_ROTATION))
+            contentResolver.registerContentObserver(android.provider.Settings.System.getUriFor(k), false, rotationSetting)
+        SettingsScreen.applyOrientationLock(this)   // auto-rotate may have changed while away (#489)
         if (orientation.canDetectOrientation())
             orientation.enable()
         publishPipelineSurface()   // this screen's surface, before the camera opens (#77)
@@ -1224,6 +1220,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         overlay.pause()   // no analysis copies in the background (#384)
         media?.pauseViewer()   // a clip in the viewer lets its decoder go (#408, #421)
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
+        contentResolver.unregisterContentObserver(rotationSetting)
         orientation.disable()
         ui.removeCallbacks(startLevelLater)
         stopLevel()
@@ -1616,7 +1613,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private fun anyMonitorToolOn() = ControlPanel.TOOL_KEYS.any { it != Prefs.LEVEL_ON && Prefs.bool(it) }
 
     /** The tools shown, by mode and orientation (#273). */
-    private fun toolOrder(): IntArray = toolOrderFor(photo.on, landscape)
+    private fun toolOrder(): IntArray = toolOrderFor(photo.on, layLand)
 
     internal fun autoExposure() = Prefs.bool(Prefs.SHUTTER_AUTO) && Prefs.bool(Prefs.ISO_AUTO)
 
@@ -1864,7 +1861,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         val camera = tab == TAB_CAMERA && !cleanUi
         val rec = isRecording
         // upright, the pause button takes the histogram's place during a take (0.5.1)
-        histogram.visibility = visibleIf(Prefs.bool(Prefs.SHOW_HISTOGRAM) && camera && !(rec && !landscape))
+        histogram.visibility = visibleIf(Prefs.bool(Prefs.SHOW_HISTOGRAM) && camera && !(rec && !layLand))
         // the Photo mode has no sound, timecode or recording time (#273); hidden controls leave the
         // timecode and the meters while recording (0.5.1)
         meters.visibility = visibleIf(Prefs.bool(Prefs.SHOW_METERS) && tab == TAB_CAMERA && (!cleanUi || rec) && !photo.on)
@@ -1875,7 +1872,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // sideways the backings stay with hidden controls: the timecode, meters and the show button
         // still lie on them, never bare over the picture (fill, #479)
         readoutsRight.visibility = View.GONE
-        resBadge.visibility = if (landscape && !cleanUi) View.VISIBLE else View.GONE
+        resBadge.visibility = if (layLand && !cleanUi) View.VISIBLE else View.GONE
         refreshShutter()
         battery.visibility = visibleIf(Prefs.bool(Prefs.SHOW_BATTERY) && !cleanUi)
         meters.setReference(if (Prefs.str(Prefs.METER).endsWith("20")) -20 else -18)
@@ -2061,7 +2058,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** Whether the phone is held upright now (the motion sensor, else the screen). */
     internal fun heldUpright() = ClipShape.heldUpright(effectiveOrientation(), landscape)
 
-    /** How the phone counts as held (0.5.1): the rotate button's choice, a test's, else the motion sensor. */
+    /** How the phone counts as held: a test's, else the motion sensor, else the rotate button's choice (1.2.2, #488). */
     internal fun effectiveOrientation() = ClipShape.effectiveDeg(Prefs.integer(Prefs.ROTATE_TO), testOrientation, deviceOrientation)
 
     /** Debug test hook (test_orientation): the phone taken to be held this way (90: sideways), so a
@@ -3610,6 +3607,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     /** Debug (1.2.1, #481): each readout's panel and each tool panel opened in turn, a screenshot
      *  of each saved as <tag>_NN_<name>.png in the app's files. */
+    /** Debug: the message the panel tour shows at each panel (null: none). */
+    private var panelTourToast: String? = null
+
     private fun startPanelTour(tag: String) {
         val steps = ArrayList<Pair<String, () -> Unit>>()
         for ((i, n) in listOf("lens", "fps", "shutter", "iris", "iso", "wb", "tint").withIndex())
@@ -3628,6 +3628,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             } catch (e: RuntimeException) {
                 Log.w(TAG, "panel tour step $name failed", e)
             }
+            panelTourToast?.let { msg -> ui.postDelayed({ showToast(msg) }, 300) }
             ui.postDelayed({ saveScreenshot("${tag}_%02d_$name.png".format(Locale.US, i + 1)) { ui.post { step(i + 1) } } }, 900)
         }
         Log.i(TAG, "panel tour '$tag': ${steps.size} panels")
@@ -3722,164 +3723,162 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         /** Left-handed (B13): sideways, everything is laid out mirrored, the controls on the left. */
         private var mirrorW = 0f
 
+        /** The turn the controls are placed with (1.2.2, the person's frame: -90, 0, 90 or 180), the
+         *  screen's size, and the width of the frame laid out in. */
+        private var turnNow = 0
+        private var scrW = 0f
+        private var scrH = 0f
+        private var perW = 0f
+
         private fun place(v: View, l0: Float, t: Float, r0: Float, b: Float, measure: Boolean) {
             val l = if (mirrorW > 0) mirrorW - r0 else l0
             val r = if (mirrorW > 0) mirrorW - l0 else r0
-            val pl = l.roundToInt()
-            val pt = t.roundToInt()
-            val pr = r.roundToInt()
-            val pb = b.roundToInt()
-            if (measure)
-                v.measure(MeasureSpec.makeMeasureSpec(maxOf(0, pr - pl), MeasureSpec.EXACTLY),
-                        MeasureSpec.makeMeasureSpec(maxOf(0, pb - pt), MeasureSpec.EXACTLY))
-            else
-                v.layout(pl, pt, pr, pb)
+            put(v, l, t, r, b, measure)
+        }
+
+        /** Lays [v] out at [l]..[r] x [t]..[b] of the person's frame (1.2.2): a control at its own size
+         *  there, turned onto the screen as a whole by the controls' turn; the picture is placed on the
+         *  screen unturned (the camera's picture turns with the phone by itself, and its own rotation is
+         *  Flip's). Unturned, as before. */
+        private fun put(v: View, l: Float, t: Float, r: Float, b: Float, measure: Boolean) {
+            val turned = v !== previewHost && turnNow != 0
+            val a = ControlRules.toScreen(l, t, turnNow, scrW, scrH)
+            val c = ControlRules.toScreen(r, b, turnNow, scrW, scrH)
+            val w = if (turned) r - l else abs(c[0] - a[0])
+            val h = if (turned) b - t else abs(c[1] - a[1])
+            val pl = ((a[0] + c[0]) / 2 - w / 2).roundToInt()
+            val pt = ((a[1] + c[1]) / 2 - h / 2).roundToInt()
+            val pw = maxOf(0, w.roundToInt())
+            val ph = maxOf(0, h.roundToInt())
+            if (measure) {
+                v.measure(MeasureSpec.makeMeasureSpec(pw, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(ph, MeasureSpec.EXACTLY))
+            } else {
+                v.layout(pl, pt, pl + pw, pt + ph)
+                if (v !== previewHost && v.rotation != turnNow.toFloat()) v.rotation = turnNow.toFloat()
+            }
+        }
+
+        /** How many lines a message may take where it is placed (1.2.2, #486): changed only when it
+         *  differs, as each change asks for a layout again. One line is a single-line text cut short at
+         *  its end with an ellipsis. */
+        private var toastLineMax = 0
+
+        private fun toastLines(n: Int) {
+            if (n == toastLineMax) return
+            toastLineMax = n
+            toast.isSingleLine = n == 1
+            if (n > 1) toast.maxLines = n
+            toast.ellipsize = android.text.TextUtils.TruncateAt.END
         }
 
         private fun placeWrap(v: View, cx0: Float, top: Float, measure: Boolean) {
             val cx = if (mirrorW > 0) mirrorW - cx0 else cx0
-            if (v === toast && GlyphTurn.quarter(GlyphTurn.deg)) {
-                placeTurnedToast(cx, top, measure)
-                return
-            }
             if (measure) {
-                v.measure(MeasureSpec.makeMeasureSpec(if (width > 0) width else 4000, MeasureSpec.AT_MOST),
+                if (v === toast) toastLines(6)
+                v.measure(MeasureSpec.makeMeasureSpec(if (perW > 0) perW.roundToInt() else 4000, MeasureSpec.AT_MOST),
                         MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
             } else {
                 val w = v.measuredWidth
                 val h = v.measuredHeight
-                v.layout((cx - w / 2f).roundToInt(), top.roundToInt(), (cx + w / 2f).roundToInt(), (top + h).roundToInt())
+                put(v, cx - w / 2f, top, cx + w / 2f, top + h, false)
             }
         }
 
-        /** The toast turned a quarter (#434): as wide as the screen is tall (its words then run down
-         *  the screen), its centre kept so all of it stays on the screen and off the status bar. */
-        /** A message centred at [cx0] from [top], at most [maxW] wide (its lines wrap): sideways in the
-         *  left column or the top strip (1.2.1, #485). Turned, as placeWrap. */
-        private fun placeWrapIn(v: View, cx0: Float, top: Float, maxW: Float, measure: Boolean) {
+        /** A message centred at [cx0] from [top], at most [maxW] wide (its lines wrap) and [lines] lines
+         *  (0: up to six): sideways in the left column or the top strip (1.2.1, #485; 1.2.2, #486). */
+        private fun placeWrapIn(v: View, cx0: Float, top: Float, maxW: Float, measure: Boolean, lines: Int = 0) {
             val cx = if (mirrorW > 0) mirrorW - cx0 else cx0
-            if (v === toast && GlyphTurn.quarter(GlyphTurn.deg)) {
-                placeTurnedToast(cx, top, measure)
-                return
-            }
             if (measure) {
+                if (v === toast) toastLines(if (lines > 0) lines else 6)
                 v.measure(MeasureSpec.makeMeasureSpec(maxOf(1, maxW.roundToInt()), MeasureSpec.AT_MOST),
                         MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
             } else {
                 val w = v.measuredWidth
                 val h = v.measuredHeight
-                v.layout((cx - w / 2f).roundToInt(), top.roundToInt(), (cx + w / 2f).roundToInt(), (top + h).roundToInt())
+                if (BuildConfig.DEBUG && v === toast && toast.visibility == View.VISIBLE)
+                    Log.i(TAG, "toast placed (#486): ${w}x$h at most ${maxW.roundToInt()} wide, $lines lines, single ${toast.isSingleLine}, '${toast.text}'")
+                put(v, cx - w / 2f, top, cx + w / 2f, top + h, false)
             }
         }
 
-        private fun placeTurnedToast(cx: Float, top: Float, measure: Boolean) {
-            val d = Theme.dp(1f)
-            val minY = barInsets.top + 8 * d
-            val maxY = height - barInsets.bottom - 8 * d
-            if (measure) {
-                val maxW = maxOf(Theme.dpi(120f), (maxY - minY - 16 * d).roundToInt())
-                toast.measure(MeasureSpec.makeMeasureSpec(maxW, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-                return
-            }
-            val w = toast.measuredWidth
-            val h = toast.measuredHeight
-            // turned, its width runs down the screen and its height across
-            val cy = ControlRules.clampCentre(top + h / 2f, w / 2f, minY, maxY)
-            val ccx = ControlRules.clampCentre(cx, h / 2f, barInsets.left + 8 * d, width - barInsets.right - 8 * d)
-            toast.layout((ccx - w / 2f).roundToInt(), (cy - h / 2f).roundToInt(), (ccx + w / 2f).roundToInt(), (cy + h / 2f).roundToInt())
-        }
-
-        /** Upright with a vertical clip (the real-phone run's highest finding): the 9:16 picture as
-         *  wide as the screen and as tall as fits above the tabs, showing the whole frame being
-         *  recorded, with the controls lying over it: timecode and readouts at the top; the panel,
-         *  tools and the record row at the bottom (below the picture where the screen leaves room). */
+        /** Upright with an upright picture (a 9:16 clip, a photo held upright; 1.2.2, #492, #493): as
+         *  sideways (#479), nothing lies on the picture in fit and bars. ControlRules.uprightLayout's top
+         *  bar (the storage chip, the timecode, the rotate and hide buttons) and the readouts above it on
+         *  a graphite backing, the tools and the record row below it, the picture the largest box
+         *  between them, centred; an open panel takes its room above the tools from the picture. Fill:
+         *  the picture takes the whole area and the rows lie over it on dark translucent backings. */
         private fun layoutUprightVertical(left: Float, top: Float, right: Float, contentBottom: Float, d: Float, m: Boolean) {
-            // the picture box by the preview layout (#300): over the whole frame (FIT), between the
-            // readouts and the tools (BARS), or filling the area with the surroundings dimmed (FILL)
             val layoutMode = ControlRules.PreviewLayout.of(Prefs.str(Prefs.PREVIEW_LAYOUT))
-            val barsMode = layoutMode == ControlRules.PreviewLayout.BARS
-            // between the bars nothing lies over the picture (#387): a third top row holds the storage
-            // card and the round buttons, and an open panel takes its room from the picture
-            val barTop = top + 46 * d + 54 * d + (if (barsMode) 52 * d else 0f)
-            val barBottom = contentBottom - 84 * d - 50 * d - (if (barsMode && panel.isOpen) 124 * d + 6 * d else 0f)
-            val box = ControlRules.previewBox(layoutMode, left, top, right, contentBottom, 1f / frameRatio(),
-                    barTop, barBottom, topAligned = true)
-            val pl = box[0]
-            val pt = box[1]
-            val pr = box[2]
-            val pb = box[3]
-            place(previewHost, pl, pt, pr, pb, m)
-            this@CineActivity.overlay.surroundRatio = if (layoutMode == ControlRules.PreviewLayout.FILL) 1f / frameRatio() else 0f
-            // between the bars (#300): the readouts above the picture and the tools and record row
-            // below it, across the whole width; otherwise they lie over the picture's own edges
-            val bars = layoutMode == ControlRules.PreviewLayout.BARS
-            val at = if (bars) top else pt
-            val al = if (bars) left else pl
-            val ar = if (bars) right else pr
-            val pvW = ar - al
-            val cx = (pl + pr) / 2
-            val tcH = 46 * d
-            val tcW = minOf(240 * d, pvW * 0.55f)
-            place(timecode, cx - tcW / 2, at + 2 * d, cx + tcW / 2, at + tcH, m)
+            val fill = layoutMode == ControlRules.PreviewLayout.FILL
+            val u = ControlRules.uprightLayout(layoutMode, left, top, right, contentBottom, 1f / frameRatio(), panel.isOpen, d)
+            val p = u.pic
+            place(previewHost, p[0], p[1], p[2], p[3], m)
+            this@CineActivity.overlay.surroundRatio = if (fill) 1f / frameRatio() else 0f
+            // the backings: graphite outside the picture, translucent where the rows lie over it (fill)
+            val backC = if (fill) 0xC0141312.toInt() else Theme.PANEL
+            infoBack.set(backC, 0f)
+            infoBack2.set(backC, 0f)
+            place(ctrlBack, 0f, 0f, 0f, 0f, m)
+            // the controls hidden: the backing behind the timecode's bar only, not the readouts' empty row
+            place(infoBack, left, u.top[1], right, if (cleanUi && !panel.isOpen) u.top[3] else u.read[3], m)
+            place(infoBack2, left, u.tools[1], right, u.row[3], m)
+            // the top bar: the storage chip (and the battery) at the left, the round buttons at the right,
+            // the timecode between them
             val bs = 40 * d
-            place(battery, al + 10 * d, at + 14 * d, al + 110 * d, at + 38 * d, m)
-            val readH = 54 * d
-            place(readouts, al + 4 * d, at + tcH, ar - 4 * d, at + tcH + readH, m)
-            place(readoutsRight, 0f, 0f, 0f, 0f, m)
-            val sw = minOf(200 * d, pvW * 0.42f)
-            val sh = 48 * d
-            val st = at + tcH + readH + 4 * d
-            place(storage, ar - sw - 6 * d, st, ar - 6 * d, st + sh, m)
+            val by = (u.top[1] + u.top[3]) / 2
+            place(hideBtn, right - 8 * d - bs, by - bs / 2, right - 8 * d, by + bs / 2, m)
+            place(rotateBtn, right - 16 * d - 2 * bs, by - bs / 2, right - 16 * d - bs, by + bs / 2, m)
+            val chipW = minOf(116 * d, (right - left) * 0.28f)
+            place(storage, left + 8 * d, by - 13 * d, left + 8 * d + chipW, by + 13 * d, m)
+            var tl = left + 16 * d + chipW
+            if (battery.visibility == View.VISIBLE) {
+                place(battery, tl, by - 11 * d, tl + 64 * d, by + 11 * d, m)
+                tl += 70 * d
+            } else place(battery, 0f, 0f, 0f, 0f, m)
+            place(timecode, tl, u.top[1] + 4 * d, right - 24 * d - 2 * bs, u.top[3] - 4 * d, m)
             place(resBadge, 0f, 0f, 0f, 0f, m)
-            // the record row: right below the picture where the screen leaves room, else over it
-            val rowH = 84 * d
-            val rowTop = if (bars) contentBottom - rowH else minOf(pb, contentBottom - rowH)
-            val sideW = pvW * 0.27f
-            place(histogram, al + 8 * d, rowTop + 10 * d, al + 8 * d + sideW, rowTop + rowH - 10 * d, m)
-            place(meters, ar - 8 * d - sideW, rowTop + 10 * d, ar - 8 * d, rowTop + rowH - 10 * d, m)
+            place(readouts, left + 4 * d, u.read[1], right - 4 * d, u.read[3], m)
+            place(readoutsRight, 0f, 0f, 0f, 0f, m)
+            place(tools, left + 8 * d, u.tools[1], right - 8 * d, u.tools[3], m)
+            val row = u.row
+            val rowH = row[3] - row[1]
+            val cx = (left + right) / 2
+            val sideW = (right - left) * 0.27f
+            place(histogram, left + 8 * d, row[1] + 10 * d, left + 8 * d + sideW, row[3] - 10 * d, m)
+            place(meters, right - 8 * d - sideW, row[1] + 10 * d, right - 8 * d, row[3] - 10 * d, m)
             val rb = 70 * d
-            place(record, cx - rb / 2, rowTop + (rowH - rb) / 2, cx + rb / 2, rowTop + (rowH + rb) / 2, m)
-            // 0.5.1: rotate and hide down the picture's right edge, under the storage card; between
-            // the bars in the storage card's row, at its left (#387); pause to the left of the record
-            // button (the histogram steps aside during a take)
-            if (barsMode) {
-                val by = st + (sh - bs) / 2
-                place(rotateBtn, al + 8 * d, by, al + 8 * d + bs, by + bs, m)
-                place(hideBtn, al + 16 * d + bs, by, al + 16 * d + 2 * bs, by + bs, m)
-            } else {
-                place(rotateBtn, ar - 8 * d - bs, st + sh + 10 * d, ar - 8 * d, st + sh + 10 * d + bs, m)
-                place(hideBtn, ar - 8 * d - bs, st + sh + 18 * d + bs, ar - 8 * d, st + sh + 18 * d + 2 * bs, m)
-            }
-            place(pauseBtn, cx - rb / 2 - 16 * d - bs, rowTop + (rowH - bs) / 2, cx - rb / 2 - 16 * d, rowTop + (rowH + bs) / 2, m)
-            val toolH = 50 * d
-            val toolTop = rowTop - toolH
-            place(tools, al + 8 * d, toolTop, ar - 8 * d, rowTop, m)
-            val panelH = 124 * d
-            // never wider than 560 dp: on a tablet a panel stays a panel (#414)
-            val pw2 = minOf(ar - al, 560 * d)
-            place(panel.view(), cx - pw2 / 2, toolTop - 6 * d - panelH, cx + pw2 / 2, toolTop - 6 * d, m)
-            // below the round buttons, never over them (0.5.1, the screen tour at 1080x2340); between
-            // the bars over the readouts for its moment, not over the picture (#387)
-            placeWrap(toast, cx, if (barsMode) at + tcH + 4 * d else st + sh + 26 * d + 2 * bs, m)
+            place(record, cx - rb / 2, row[1] + (rowH - rb) / 2, cx + rb / 2, row[1] + (rowH + rb) / 2, m)
+            place(pauseBtn, cx - rb / 2 - 16 * d - bs, row[1] + (rowH - bs) / 2, cx - rb / 2 - 16 * d, row[1] + (rowH + bs) / 2, m)
+            val pr = u.panel
+            place(panel.view(), pr[0], pr[1], pr[2], pr[3], m)
+            // over the readouts for its moment, never on the picture (#492)
+            placeWrap(toast, cx, u.read[1] + 4 * d, m)
         }
 
-        private fun layoutChildren(fw: Int, fh: Int, m: Boolean) {
-            mirrorW = if (landscape && Prefs.bool(Prefs.LEFT_HANDED)) fw.toFloat() else 0f
+        private fun layoutChildren(sw: Int, sh: Int, m: Boolean) {
+            // the person's frame (1.2.2): with the controls turned a quarter the screen is laid out for
+            // the other shape, and each view turned onto the screen as it is placed (put)
+            turnNow = Math.round(glyphTarget)
+            scrW = sw.toFloat()
+            scrH = sh.toFloat()
+            val quarter = turnNow % 180 != 0
+            val fw = if (quarter) sh else sw
+            val fh = if (quarter) sw else sh
+            perW = fw.toFloat()
+            val ins = ControlRules.personInsets(barInsets.left.toFloat(), barInsets.top.toFloat(), barInsets.right.toFloat(),
+                    barInsets.bottom.toFloat(), turnNow)
+            mirrorW = if (layLand && Prefs.bool(Prefs.LEFT_HANDED)) fw.toFloat() else 0f
             val d = Theme.dp(1f)
             val w = fw.toFloat()
             val h = fh.toFloat()
             // left-handed, the layout is worked out unmirrored and then flipped: the insets swap
             // sides, so the tabs and the rail never sit under a cutout or the navigation bar (#345)
-            val (insetL, insetR) = ControlRules.layoutInsets(barInsets.left, barInsets.right, mirrorW > 0)
+            val (insetL, insetR) = ControlRules.layoutInsets(ins[0].roundToInt(), ins[2].roundToInt(), mirrorW > 0)
             val left = insetL.toFloat()
-            val top = barInsets.top.toFloat()
+            val top = ins[1]
             val right = w - insetR
-            val bottom = h - barInsets.bottom
-            if (!landscape) {
-                // the side panels' backings are sideways only (#479)
-                place(infoBack, 0f, 0f, 0f, 0f, m)
-                place(infoBack2, 0f, 0f, 0f, 0f, m)
-                place(ctrlBack, 0f, 0f, 0f, 0f, m)
+            val bottom = h - ins[3]
+            if (!layLand) {
                 readouts.setColumns(0)
                 val tabH = 64 * d
                 // above the navigation bar, now that it stays shown (0.5.1): the gesture handle
@@ -3905,6 +3904,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                     onboarding?.let { place(it.view(), 0f, 0f, w, h, m) }
                     return
                 }
+                // the backings are for the column, the strips and the upright picture's rows (#479, #492)
+                place(infoBack, 0f, 0f, 0f, 0f, m)
+                place(infoBack2, 0f, 0f, 0f, 0f, m)
+                place(ctrlBack, 0f, 0f, 0f, 0f, m)
                 // clear of the round buttons at the row's right (and as far in at its left, so it
                 // stays centred): they covered its last digits (1.1.1, the #387 sheets at 1080x2340).
                 // Placed here, after the vertical clip's own layout has returned: placed before it
@@ -4018,8 +4021,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             infoBack.set(backC, 12f)
             infoBack2.set(backC, 12f)
             panel.setLandscape(true)   // a column, inside the left column (#481)
-            val toastAt = ControlRules.landscapeToast(land, rows[1], d)
-            placeWrapIn(toast, toastAt[0], toastAt[1], toastAt[2], m)   // in the column, not on the picture (#485)
+            // in the column, not on the picture (#485); over the timecode while a panel is open (#487)
+            val toastAt = ControlRules.landscapeToast(land, rows[1], d, panel.isOpen)
+            placeWrapIn(toast, toastAt[0], toastAt[1], toastAt[2], m, toastAt[3].toInt())
             if (cleanUi && !panel.isOpen) {
                 // the controls hidden: backings only behind what is left (the timecode; the meters
                 // and the show button), not a dark column over the picture (fill)
@@ -4068,8 +4072,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             infoBack.set(backC, 10f)
             infoBack2.set(backC, 10f)
             panel.setLandscape(false)   // a row with its ruler across, in the room under the picture (#481)
+            // in the top strip (#485), as many lines as it holds (#486)
             val toastAt = ControlRules.landscapeToast(land, a[3], d)
-            placeWrapIn(toast, toastAt[0], toastAt[1], toastAt[2], m)   // in the top strip (#485)
+            placeWrapIn(toast, toastAt[0], toastAt[1], toastAt[2], m, toastAt[3].toInt())
             place(infoBack, a[0], a[1] + 2 * d, a[2], a[3] - 2 * d, m)
             place(infoBack2, b[0], b[1] + 2 * d, b[2], b[3] - 2 * d, m)
             val wTop = a[2] - a[0]

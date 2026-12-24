@@ -11,7 +11,8 @@ Usage: python tools/emu.py <command> [args]
   swipe <x1> <y1> <x2> <y2> [ms]
   key <KEYCODE>            e.g. BACK, HOME, CAMERA, VOLUME_UP
   rot <0|1|2|3>            fixed rotation (0 portrait, 1 landscape left, 2 upside down, 3 landscape right)
-  turn [n]                 physically turn the virtual phone 90 degrees n times (emulator console)
+  turn [n] [keep]          physically turn the virtual phone 90 degrees n times (emulator console);
+                           auto-rotate is switched on unless 'keep' (1.2.2: to pose it with auto-rotate off)
   autorot <on|off>         enable / disable the accelerometer rotation
   start <pkg/activity>     am start -W (prints the launch times)
   stop <pkg>               am force-stop
@@ -152,7 +153,8 @@ def main(argv):
     elif c == "turn":
         # physically turn the virtual phone 90 degrees (sensors and the camera scene turn too);
         # auto-rotate must be on for the screen to follow
-        shell("settings put system accelerometer_rotation 1")
+        if "keep" not in a[1:]:
+            shell("settings put system accelerometer_rotation 1")
         for _ in range(int(a[0]) if a else 1):
             r = subprocess.run([ADB, "-s", SERIAL, "emu", "rotate"], capture_output=True)
             print(r.stdout.decode(errors="replace").strip())

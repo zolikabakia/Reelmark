@@ -318,13 +318,103 @@ object ControlRules {
     /** The share of a chip's width its words may take (room for rounding and the chip's edge). */
     const val FIT_ROOM = 0.92f
 
-    /** Where a message shows sideways (1.2.1, #485): centre x, top and widest width; in the left
-     *  column under the timecode, or in the strip above the picture; never on the picture (fit,
-     *  bars). Pure; unit-tested. */
-    fun landscapeToast(land: Landscape, tcBottom: Float, d: Float): FloatArray {
+    /** A message's line height and its top and bottom padding together (the toast: 14 sp words,
+     *  8 dp above and below). */
+    const val TOAST_LINE_DP = 20f
+    const val TOAST_PAD_DP = 16f
+
+    /** How many lines of a message fit from [top] to [bottom], at least one (it is then cut short). */
+    fun toastLines(top: Float, bottom: Float, d: Float): Int =
+        maxOf(1, ((bottom - top - TOAST_PAD_DP * d) / (TOAST_LINE_DP * d)).toInt())
+
+    /** Where a message shows sideways (1.2.1, #485): centre x, top, widest width and how many lines it
+     *  may take; never on the picture (fit, bars). In the left column under the timecode, or over the
+     *  timecode while a panel is open (1.2.2, #487: it lay over the panel's top chips); in the strip
+     *  above the picture as many lines as the strip holds (1.2.2, #486: a second line ran onto the
+     *  picture). Pure; unit-tested. */
+    fun landscapeToast(land: Landscape, tcBottom: Float, d: Float, panelOpen: Boolean = false): FloatArray {
         val i = land.info
-        return if (land.side) floatArrayOf((i[0] + i[2]) / 2, tcBottom + 8 * d, i[2] - i[0] - 16 * d)
-        else floatArrayOf((i[0] + i[2]) / 2, i[1] + 4 * d, (i[2] - i[0]) * 0.6f)
+        val cx = (i[0] + i[2]) / 2
+        return if (land.side) {
+            if (panelOpen) {
+                val top = i[1] + 4 * d
+                floatArrayOf(cx, top, i[2] - i[0] - 16 * d, toastLines(top, tcBottom + 4 * d, d).toFloat())
+            } else floatArrayOf(cx, tcBottom + 8 * d, i[2] - i[0] - 16 * d, 3f)
+        } else {
+            val top = i[1] + 4 * d
+            floatArrayOf(cx, top, (i[2] - i[0]) * 0.6f, toastLines(top, i[3] - 2 * d, d).toFloat())
+        }
+    }
+
+    // ---- the person's frame (1.2.2, #488, #490, #491) ----
+
+    /** The camera screen is laid out sideways: the screen's own shape, or the other one when the
+     *  controls are turned a quarter ([turn] -90, 0, 90 or 180 degrees, clockwise) to the way the
+     *  person holds the phone while the screen stays still. Pure; unit-tested. */
+    fun personLandscape(screenLandscape: Boolean, turn: Int): Boolean = screenLandscape != (turn % 180 != 0)
+
+    /** The screen's insets (left, top, right, bottom) as the person sees them with the controls
+     *  turned by [turn]: turned 90 (their top at the screen's right) the screen's top inset is their
+     *  left one. Pure; unit-tested. */
+    fun personInsets(l: Float, t: Float, r: Float, b: Float, turn: Int): FloatArray = when (((turn % 360) + 360) % 360) {
+        90 -> floatArrayOf(t, r, b, l)
+        180 -> floatArrayOf(r, b, l, t)
+        270 -> floatArrayOf(b, l, t, r)
+        else -> floatArrayOf(l, t, r, b)
+    }
+
+    /** Where a point ([x], [y]) of the person's frame lies on the [scrW] x [scrH] screen, the frame
+     *  turned [turn] degrees clockwise (as View.rotation turns a view). Pure; unit-tested. */
+    fun toScreen(x: Float, y: Float, turn: Int, scrW: Float, scrH: Float): FloatArray = when (((turn % 360) + 360) % 360) {
+        90 -> floatArrayOf(scrW - y, x)
+        180 -> floatArrayOf(scrW - x, scrH - y)
+        270 -> floatArrayOf(y, scrH - x)
+        else -> floatArrayOf(x, y)
+    }
+
+    // ---- the upright camera screen (1.2.2, #492, #493) ----
+
+    /** The upright screen's rows, top to bottom, and the picture; each [l, t, r, b]. */
+    class Upright(val top: FloatArray, val read: FloatArray, val pic: FloatArray, val panel: FloatArray,
+                  val tools: FloatArray, val row: FloatArray)
+
+    const val UP_TOP_DP = 48f      // the timecode, the storage chip and the round buttons
+    const val UP_READ_DP = 54f     // the readouts, one row
+    const val UP_TOOLS_DP = 50f
+    const val UP_ROW_DP = 84f      // the histogram, the record button and the meters
+    const val UP_PANEL_DP = 124f
+    const val UP_GAP_DP = 6f
+
+    /** The upright camera screen with an upright picture (a 9:16 clip, a photo held upright), in
+     *  [l]..[r] x [t]..[b] (above the tabs): like the screen held sideways (#479), nothing lies on
+     *  the picture in fit and bars: a top bar (the timecode, the storage chip, the rotate and hide
+     *  buttons) and the readouts above it, the tools and the record row below it, the picture the
+     *  largest box of its shape ([ratio], width over height) between them, centred, so what is left
+     *  is shared out above and below it rather than left as one band (#493). An open panel takes its
+     *  room above the tools from the picture, never lying on it. Fill: the picture takes the whole
+     *  area and the rows lie over it on dark backings, the panel too. Pure; unit-tested. */
+    fun uprightLayout(layout: PreviewLayout, l: Float, t: Float, r: Float, b: Float, ratio: Float, panelOpen: Boolean, d: Float): Upright {
+        val g = UP_GAP_DP * d
+        val top = floatArrayOf(l, t, r, t + UP_TOP_DP * d)
+        val read = floatArrayOf(l, top[3], r, top[3] + UP_READ_DP * d)
+        val row = floatArrayOf(l, b - UP_ROW_DP * d, r, b)
+        val tools = floatArrayOf(l, row[1] - UP_TOOLS_DP * d, r, row[1])
+        val pw = minOf(r - l, 560 * d)   // a panel, not a stretch, on a tablet (#414)
+        val cx = (l + r) / 2
+        val panel = floatArrayOf(cx - pw / 2, tools[1] - g - UP_PANEL_DP * d, cx + pw / 2, tools[1] - g)
+        val pic = if (layout == PreviewLayout.FILL) floatArrayOf(l, t, r, b) else {
+            val pt = read[3] + g
+            val pb = maxOf(pt + 1f, (if (panelOpen) panel[1] else tools[1]) - g)
+            var w = r - l
+            var h = w / ratio
+            if (h > pb - pt) {
+                h = pb - pt
+                w = h * ratio
+            }
+            val y = pt + (pb - pt - h) / 2
+            floatArrayOf(cx - w / 2, y, cx + w / 2, y + h)
+        }
+        return Upright(top, read, pic, panel, tools, row)
     }
 
     /** The left column's rows (1.2.0, #479), top to bottom in [top]..[bottom]: the timecode (with the

@@ -106,3 +106,5 @@ Cycle 18 (2026-12-24), on 1.1.5: four reviews added #454-#460 (2 Medium: the exp
 Validation of 1.1.6 (2026-12-24): 12 fixes verified; #454 holds only in part (re-fix #461); #462-#464 filed for cycle 19; #455 waits for the next CI release.
 
 Validation of 1.1.7 (2026-12-24): #461 verified, completing #454; #455 verified by CI publishing 1.1.5 and 1.1.6. Cycle 19 starts.
+
+Cycle 19 (2026-12-24), on 1.1.7: four reviews (including older areas: LUT import, DNG, fusion, 4 GB takes, proxies, EGL, JPEG XL) added #465-#472 (4 Medium: phone-test lacks the 1.1.x checks, the photo shutter dead after the camera closes mid-capture, deleting the LUT in use mid-take, HLG proxies and stills labelled SDR; 4 Low). #467 fixed by Claude. The fix round takes #462-#466 and #468-#472.

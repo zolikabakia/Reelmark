@@ -11,10 +11,10 @@ themselves; a separate review or the person checks the proof and moves it.
 
 | | Count |
 |---|---|
-| Open | 5 |
+| Open | 12 |
 | Fixed in part | 2 |
-| Fixed, not yet verified by a separate check | 62 |
-| Total here | 69 |
+| Fixed, not yet verified by a separate check | 63 |
+| Total here | 77 |
 
 Review cycle 1 (2026-12-22, four medium-depth reviews of Reelmark's own code, its engine changes, tools and build; see [REVIEW.md](REVIEW.md)) added #27-#74: 4 High, 19 Medium, 25 Low.
 
@@ -197,6 +197,8 @@ Review cycle 19 (1.1.7 validation) (2026-12-24) verified 2 fixes (moved to FIXED
 
 Review cycle 19 (1.1.7 validation) (2026-12-24) verified 1 fixes (moved to FIXED.md), found 0 fixed only in part, and added #465-#464: 0 High, 0 Medium, 0 Low.
 
+Review cycle 19 (2026-12-24) verified 0 fixes (moved to FIXED.md), found 0 fixed only in part, and added #465-#472: 0 High, 4 Medium, 4 Low.
+
 ## Work list
 
 | # | Area | Finding | Status |
@@ -270,6 +272,14 @@ Review cycle 19 (1.1.7 validation) (2026-12-24) verified 1 fixes (moved to FIXED
 | 462 | Layout | On very short screens the upright fallback makes the picture bigger and the panel covers the tools again (Low). Found 2026-12-24, review cycle 19 (1.1.6 validation). | Open |
 | 463 | Audio | A WebM take's meter could stay on Peak if its VU probe runs before recording is set (Low). Found 2026-12-24, review cycle 19 (1.1.6 validation). | Open |
 | 464 | Audio | The WebM peak is scaled by 32767 while the rms and the idle meter use 32768 (Low). Found 2026-12-24, review cycle 19 (1.1.6 validation). | Open |
+| 465 | Tools | phone-test.sh checks none of the 1.1.x features (viewer, meter during a take, turning labels) (Medium). Found 2026-12-24, review cycle 19. | Open |
+| 466 | Tools | The emulator's AVD comes from $REELMARK_AVD, which nothing documents how to set, and the launcher guesses otherwise (Low). Found 2026-12-24, review cycle 19. | Open |
+| 467 | Release | CHANGELOG has a 1.1.3 section that was never published, and 1.1.4's release notes don't carry its changes (Low). Found 2026-12-24, review cycle 19. | Fixed 2026-12-24 (by Claude): CHANGELOG notes under 1.1.3 that it shipped in 1.1.4, and the v1.1.4 release notes now include 1.1.3's changes. To verify: gh release view v1.1.4 lists #415-#418. |
+| 468 | Speed | Focus-assist/false-colour analysis and the level sensor keep running behind Media and Settings (Low). Found 2026-12-24, review cycle 19. | Open |
+| 469 | Photo | The photo shutter stays dead after the camera closes during a capture (Medium). Found 2026-12-24, review cycle 19. | Open |
+| 470 | Colour | Deleting the LUT in use during a take changes the recorded look mid-clip (Medium). Found 2026-12-24, review cycle 19. | Open |
+| 471 | Recording | An HLG take's proxy and stills get HLG pixels labelled as SDR (Medium). Found 2026-12-24, review cycle 19. | Open |
+| 472 | Audio | A WebM take's meter treats a poll with no new samples as silence (Low). Found 2026-12-24, review cycle 19. | Open |
 
 ## Reference folder
 
@@ -810,3 +820,76 @@ Run 3 tested 0.5.0 on the test phone (docs/phone-runs/2026-12-23-phone-run3, git
 
 ## Review cycle 19 (1.1.7 validation) findings in full
 
+## Review cycle 19 findings in full
+
+### - [ ] 465. phone-test.sh checks none of the 1.1.x features (viewer, meter during a take, turning labels) (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 19
+
+`tools/phone-test.sh; CineActivity.startTour`: No step opens the viewer (the media_view hook exists), nothing checks the take meter (no clap step, no check of the 'meter during the take' poll log or the WebM read lag), and the labels never turn because the tour forces the screen rotation. #410 and the person's meter report can't be confirmed by a phone run.
+
+**Fix:** A 1.1.x section: media_view clip/webm/photo/pair with screenshots; a by-hand clap during an MP4 and a VP9 take plus checks.txt lines from the poll and read-lag logs (longest poll <= 50 ms); one screenshot with rotation locked and the phone held sideways (by hand) or a debug hook faking the label turn. **Test:** grep for media_view, the meter log and clap in phone-test.sh; a dry run lists the new checks.
+
+### - [ ] 466. The emulator's AVD comes from $REELMARK_AVD, which nothing documents how to set, and the launcher guesses otherwise (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 19
+
+`launcher/ReelmarkLauncher.java pickAvd; CLAUDE.md; docs/EMULATOR.md; BUILDING.md`: With REELMARK_AVD unset the documented commands lose the AVD name, and the launcher takes the first AVD -list-avds prints, which only works by alphabetical luck; an AVD sorting earlier would start without the 4K screen and lens overlay.
+
+**Fix:** When REELMARK_AVD is unset and more than one AVD exists, refuse with a message saying how to set it; docs say how to set it once. **Test:** Unit test of pickAvd(null, two AVDs) gives none with a message.
+
+### - [x] 467. CHANGELOG has a 1.1.3 section that was never published, and 1.1.4's release notes don't carry its changes (Low)
+
+- **Status:** Fixed 2026-12-24 (by Claude)
+- **Found:** 2026-12-24, review cycle 19
+
+`CHANGELOG.md ## 1.1.3; Releases page`: v1.1.3 failed to publish (#455); the Releases page jumps from 1.1.2 to 1.1.4 and 1.1.4's notes list only its own changes, so #415-#418 never appear there.
+
+**Fix:** Note under 1.1.3 that it shipped in 1.1.4, and add its changes to the v1.1.4 release notes. **Test:** gh release view v1.1.4 includes the 1.1.3 changes.
+
+### - [ ] 468. Focus-assist/false-colour analysis and the level sensor keep running behind Media and Settings (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 19
+
+`ui/OverlayDrawer.kt:448-509; CineActivity.kt:1462, 3148-3157`: showTab only hides the picture box: rm-analysis keeps copying the hidden (stale) TextureView and running PeakFilter ~8 times a second, and the gravity sensor keeps sending 120 events a second to the UI thread while the person browses.
+
+**Fix:** In showTab pause the overlay analysis and stop the level off the camera tab; restart on return (a pure AnalysisRules.runs(toolOn, cameraTab, resumed)). **Test:** Emulator: tools peak, open Media 15 s: no new 'analysis ... average over 50 copies' line and no active gravity listener in dumpsys sensorservice.
+
+### - [ ] 469. The photo shutter stays dead after the camera closes during a capture (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 19
+
+`PhotoMode.kt:139, 181-194, 343-345; CineAppInterface.kt (no cameraClosed override); SettingsScreen.kt:681, 914-920`: Closing the camera mid-capture (Power/Home/screen timeout during a 30 s exposure, burst or bracket, or a preset/Reset/photo format change in Settings) calls neither completion nor error, so PhotoMode stays CAPTURING: the shutter does nothing, Video says 'Still saving', the chips stay grey, until the app is killed.
+
+**Fix:** Override cameraClosed() to call photo.onCameraClosed() (CAPTURING -> IDLE, stop an interval run, tell the person, refresh the shutter) via a pure stateAfterClose; refuse preset load, Reset and photo format/shape changes while capturing. **Test:** Unit: stateAfterClose(CAPTURING, true) == IDLE; emulator: burst of 30, HOME after 300 ms, return, the next press saves.
+
+### - [ ] 470. Deleting the LUT in use during a take changes the recorded look mid-clip (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 19
+
+`SettingsScreen.kt:760-781; rec/FramePipeline.kt:358-366`: Manage LUTs -> Delete isn't guarded while recording: it switches Prefs.LUT to RM 709 and reloads the pipeline LUT at once, so the rest of the take is graded differently while its notes name the deleted LUT.
+
+**Fix:** Refuse deleting the LUT in use while recording, or delete the file and defer the switch until the take stops. **Test:** Emulator: import a .cube, record with look recorded, delete it via a debug hook: Prefs.LUT and the uploaded LUT stay until the stop.
+
+### - [ ] 471. An HLG take's proxy and stills get HLG pixels labelled as SDR (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 19
+
+`rec/ClipRecorder.kt:812, 827; ColourController.refresh; Stills.kt:91; rec/StillWriter.kt:128-130`: On a phone whose GPU takes the HLG tag, an HLG take goes through the pipeline: the main clip is tagged HLG, but the proxy target is always tagged BT.709 SDR and stills are written as sRGB/BT.601 from the same HLG picture, so proxies and stills look flat and desaturated.
+
+**Fix:** Convert HLG to Rec.709 SDR in the shader for the proxy target and the stills while the session is HLG10 (or tag the proxy HLG); a pure TakeKind.derivedConvert used by both. **Test:** Unit test of derivedConvert(HDR_HLG, HLG10) == FROM_HLG_TO_709; phone: ffprobe the proxy, a still's mid-grey matches the SDR preview.
+
+### - [ ] 472. A WebM take's meter treats a poll with no new samples as silence (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 19
+
+`rec/WebmWriter.kt:184; CineActivity.startTakeMeter`: levels() drops the sample count, so empty 40 ms polls feed peak 0 / rms 0: VU reads low and pumps (up to ~6 dB) and Peak dips and jumps.
+
+**Fix:** Return the count; skip empty readings and give the ballistics the reading's real length (n / channels / 48000). **Test:** Unit test through the take-meter adapter: alternating full and empty readings of a steady sine read within 0.5 dB of all-full.

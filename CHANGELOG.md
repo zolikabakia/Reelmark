@@ -96,6 +96,8 @@ Known limits: as for 1.1.0 below.
 
 ## 1.1.3 (2026-12-24)
 
+Not published on its own: its release failed (`#455`). Its changes ship in 1.1.4, whose release notes include them.
+
 Re-fixes of three 1.1.2 changes that a separate check found to hold only in part:
 
 - **The viewer works with TalkBack** (`#415`): every control is read and can be used (close, Open in…,

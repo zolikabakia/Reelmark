@@ -4934,19 +4934,23 @@ public class CameraController2 extends CameraController {
      *  of the full view always). Similarly for the rect field in CameraController.Face.
      */
     private Rect getViewableRect() {
-        if( previewBuilder != null ) {
-            Rect crop_rect = previewBuilder.get(CaptureRequest.SCALER_CROP_REGION);
-            if( crop_rect != null ) {
-                return crop_rect;
-            }
+        // Reelmark (#99, #447): with lens distortion correction OFF, Camera2's region coordinates
+        // (focus, metering, faces) follow the pre-correction active array, not the corrected one.
+        // The request's crop region is used only when the engine itself set it (its zoom before
+        // Android 11): a crop region a phone's request template carries (often the whole active
+        // array) is ignored then, which had kept the pre-correction branch from ever running.
+        Rect crop_rect = previewBuilder != null ? previewBuilder.get(CaptureRequest.SCALER_CROP_REGION) : null;
+        boolean correction_off = distortion_correction_mode == CaptureRequest.DISTORTION_CORRECTION_MODE_OFF;
+        Rect pre_rect = correction_off ? characteristics.get(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE) : null;
+        int source = viewableRectSource(camera_settings.scalar_crop_region != null, crop_rect != null, correction_off, pre_rect != null);
+        if( source != last_viewable_source ) {
+            // which branch runs, once per change (the rect is asked for with every face frame)
+            last_viewable_source = source;
+            Log.i(TAG, "viewable rect: " + VIEWABLE_SOURCE_NAMES[source] + " (Reelmark #447)");
         }
-        // Reelmark (#99): with lens distortion correction OFF, Camera2's region coordinates (focus,
-        // metering, faces) follow the pre-correction active array, not the corrected one
-        Rect sensor_rect = null;
-        if( distortion_correction_mode == CaptureRequest.DISTORTION_CORRECTION_MODE_OFF )
-            sensor_rect = characteristics.get(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE);
-        if( sensor_rect == null )
-            sensor_rect = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+        if( source == VIEWABLE_APP_CROP || source == VIEWABLE_REQUEST_CROP )
+            return crop_rect;
+        Rect sensor_rect = source == VIEWABLE_PRE_CORRECTION ? pre_rect : characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
         sensor_rect = new Rect(sensor_rect);
         sensor_rect.right -= sensor_rect.left;
         sensor_rect.left = 0;
@@ -4955,6 +4959,31 @@ public class CameraController2 extends CameraController {
         return sensor_rect;
     }
     
+    // Reelmark (#447): where getViewableRect() takes its frame from
+    public static final int VIEWABLE_APP_CROP = 0;          // the engine's own zoom crop (before Android 11)
+    public static final int VIEWABLE_REQUEST_CROP = 1;      // the request's crop region (lens correction on)
+    public static final int VIEWABLE_PRE_CORRECTION = 2;    // the pre-correction active array (lens correction off)
+    public static final int VIEWABLE_ACTIVE = 3;            // the active array
+    private static final String [] VIEWABLE_SOURCE_NAMES = {"the engine's zoom crop", "the request's crop region",
+            "the pre-correction active array (lens correction off)", "the active array"};
+    private int last_viewable_source = -1;
+
+    /** Reelmark (#447): which frame focus, metering and face regions are mapped in. [appCrop]: the
+     *  engine set a zoom crop itself; [requestCrop]: the request carries a crop region (the engine's
+     *  or the template's); [correctionOff]: lens distortion correction is off; [hasPreCorrection]:
+     *  the lens gives its pre-correction active array. With correction off only the engine's own
+     *  crop beats the pre-correction array: a template's crop region is ignored. Pure; unit-tested
+     *  (Release115Test). */
+    public static int viewableRectSource(boolean appCrop, boolean requestCrop, boolean correctionOff, boolean hasPreCorrection) {
+        if( appCrop && requestCrop )
+            return VIEWABLE_APP_CROP;
+        if( correctionOff )
+            return hasPreCorrection ? VIEWABLE_PRE_CORRECTION : VIEWABLE_ACTIVE;
+        if( requestCrop )
+            return VIEWABLE_REQUEST_CROP;
+        return VIEWABLE_ACTIVE;
+    }
+
     private Rect convertRectToCamera2(Rect crop_rect, Rect rect) {
         // CameraController.Area is always [-1000, -1000] to [1000, 1000] for the viewable region
         // but for CameraController2, we must convert to be relative to the crop region

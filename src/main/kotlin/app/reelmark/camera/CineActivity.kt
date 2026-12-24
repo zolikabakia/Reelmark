@@ -36,6 +36,7 @@ import android.widget.TextView
 import android.os.Build
 import app.reelmark.camera.colour.ColourPlan
 import app.reelmark.camera.colour.LutLibrary
+import app.reelmark.camera.rec.TestPictures
 import app.reelmark.camera.rec.ClipRecorder
 import app.reelmark.camera.rec.Formats
 import app.reelmark.camera.rec.FramePipeline
@@ -662,6 +663,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // any launch (the desktop launcher's checks): the first-run screen counts as seen, so a
         // fresh install with its permissions granted (adb install -g) goes straight to the camera
         if (intent.getBooleanExtra("skip_onboarding", false) && hasCameraPermission()) Prefs.put(Prefs.ONBOARDED, true)
+        // any launch (debug): pictures decoded at more than 8 bits for the viewer (1.1.5, #446): the
+        // files pushed into the app's testpics folder published, and a 10-bit AVIF that wide written
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("test_pictures", false)) {
+            val px = intent.getIntExtra("test_avif10_px", 0)
+            Thread({ TestPictures.make(applicationContext, px) }, "rm-testpics").start()
+        }
         // any launch (debug): the battery label on or off (Settings > Monitoring), for the #434 shots
         if (BuildConfig.DEBUG && intent.hasExtra("show_battery")) Prefs.put(Prefs.SHOW_BATTERY, intent.getBooleanExtra("show_battery", false))
         // any launch (debug): a message shown again every 2 s for 12 s from 3 s on, for screenshots

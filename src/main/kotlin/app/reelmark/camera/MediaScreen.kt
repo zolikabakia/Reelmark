@@ -179,6 +179,9 @@ internal class MediaScreen(private val a: CineActivity) {
             val byNew = all.sortedByDescending { it.added }
             val c = when (kind) {
                 "photo" -> byNew.firstOrNull { it.photo }
+                // the newest photo whose name holds the text after 'photo:' (the #446 pictures)
+                in Regex("photo:.+").let { r -> if (r.matches(kind)) listOf(kind) else emptyList() } ->
+                    byNew.firstOrNull { it.photo && it.name.contains(kind.removePrefix("photo:"), true) }
                 "pair" -> byNew.firstOrNull { it.photo && it.uris.size > 1 }
                 "webm" -> byNew.firstOrNull { !it.photo && it.name.endsWith(".webm", true) }
                 "proxy" -> byNew.firstOrNull { !it.photo && proxiesOf(a.contentResolver, it.name).isNotEmpty() }

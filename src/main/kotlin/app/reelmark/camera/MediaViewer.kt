@@ -420,12 +420,16 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
         root.invalidate()
         IO.execute {
             val bmp: Bitmap? = try {
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(a.contentResolver, uri)) { d, info, _ ->
-                    // within a pixel budget, in 8-bit sRGB: an HDR picture would decode as 16-bit (#420)
-                    d.setTargetSampleSize(ViewerRules.sampleSize(info.size.width, info.size.height, limit, MAX_PIXELS))
+                val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(a.contentResolver, uri)) { d, info, _ ->
+                    // within a byte budget (#420, #446): sRGB picks a colour space, not 8-bit output,
+                    // so a 16-bit PNG or 10-bit HEIF still comes out as RGBA_F16, 8 bytes a pixel
+                    val budget = ViewerRules.maxDecodePixels(info.mimeType)
+                    d.setTargetSampleSize(ViewerRules.sampleSize(info.size.width, info.size.height, limit, budget))
                     d.setTargetColorSpace(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
                     d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    Log.i(TAG, "viewer: decoding ${info.mimeType} ${info.size.width}x${info.size.height} within $budget pixels (#446)")
                 }
+                drawableOrNull(decoded)
             } catch (e: Throwable) {
                 // OutOfMemoryError included: a picture too big shows a note, never ends the app (#420)
                 Log.w(TAG, "viewer: the picture can't be shown: $e")
@@ -446,6 +450,26 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
                 root.invalidate()
             }
         }
+    }
+
+    /** [b] as it can be drawn (#446): its byte count checked before the canvas sees it (a bitmap
+     *  over 100 MB throws on the UI thread, outside any catch); a too-big one is turned to 8 bits a
+     *  channel if it is wider, then scaled down; null if even that fails. */
+    private fun drawableOrNull(b: Bitmap): Bitmap? {
+        Log.i(TAG, "viewer: decoded ${b.width}x${b.height} ${b.config}, ${b.byteCount / 1_000_000} MB (#446)")
+        if (ViewerRules.drawable(b.byteCount.toLong())) return b
+        var c = b
+        if (c.config != Bitmap.Config.ARGB_8888) {
+            c.copy(Bitmap.Config.ARGB_8888, false)?.let { if (it !== c) { c.recycle(); c = it } }
+        }
+        val s = ViewerRules.shrinkScale(c.byteCount.toLong())
+        if (s < 1.0) {
+            val small = Bitmap.createScaledBitmap(c, maxOf(1, (c.width * s).toInt()), maxOf(1, (c.height * s).toInt()), true)
+            if (small !== c) c.recycle()
+            c = small
+        }
+        Log.w(TAG, "viewer: the picture was too big to draw; shown as ${c.width}x${c.height} ${c.config} (#446)")
+        return if (ViewerRules.drawable(c.byteCount.toLong())) c else null
     }
 
     /** [b] turned (and mirrored) as the file's EXIF orientation says. The framework's ExifInterface:
@@ -897,8 +921,6 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
 
     companion object {
         private const val TAG = "MediaViewer"
-        /** The most pixels a photo is decoded to (96 MB in ARGB, under a canvas's 100 MB, #420). */
-        const val MAX_PIXELS = 24_000_000L
         private val IO = Executors.newSingleThreadExecutor { r -> Thread(r, "rm-viewer").apply { isDaemon = true } }
     }
 }

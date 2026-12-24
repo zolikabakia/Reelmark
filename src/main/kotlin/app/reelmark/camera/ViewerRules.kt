@@ -149,6 +149,31 @@ object ViewerRules {
         return maxOf(1, bySide, byPixels)
     }
 
+    /** The most bytes a picture is decoded to (1.1.5, #446): under a canvas's 100 MB draw limit. */
+    const val MAX_DECODE_BYTES = 96_000_000L
+
+    /** The most bytes a bitmap may have to be drawn: a canvas refuses a bigger one ('too large
+     *  bitmap'), thrown on the UI thread (#446). */
+    const val MAX_DRAW_BYTES = 100L * 1024 * 1024
+
+    /** The bytes per pixel a decode of [mime] is budgeted at (1.1.5, #446): 8 where the format can
+     *  hold more than 8 bits per channel (a 16-bit PNG, a 10-bit HEIF or AVIF, a DNG), which the
+     *  decoder gives as RGBA_F16 even in sRGB; 4 for JPEG, WebP, GIF and BMP. Pure; unit-tested. */
+    fun decodeBytesPerPixel(mime: String?): Int = when (mime?.lowercase()) {
+        "image/jpeg", "image/webp", "image/gif", "image/bmp" -> 4
+        else -> 8
+    }
+
+    /** The most pixels a picture of [mime] is decoded to (#446). */
+    fun maxDecodePixels(mime: String?): Long = MAX_DECODE_BYTES / decodeBytesPerPixel(mime)
+
+    /** Whether a bitmap of [byteCount] bytes can be drawn (#446). */
+    fun drawable(byteCount: Long): Boolean = byteCount in 1..MAX_DRAW_BYTES
+
+    /** The scale that brings a bitmap of [byteCount] bytes within [MAX_DECODE_BYTES] (1 if it is). */
+    fun shrinkScale(byteCount: Long): Double =
+            if (byteCount <= MAX_DECODE_BYTES) 1.0 else Math.sqrt(MAX_DECODE_BYTES.toDouble() / byteCount) * 0.99
+
     /** The redraw loop goes on only while something moves (1.1.4, #419): playing or scrubbing. */
     fun keepTicking(playing: Boolean, scrubbing: Boolean): Boolean = playing || scrubbing
 

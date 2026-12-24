@@ -9,6 +9,19 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.1.5 (2026-12-24)
+
+Re-fixes of two 1.1.4 changes that a separate check found to hold only in part:
+
+- **Deep-colour pictures open in the viewer** (`#446`, completing `#420`): a 16-bit PNG or a 10-bit
+  HEIF / AVIF is decoded within a budget that allows for its 8 bytes a pixel, and its size is checked
+  before it is drawn, so a large one is shown scaled instead of crashing the app.
+- **Focus and metering with lens correction off** (`#447`, completing `#99`): the uncorrected frame is
+  now really used, even when the phone's camera settings carry a crop region of their own; the log
+  says which frame the regions are mapped in.
+
+Known limits: as for 1.1.0 below.
+
 ## 1.1.4 (2026-12-24)
 
 Fixes from review cycle 17:

@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(77).md](ISSUES(77).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(73).md](ISSUES(73).md); the rules for
 both lists are there.
 
 
@@ -383,3 +383,7 @@ both lists are there.
 | 441 | Audio | The meter view smooths a second time per call, so during a take it falls slower than idle (Low) | 2026-12-24 | 2026-12-24 | Cycle 18 (1.1.4 validation): the needle's fall is time-based; verified in code by a separate check; the cited unit test fails with the fix reverted (build/r27_revert.py, checked by reading). |
 | 443 | Docs | BUILDING.md describes the launcher's old device choice and permissions (Low) | 2026-12-24 | 2026-12-24 | Cycle 18 (1.1.4 validation): BUILDING.md matches the launcher's emulator-only choice, EMU_SERIAL and -g. |
 | 444 | Docs | README still says three phone runs so far (Low) | 2026-12-24 | 2026-12-24 | Cycle 18 (1.1.4 validation): README gives no count and points to docs/phone-runs. |
+| 99 | Camera | Lens correction switched off may skew focus and metering regions (to confirm in the docs) (Low) | 2026-12-24 | 2026-12-24 | Cycle 18 (1.1.5 validation): completed by #447 (verified in code); the edge tap-to-focus check is phone-only. |
+| 420 | Media | A huge or HDR picture can crash the viewer (Low) | 2026-12-24 | 2026-12-24 | Cycle 18 (1.1.5 validation): completed by #446 (verified); the 200 MP shot and an Ultra HDR JPEG are phone-only. |
+| 446 | Media | A picture decoded at more than 8 bits can still crash the viewer (Low) | 2026-12-24 | 2026-12-24 | Cycle 18 (1.1.5 validation): deep-colour pictures budgeted at 8 bytes a pixel, byteCount checked (and shrunk to 8888) before drawing; the unit tests fail with the fix reverted (traced); a phone HEIC is phone-only. |
+| 447 | Camera | The #99 path is likely skipped when the request template carries a crop region (Low) | 2026-12-24 | 2026-12-24 | Cycle 18 (1.1.5 validation): viewableRectSource: app zoom crop first, then the pre-correction array only when correction is really off, null-safe; listed in ATTRIBUTION.md; the test fails reverted; the tap-to-focus edge check is phone-only. |

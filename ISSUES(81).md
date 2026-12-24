@@ -11,10 +11,10 @@ themselves; a separate review or the person checks the proof and moves it.
 
 | | Count |
 |---|---|
-| Open | 15 |
-| Fixed in part | 3 |
-| Fixed, not yet verified by a separate check | 67 |
-| Total here | 85 |
+| Open | 18 |
+| Fixed in part | 2 |
+| Fixed, not yet verified by a separate check | 61 |
+| Total here | 81 |
 
 Review cycle 1 (2026-12-22, four medium-depth reviews of Reelmark's own code, its engine changes, tools and build; see [REVIEW.md](REVIEW.md)) added #27-#74: 4 High, 19 Medium, 25 Low.
 
@@ -173,6 +173,8 @@ Review cycle 17 (1.1.2 validation) (2026-12-24) verified 18 fixes (moved to FIXE
 
 1.1.3 (2026-12-24, the re-fixes of #408, #410 and #413): #415 (the viewer with TalkBack), #416 (each clip opened afresh, WebM's own frame step), #417 (the meter during a take on its own thread with the idle ballistics) and #418 (the rest of the camera screen's text turns) fixed; #408, #410 and #413 are completed by them; #419-#428 are left for the next cycle. Each has a unit test (Release113Test, 5 tests) checked to fail with its fix reverted (build/r26_revert.py, 6 reverts) and a dated emulator run. Counted by each row's latest status: 15 open, 3 fixed in part (#151, #157, #365), 67 fixed but not verified. Version 1.1.3 (code 18). **Test phone only:** TalkBack in the viewer, a clap against the meter during a take, a 24 fps VP9 clip's frame step, and the turned labels with the battery shown.
 
+Review cycle 17 (1.1.3 validation) (2026-12-24) verified 7 fixes (moved to FIXED.md), found 0 fixed only in part, and added #429-#431: 0 High, 0 Medium, 3 Low.
+
 ## Work list
 
 | # | Area | Finding | Status |
@@ -244,14 +246,7 @@ Review cycle 17 (1.1.2 validation) (2026-12-24) verified 18 fixes (moved to FIXE
 | 371 | Build | A push during a version's build cancels its release; the version is published from the later commit (Medium). Found 2026-12-23, review cycle 16. | Fixed 2026-12-23 (outside the builder): build.yml's android job no longer cancels in progress on main. To verify: the next push's Build run and a read of the file. |
 | 373 | Docs | README's 1.0 text still had outdated claims (Low). Found 2026-12-23, review cycle 16. | Fixed 2026-12-23 (outside the builder): README says 18 looks and picture styles, 'else HEVC, then H.264', and about 0.06-0.2 s. To verify: the next push's Build run and a read of the file. |
 | 374 | Docs | The release notes pointed at an issue file that is gone, and their #numbers auto-link to GitHub issues (Low). Found 2026-12-23, review cycle 16. | Fixed 2026-12-23 (outside the builder): CHANGELOG names the issue list generically and writes finding numbers in backticks. To verify: the next push's Build run and a read of the file. |
-| 408 | Media | Media has no player of its own: clips and photos open in whatever app is the phone's default, and some show nothing (Medium). Found 2026-12-24, review cycle 17 (1.1.1 validation). | Fixed 2026-12-24 (1.1.2): Media's own viewer (MediaViewer): a tap opens it, offline, upright or sideways, in Reelmark's look. A clip: MediaPlayer on a TextureView, play and pause (also a tap on the picture), a scrub bar, a frame back and forward (one frame from the clip's frame count), sound on or off, the timecode against the length, the slate data and colour note, and its proxy where it has one; MP4 and WebM (VP9) play. A photo: the processed picture, pinch and double-tap zoom with panning, and for a RAW + JPEG shot a JPEG / RAW switch (the DNG turned by its EXIF orientation). Open in... hands the file to Android's chooser. Back closes it. To verify: Release112Test.theViewersRules (frame steps, scrub, timecode, fit, pair, pan, EXIF) (fails with its fix reverted, build/r25_revert.py); emulator 2026-12-24 (build/r25_viewer.py, shots/r25/sheet_viewer.png): an MP4 clip and a WebM clip played (the timecode moved on 2.5 s), a clip with its proxy switch, a photo, a RAW + JPEG shot with its RAW shown upright, upright and in both landscape directions; Open in... went through the chooser (with one app able to open a DNG, Android opens it at once). **Test phone:** HEVC 10-bit and HLG clips, a 4K take, and the phone's other apps in the chooser. Cycle 17 (1.1.2 validation) found it fixed in part (see #415, #416). Completed 2026-12-24 by #415, #416 (1.1.3; Fixed, not yet verified). |
 | 409 | Tools | phone-test.sh fails from Git Bash on Windows and when an emulator is also attached (Low). Found 2026-12-24, review cycle 17 (1.1.1 validation). | Fixed 2026-12-24 (commit 039516a, by Claude): MSYS path rewriting turned off and a phone named in ANDROID_SERIAL accepted. To verify: phone run 4 from Git Bash with the emulator attached got past the self-test. |
-| 410 | Audio | The level meter falls behind the sound while recording and never catches up (Medium). Found 2026-12-24, review cycle 17 (phone feedback). | Fixed 2026-12-24 (1.1.2): after each block the meter takes what else is waiting without blocking (READ_NON_BLOCKING) and measures only the newest full block, reported at once; its buffer is smaller; the Peak scale is named the fast one in Settings. During a take the meter reads the recorder's own level (MediaRecorder.getMaxAmplitude), which the app can't drain. To verify: Release112Test.theMeterSkipsItsBacklog (200 ms waiting: the first level is the newest block's) (fails with its fix reverted, build/r25_revert.py). **Test phone only:** whether the meter keeps up during a take (if it still lags there, the recorder's level is the cause). Cycle 17 (1.1.2 validation) found it fixed in part (see #417). Completed 2026-12-24 by #417 (1.1.3; Fixed, not yet verified). |
-| 413 | Layout | Labels and icons don't turn with the phone when the screen is locked upright (Medium). Found 2026-12-24, review cycle 17 (phone feedback). | Fixed 2026-12-24 (1.1.2): when the screen doesn't turn with the phone, the camera screen's icons (Icons.draw), readout cells, tab labels and toasts turn a quarter in place, animated, by what the screen didn't turn (GlyphTurn.target: the phone's turn plus the screen's, turned back); the layout stays, the timecode stays level (too wide to turn in its row). To verify: Release112Test.labelsTurnBackByWhatTheScreenDidntTurn (fails with its fix reverted, build/r25_revert.py); emulator 2026-12-24 (the screen kept upright with the rotate lock, the virtual phone turned both ways, shots/r25/turn_1.png, turn_3.png): 'labels turned 90 degrees (phone at 270)' and '-90 (phone at 90)', the labels reading upright with the scene. **Test phone:** auto-rotate off, held sideways. Cycle 17 (1.1.2 validation) found it fixed in part (see #418). Completed 2026-12-24 by #418 (1.1.3; Fixed, not yet verified). |
-| 415 | Media | The viewer's controls are invisible to TalkBack (Medium). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Fixed 2026-12-24 (1.1.3): the viewer has an AccessibilityNodeProvider (ItemNodes) with one labelled node per control: Close the viewer, Open in another app, Position (a seek bar: TalkBack's scroll forward and back move a twentieth of the clip, at least a second), One frame back, Play / Pause, One frame forward, Sound on / off, Show the proxy, and for a photo the processed picture and the RAW, each with its state (ViewerRules.controls, label); Media's header, grid and sidebar are hidden from TalkBack while the viewer is open (NO_HIDE_DESCENDANTS). To verify: Release113Test.theViewersControlsAreListedForTalkBack (fails with its fix reverted, build/r26_revert.py); emulator 2026-12-24: the nodes logged from the viewer's own provider (uiautomator can't get an idle state while the camera runs behind, #275): 8 for a clip with a proxy (the position a SeekBar with click, scroll forward and back; Sound selected) and 4 for a RAW + JPEG shot, and 'grid hidden from TalkBack: true'. **Test phone:** a run with TalkBack on. |
-| 416 | Media | The viewer keeps the last clip's position and frame length, and WebM steps at 30 fps (Medium). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Fixed 2026-12-24 (1.1.3): the clip's state (place, length, frame step, size, prepared, scrubbing) is one ViewerRules.ClipState, reset whenever a clip is opened; a result read in the background for an earlier clip is dropped; a clip without a frame count (WebM) gets its frame from MediaExtractor's KEY_FRAME_RATE or the median step of its first frames' times (ViewerRules.frameMsFromRate, frameMsFromStamps). To verify: Release113Test.theNextClipStartsAfresh and aWebmStepsByItsOwnFrame (fails with its fix reverted, build/r26_revert.py); emulator 2026-12-24 (`--es media_view clip,webm`): the MP4 moved to 1789 ms, then the WebM opened 'from 0 ms' with a frame step of 62.00 ms read from its own frame times (the emulator's camera gives 16 fps), not 33.3 ms. **Test phone:** a 24 fps VP9 clip steps 41.7 ms. |
-| 417 | Audio | The level meter during a take is polled on the UI thread and ignores the chosen ballistics (Medium). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Fixed 2026-12-24 (1.1.3): during a take the level is read on a thread of its own ('rm-meter') every 40 ms, each reading time-stamped with its real length, put through the same ballistics as the idle meter (AudioMeter.Ballistics: VU's ~300 ms rise scaled to the reading's length, or Peak), and the newest level shown with one update waiting at a time, so a busy screen can't queue them; the UI ticker no longer reads it. Debug builds log the poll interval and a WebM take's sound read lag every 5 s. To verify: Release113Test.theTakesMeterHasTheIdleMetersBallistics (the same tone gives the same level after 100 and 400 ms in 10 ms blocks and in 40 or 50 ms polls, and the same scale) (fails with its fix reverted, build/r26_revert.py); emulator 2026-12-24: 'a poll every 42.5 ms on average, the longest 66.0 ms (118 polls, VU)' in an H.264 take, '41.8 ms, the longest 47.7 ms' in a VP9 take, its sound read 14 ms behind on average. **Test phone only:** a clap against the meter during a take, and the logged intervals under the phone's load. |
-| 418 | Layout | Some camera-screen text still doesn't turn with the phone when the screen is locked upright (Medium). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Fixed 2026-12-24 (1.1.3): the storage card and the meters draw in GlyphTurn's box (GlyphTurn.withTurn, box): turned a quarter, the card stacks (time left, the bar, used, free) and the meters stand up (bars rising from -48 to 0 dB with their scale, the reference mark and the channel numbers); the round buttons' captions (UP, AUTO) turn with their icons; the battery and the resolution badge turn with the toast. To verify: Release113Test.aTurnedViewLaysOutInTheSwappedBox (fails with its fix reverted, build/r26_revert.py); emulator 2026-12-24 (the screen kept upright with the rotate lock, tools/emu.py turn both ways, shots/r26/turn_1.png and turn_3.png): the storage card, the meters and the UP caption read upright with the rest; the timecode stays level as before (too wide for its row). **Test phone:** auto-rotate off, held sideways, with the battery shown. |
 | 419 | Media | The viewer's redraw loop multiplies with each clip or proxy toggle (Low). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Open |
 | 420 | Media | A huge or HDR picture can crash the viewer (Low). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Open |
 | 421 | Media | The viewer holds its decoder while the app is in the background (Low). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Open |
@@ -262,6 +257,9 @@ Review cycle 17 (1.1.2 validation) (2026-12-24) verified 18 fixes (moved to FIXE
 | 426 | Layout | On very narrow sideways widths the round buttons can still cover the card or meters (Low). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Open |
 | 427 | Tools | Sideways layout sheets are taken with a forced screen rotation, so since #413 they show turned labels (Low). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Open |
 | 428 | WebM | A full disk reported only at the muxer's stop still deletes the WebM take (Low). Found 2026-12-24, review cycle 17 (1.1.2 validation). | Open |
+| 429 | Layout | The tool rail's 'A' auto badges don't turn with the phone (Low). Found 2026-12-24, review cycle 17 (1.1.3 validation). | Open |
+| 430 | Media | TalkBack isn't told when a RAW + JPEG shot's JPEG/RAW controls appear (Low). Found 2026-12-24, review cycle 17 (1.1.3 validation). | Open |
+| 431 | Audio | During a take the VU meter reads hotter than the idle VU for speech (Low). Found 2026-12-24, review cycle 17 (1.1.3 validation). | Open |
 
 ## Reference folder
 
@@ -751,15 +749,6 @@ Run 3 tested 0.5.0 on the test phone (docs/phone-runs/2026-12-23-phone-run3, git
 
 ## Review cycle 17 (1.1.1 validation) findings in full
 
-### - [x] 408. Media has no player of its own: clips and photos open in whatever app is the phone's default, and some show nothing (Medium)
-
-- **Status:** Fixed 2026-12-24 (1.1.2): Media's own viewer (MediaViewer): a tap opens it, offline, upright or sideways, in Reelmark's look. A clip: MediaPlayer on a TextureView, play and pause (also a tap on the picture), a scrub bar, a frame back and forward (one frame from the clip's frame count), sound on or off, the timecode against the length, the slate data and colour note, and its proxy where it has one; MP4 and WebM (VP9) play. A photo: the processed picture, pinch and double-tap zoom with panning, and for a RAW + JPEG shot a JPEG / RAW switch (the DNG turned by its EXIF orientation). Open in... hands the file to Android's chooser. Back closes it. To verify: Release112Test.theViewersRules (frame steps, scrub, timecode, fit, pair, pan, EXIF) (fails with its fix reverted, build/r25_revert.py); emulator 2026-12-24 (build/r25_viewer.py, shots/r25/sheet_viewer.png): an MP4 clip and a WebM clip played (the timecode moved on 2.5 s), a clip with its proxy switch, a photo, a RAW + JPEG shot with its RAW shown upright, upright and in both landscape directions; Open in... went through the chooser (with one app able to open a DNG, Android opens it at once). **Test phone:** HEVC 10-bit and HLG clips, a 4K take, and the phone's other apps in the chooser. Completed 2026-12-24 by #415, #416 (1.1.3; Fixed, not yet verified).
-- **Found:** 2026-12-24, review cycle 17 (1.1.1 validation)
-
-`MediaScreen.kt:150-164`: A tap sends ACTION_VIEW to the phone's default handler. On the test phone the default for video is a photo-backup app, which opened to a black screen, so the person could not play a clip or open a photo from Media (seen 2026-12-24 on the phone). A pro camera should review its own takes offline.
-
-**Fix:** An in-app viewer: a clip player (play/pause, scrub, frame step, sound, the clip's slate data) and a photo viewer (zoom, RAW+JPEG pair, the processed picture), both offline, upright and sideways; 'Open in...' through a chooser for another app. **Test:** Emulator: tap a clip and a photo in Media, the in-app viewer plays/shows it in all orientations; 'Open in...' shows the chooser; screenshots.
-
 ### - [x] 409. phone-test.sh fails from Git Bash on Windows and when an emulator is also attached (Low)
 
 - **Status:** Open
@@ -771,61 +760,7 @@ Run 3 tested 0.5.0 on the test phone (docs/phone-runs/2026-12-23-phone-run3, git
 
 ## Review cycle 17 (phone feedback) findings in full
 
-### - [x] 410. The level meter falls behind the sound while recording and never catches up (Medium)
-
-- **Status:** Fixed 2026-12-24 (1.1.2): after each block the meter takes what else is waiting without blocking (READ_NON_BLOCKING) and measures only the newest full block, reported at once; its buffer is smaller; the Peak scale is named the fast one in Settings. During a take the meter reads the recorder's own level (MediaRecorder.getMaxAmplitude), which the app can't drain. To verify: Release112Test.theMeterSkipsItsBacklog (200 ms waiting: the first level is the newest block's) (fails with its fix reverted, build/r25_revert.py). **Test phone only:** whether the meter keeps up during a take (if it still lags there, the recorder's level is the cause). Completed 2026-12-24 by #417 (1.1.3; Fixed, not yet verified).
-- **Found:** 2026-12-24, review cycle 17 (phone feedback)
-
-`AudioMeter.kt:151, 175-210`: Seen on the test phone 2026-12-24: the dB meter runs clearly behind the sound during a take. The meter's AudioRecord buffer holds up to 200 ms and the loop reads one 10 ms block at a time at real-time pace; any stall (record start, camera and encoder starting, a GC) leaves a backlog that is never drained, so the meter stays that far behind for the rest of the take. The VU styles also integrate over ~300 ms by design.
-
-**Fix:** After each read, drain everything available (READ_NON_BLOCKING) and measure only the newest block; a smaller buffer; log the meter's latency from AudioRecord.getTimestamp; keep VU ballistics but make PPM the clearly fast choice in Settings. **Test:** Unit test of the loop with a fake reader holding a 200 ms backlog: the next reported level comes from the newest block; phone-test logs the meter latency during a take (under 50 ms).
-
-### - [x] 413. Labels and icons don't turn with the phone when the screen is locked upright (Medium)
-
-- **Status:** Fixed 2026-12-24 (1.1.2): when the screen doesn't turn with the phone, the camera screen's icons (Icons.draw), readout cells, tab labels and toasts turn a quarter in place, animated, by what the screen didn't turn (GlyphTurn.target: the phone's turn plus the screen's, turned back); the layout stays, the timecode stays level (too wide to turn in its row). To verify: Release112Test.labelsTurnBackByWhatTheScreenDidntTurn (fails with its fix reverted, build/r25_revert.py); emulator 2026-12-24 (the screen kept upright with the rotate lock, the virtual phone turned both ways, shots/r25/turn_1.png, turn_3.png): 'labels turned 90 degrees (phone at 270)' and '-90 (phone at 90)', the labels reading upright with the scene. **Test phone:** auto-rotate off, held sideways. Completed 2026-12-24 by #418 (1.1.3; Fixed, not yet verified).
-- **Found:** 2026-12-24, review cycle 17 (phone feedback)
-
-`CineActivity.kt; ui/ItemNodes.kt; ui/Hud.kt`: With auto-rotate off and the phone held sideways, the readouts, icons and buttons stay upright to the screen, so they read sideways to the person (as noted on the phone 2026-12-24). Camera apps usually turn their icons and text in place with the phone.
-
-**Fix:** Turn the readouts, icons, button glyphs and toasts in place (animated quarter turns) by the device orientation when the screen doesn't rotate; the layout stays. **Test:** Emulator: auto-rotate off, tools/emu.py turn to both landscape ways; screenshots show the labels upright to the person.
-
 ## Review cycle 17 (1.1.2 validation) findings in full
-
-### - [x] 415. The viewer's controls are invisible to TalkBack (Medium)
-
-- **Status:** Fixed 2026-12-24 (1.1.3): the viewer has an AccessibilityNodeProvider (ItemNodes) with one labelled node per control: Close the viewer, Open in another app, Position (a seek bar: TalkBack's scroll forward and back move a twentieth of the clip, at least a second), One frame back, Play / Pause, One frame forward, Sound on / off, Show the proxy, and for a photo the processed picture and the RAW, each with its state (ViewerRules.controls, label); Media's header, grid and sidebar are hidden from TalkBack while the viewer is open (NO_HIDE_DESCENDANTS). To verify: Release113Test.theViewersControlsAreListedForTalkBack (fails with its fix reverted, build/r26_revert.py); emulator 2026-12-24: the nodes logged from the viewer's own provider (uiautomator can't get an idle state while the camera runs behind, #275): 8 for a clip with a proxy (the position a SeekBar with click, scroll forward and back; Sound selected) and 4 for a RAW + JPEG shot, and 'grid hidden from TalkBack: true'. **Test phone:** a run with TalkBack on.
-- **Found:** 2026-12-24, review cycle 17 (1.1.2 validation)
-
-`MediaViewer.kt:90, 404-640`: The viewer is one custom-drawn view labelled 'Viewer' with no AccessibilityNodeProvider, so Back, Open in..., play/pause, frame steps, sound, proxy, JPEG/RAW and the scrub bar can't be reached; the Media grid below isn't hidden.
-
-**Fix:** An AccessibilityNodeProvider with labelled virtual nodes for each control (as MediaScreen does); hide the grid (NO_HIDE_DESCENDANTS) while the viewer is open. **Test:** uiautomator dump with the viewer open lists the labelled controls; unit test of the node list.
-
-### - [x] 416. The viewer keeps the last clip's position and frame length, and WebM steps at 30 fps (Medium)
-
-- **Status:** Fixed 2026-12-24 (1.1.3): the clip's state (place, length, frame step, size, prepared, scrubbing) is one ViewerRules.ClipState, reset whenever a clip is opened; a result read in the background for an earlier clip is dropped; a clip without a frame count (WebM) gets its frame from MediaExtractor's KEY_FRAME_RATE or the median step of its first frames' times (ViewerRules.frameMsFromRate, frameMsFromStamps). To verify: Release113Test.theNextClipStartsAfresh and aWebmStepsByItsOwnFrame (fails with its fix reverted, build/r26_revert.py); emulator 2026-12-24 (`--es media_view clip,webm`): the MP4 moved to 1789 ms, then the WebM opened 'from 0 ms' with a frame step of 62.00 ms read from its own frame times (the emulator's camera gives 16 fps), not 33.3 ms. **Test phone:** a 24 fps VP9 clip steps 41.7 ms.
-- **Found:** 2026-12-24, review cycle 17 (1.1.2 validation)
-
-`MediaViewer.kt:94-160, 234; ViewerRules.kt:8-9`: wantedMs, durationMs, frameMs and the video size are never reset, so a second clip opens at the first one's position (or past its end) with its frame length; WebM has no frame count, so its frame step falls back to 1000/30 ms.
-
-**Fix:** Reset the clip state in show(); read the frame rate from MediaExtractor (KEY_FRAME_RATE) or the first frame stamps. **Test:** Unit test of the reset and of the frame length from a frame rate; emulator: step an MP4, back, open a 24 fps WebM: starts at 0 and steps 41.7 ms.
-
-### - [x] 417. The level meter during a take is polled on the UI thread and ignores the chosen ballistics (Medium)
-
-- **Status:** Fixed 2026-12-24 (1.1.3): during a take the level is read on a thread of its own ('rm-meter') every 40 ms, each reading time-stamped with its real length, put through the same ballistics as the idle meter (AudioMeter.Ballistics: VU's ~300 ms rise scaled to the reading's length, or Peak), and the newest level shown with one update waiting at a time, so a busy screen can't queue them; the UI ticker no longer reads it. Debug builds log the poll interval and a WebM take's sound read lag every 5 s. To verify: Release113Test.theTakesMeterHasTheIdleMetersBallistics (the same tone gives the same level after 100 and 400 ms in 10 ms blocks and in 40 or 50 ms polls, and the same scale) (fails with its fix reverted, build/r26_revert.py); emulator 2026-12-24: 'a poll every 42.5 ms on average, the longest 66.0 ms (118 polls, VU)' in an H.264 take, '41.8 ms, the longest 47.7 ms' in a VP9 take, its sound read 14 ms behind on average. **Test phone only:** a clap against the meter during a take, and the logged intervals under the phone's load.
-- **Found:** 2026-12-24, review cycle 17 (1.1.2 validation)
-
-`CineActivity.kt ticker (~2538-2560); rec/ClipRecorder.kt maxAmplitude; rec/WebmWriter.kt soundLoop`: During a take AudioMeter is stopped and the meter comes from recorder.maxAmplitude() polled every 40 ms by postDelayed on the UI thread (slips under load); for WebM the level follows soundLoop's reading; the VU/PPM choice is ignored. The person saw the meter lag during takes; the 1.1.2 change only touched the idle meter.
-
-**Fix:** Poll the amplitude on its own thread/timer (or Choreographer) and time-stamp it; apply the chosen ballistics during takes too; log the poll interval and the WebM read lag for the phone run. **Test:** Unit test that the meter rules give the same scale and ballistics recording and idle; debug log shows ~40 ms polls under load; phone: clap against the meter.
-
-### - [x] 418. Some camera-screen text still doesn't turn with the phone when the screen is locked upright (Medium)
-
-- **Status:** Fixed 2026-12-24 (1.1.3): the storage card and the meters draw in GlyphTurn's box (GlyphTurn.withTurn, box): turned a quarter, the card stacks (time left, the bar, used, free) and the meters stand up (bars rising from -48 to 0 dB with their scale, the reference mark and the channel numbers); the round buttons' captions (UP, AUTO) turn with their icons; the battery and the resolution badge turn with the toast. To verify: Release113Test.aTurnedViewLaysOutInTheSwappedBox (fails with its fix reverted, build/r26_revert.py); emulator 2026-12-24 (the screen kept upright with the rotate lock, tools/emu.py turn both ways, shots/r26/turn_1.png and turn_3.png): the storage card, the meters and the UP caption read upright with the rest; the timecode stays level as before (too wide for its row). **Test phone:** auto-rotate off, held sideways, with the battery shown.
-- **Found:** 2026-12-24, review cycle 17 (1.1.2 validation)
-
-`ui/Hud.kt storage card and Meters; rotate/hide caption; resolution badge; battery`: In turn_1.png / turn_3.png the storage card text, the meter scale and labels, the UP/AUTO caption, the resolution badge and the battery stay level while everything around them turns.
-
-**Fix:** Apply GlyphTurn with fitScale to them, and turn the caption with its icon. **Test:** Emulator: tools/emu.py turn both ways with the screen locked upright; nothing left reading sideways (screenshots).
 
 ### - [ ] 419. The viewer's redraw loop multiplies with each clip or proxy toggle (Low)
 
@@ -916,3 +851,32 @@ Run 3 tested 0.5.0 on the test phone (docs/phone-runs/2026-12-23-phone-run3, git
 `rec/WebmWriter.kt:196-203, 417-427`: The webm_fail_write hook throws before writeSampleData, so the stop-failure catch was likely never exercised; if MediaMuxer reports a full disk only at stop(), writeFailed is false and the take is deleted (the free-space margin is the real guard).
 
 **Fix:** Keep the file when stop() fails and the file holds data, whatever the cause; exercise it with a hook that makes the muxer itself fail. **Test:** Emulator with a nearly full image: the take is kept and plays.
+
+## Review cycle 17 (1.1.3 validation) findings in full
+
+### - [ ] 429. The tool rail's 'A' auto badges don't turn with the phone (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17 (1.1.3 validation)
+
+`ui/Hud.kt:822`: The badge is drawn outside its icon's GlyphTurn rotation, so in turn_1/turn_3 it stays level while the icon turns.
+
+**Fix:** Draw it inside the icon's rotation, as the round buttons do (Hud.kt:517-526). **Test:** tools/emu.py turn both ways with the screen locked upright; screenshots.
+
+### - [ ] 430. TalkBack isn't told when a RAW + JPEG shot's JPEG/RAW controls appear (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17 (1.1.3 validation)
+
+`MediaViewer.kt:122, 380-389`: show() reports the nodes before loadPhotoInfo sets the indices; the late result never calls nodesChanged().
+
+**Fix:** Call root.nodesChanged() after setting the indices and after the picture loads. **Test:** Emulator: open a RAW + JPEG shot; a content-changed event follows the load.
+
+### - [ ] 431. During a take the VU meter reads hotter than the idle VU for speech (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 17 (1.1.3 validation)
+
+`CineActivity.kt:1008; AudioMeter.kt:256`: The take path uses peak/1.414 as the rms, exact only for a sine; speech (12-18 dB crest) reads about 9-15 dB higher in VU during a take.
+
+**Fix:** WebM: expose the real rms since the last read; MediaRecorder (peak only): show Peak during a take or say so in Settings. **Test:** Unit test: the same non-sine blocks through the idle loop and the take path give the same VU (WebM).

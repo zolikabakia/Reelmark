@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(85).md](ISSUES(85).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(81).md](ISSUES(81).md); the rules for
 both lists are there.
 
 
@@ -350,3 +350,10 @@ both lists are there.
 | 411 | Layout | Upright, the timecode runs under the rotate and hide buttons (Medium) | 2026-12-24 | 2026-12-24 | Cycle 17 (1.1.2 validation): timecode box leaves 8 dp to the buttons; contact sheets at 1080x2400 and 1080x2340. |
 | 412 | Layout | With the phone sideways and the screen locked upright, a third of the screen is empty (Medium) | 2026-12-24 | 2026-12-24 | Cycle 17 (1.1.2 validation): the spare height is split into three gaps; verified in code by a separate check; the cited unit test fails with the fix reverted (build/r25_revert.py) (#425 for tablets). |
 | 414 | Layout | The screens aren't checked on tablets (Medium) | 2026-12-24 | 2026-12-24 | Cycle 17 (1.1.2 validation): Settings and panels capped as a column, Media 4/6 columns; tablet contact sheets at 1600x2560 and 1200x1920 show no overlaps (#425 for upright 16:9). |
+| 408 | Media | Media has no player of its own: clips and photos open in whatever app is the phone's default, and some show nothing (Medium) | 2026-12-24 | 2026-12-24 | Cycle 17 (1.1.3 validation): completed by #415, #416 (verified). |
+| 410 | Audio | The level meter falls behind the sound while recording and never catches up (Medium) | 2026-12-24 | 2026-12-24 | Cycle 17 (1.1.3 validation): completed by #417 (verified in code; the clap test is phone-only). |
+| 413 | Layout | Labels and icons don't turn with the phone when the screen is locked upright (Medium) | 2026-12-24 | 2026-12-24 | Cycle 17 (1.1.3 validation): completed by #418 (verified); the tool rail's A badges are #429. |
+| 415 | Media | The viewer's controls are invisible to TalkBack (Medium) | 2026-12-24 | 2026-12-24 | Cycle 17 (1.1.3 validation): node provider with labelled controls, the scrub bar a SeekBar node, the grid hidden while open; verified in code by a separate check; the cited unit test fails with the fix reverted (build/r26_revert.py). |
+| 416 | Media | The viewer keeps the last clip's position and frame length, and WebM steps at 30 fps (Medium) | 2026-12-24 | 2026-12-24 | Cycle 17 (1.1.3 validation): ClipState.reset() in show(), late results for an earlier clip dropped, WebM frame length from KEY_FRAME_RATE or the median of the first frame times; verified in code by a separate check; the cited unit test fails with the fix reverted (build/r26_revert.py). |
+| 417 | Audio | The level meter during a take is polled on the UI thread and ignores the chosen ballistics (Medium) | 2026-12-24 | 2026-12-24 | Cycle 17 (1.1.3 validation): rm-meter thread polls every 40 ms with real elapsed time and the idle meter's ballistics, stopped with the take; verified in code by a separate check; the cited unit test fails with the fix reverted (build/r26_revert.py) (#431 for VU on non-sine sound). |
+| 418 | Layout | Some camera-screen text still doesn't turn with the phone when the screen is locked upright (Medium) | 2026-12-24 | 2026-12-24 | Cycle 17 (1.1.3 validation): storage card, meters, the round button caption, battery and badge turn; shots/r26 turn_1/turn_3; verified in code by a separate check; the cited unit test fails with the fix reverted (build/r26_revert.py). |

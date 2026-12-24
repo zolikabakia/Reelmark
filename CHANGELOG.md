@@ -9,6 +9,17 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.1.7 (2026-12-24)
+
+Re-fix of a 1.1.6 change that a separate check found not working:
+
+- **'Upper half brighter' with Flip and an unmirrored front lens** (`#461`, completing `#454`): with
+  Flip on, a tap near the top of the screen now brightens and one near the bottom darkens, as with
+  Flip off (they were swapped); with the front lens shown unmirrored and the labels turned, the sides
+  are right too.
+
+Known limits: as for 1.1.0 below.
+
 ## 1.1.6 (2026-12-24)
 
 Fixes from review cycle 18:

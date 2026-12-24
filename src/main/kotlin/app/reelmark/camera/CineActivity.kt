@@ -666,6 +666,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // any launch (debug): the tap action (off | focus | focus_exposure | shutter | hide_ui |
         // exposure), for the #454 check
         if (BuildConfig.DEBUG) intent.getStringExtra("tap_action")?.let { Prefs.put(Prefs.TAP_ACTION, TouchRules.Tap.of(it).key) }
+        // any launch (debug): Flip on or off (1.1.7, #461: the exposure tap with Flip); record tests
+        // also take it below
+        if (BuildConfig.DEBUG && intent.hasExtra("flip")) Prefs.put(Prefs.FLIP, intent.getBooleanExtra("flip", false))
         // any launch (debug): pictures decoded at more than 8 bits for the viewer (1.1.5, #446): the
         // files pushed into the app's testpics folder published, and a 10-bit AVIF that wide written
         if (BuildConfig.DEBUG && intent.getBooleanExtra("test_pictures", false)) {
@@ -3259,9 +3262,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             return
         }
         val step = preview.exposureStep
-        val ev = (Prefs.integer(Prefs.EV) + dir * TouchRules.halfStopSteps(step)).coerceIn(preview.minimumExposure, preview.maximumExposure)
+        val was = Prefs.integer(Prefs.EV)
+        val ev = (was + dir * TouchRules.halfStopSteps(step)).coerceIn(preview.minimumExposure, preview.maximumExposure)
         Prefs.put(Prefs.EV, ev)
         preview.setExposure(ev)
+        Log.i(TAG, String.format(Locale.US, "exposure step: %+.1f, now %+.1f (#461)", (ev - was) * step, ev * step))
         showToast(String.format(Locale.US, "Exposure %+.1f", ev * step))
         refreshAll()
     }
@@ -3308,10 +3313,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         val tap = TouchRules.Tap.of(Prefs.str(Prefs.TAP_ACTION))
         // the person's top (#436), judged in the picture box: the event is in the camera view's
         // own coordinates, and that view is scaled, cropped, maybe turned or mirrored in the box (#454)
+        // Flip and the mirror are the host's (#461)
         val cv = preview.view
-        val bp = if (cv != null) TouchRules.boxPoint(event.x, event.y, cv.width.toFloat(), cv.height.toFloat(), cv.left.toFloat(),
-                cv.top.toFloat(), cv.rotation, cv.scaleX) else floatArrayOf(event.x, event.y)
-        val upper = TouchRules.upperHalf(bp[0], bp[1], previewHost.width.toFloat(), previewHost.height.toFloat(), glyphTarget)
+        val host = TouchRules.Geom.of(previewHost)
+        val view = if (cv != null) TouchRules.Geom.of(cv) else host.copy(left = 0f, top = 0f, rotation = 0f, scaleX = 1f)
+        val upper = TouchRules.tapIsUpper(event.x, event.y, view, host, glyphTarget)
+        val bp = TouchRules.boxPoint(event.x, event.y, view.w, view.h, view.left, view.top, host.rotation, host.scaleX)
         when (TouchRules.tap(Prefs.bool(Prefs.TOUCH_ON), tap, aeAfLocked, upper)) {
             TouchRules.Act.FOCUS -> {
                 // the engine focuses (and meters, unless focus only) on the tapped point
@@ -3334,7 +3341,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             TouchRules.Act.EV_UP, TouchRules.Act.EV_DOWN -> {
                 Preview.reelmark_touch_consumed = true
                 Log.i(TAG, "exposure tap at ${event.x.roundToInt()},${event.y.roundToInt()} in the camera view, " +
-                        "${bp[0].roundToInt()},${bp[1].roundToInt()} in the picture box: ${if (upper) "upper" else "lower"} half (#454)")
+                        "${bp[0].roundToInt()},${bp[1].roundToInt()} in the picture box (turned ${host.rotation.roundToInt()}, mirrored ${host.scaleX < 0}): " +
+                        "${if (upper) "upper" else "lower"} half (#454, #461)")
                 evByHalfStop(if (upper) 1 else -1)
             }
             else -> Preview.reelmark_touch_consumed = true

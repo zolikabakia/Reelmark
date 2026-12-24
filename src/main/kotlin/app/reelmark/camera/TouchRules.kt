@@ -73,6 +73,25 @@ object TouchRules {
         return floatArrayOf(left + px, top + py)
     }
 
+    /** A view's place and transform, as the tap needs it (1.1.7, #461). */
+    data class Geom(val w: Float, val h: Float, val left: Float, val top: Float, val rotation: Float, val scaleX: Float) {
+        companion object {
+            fun of(v: android.view.View) = Geom(v.width.toFloat(), v.height.toFloat(), v.left.toFloat(), v.top.toFloat(), v.rotation, v.scaleX)
+        }
+    }
+
+    /** The call site's rule (1.1.7, #461): whether a tap at ([x], [y]) in the camera [view]'s own
+     *  coordinates is in the person's upper half of the picture box [host]. The view's place and
+     *  size come from the view; Flip (a 180-degree turn) and the front lens's mirror from the host,
+     *  where Settings sets them (the view's own are always 0 and 1, so #454 read nothing: Android
+     *  hands the view the tap already undone through the host's turn, and the person's top stayed
+     *  swapped with Flip on). The view is centred in the host, so its centre is the host's.
+     *  Pure; unit-tested. */
+    fun tapIsUpper(x: Float, y: Float, view: Geom, host: Geom, turnDeg: Float): Boolean {
+        val p = boxPoint(x, y, view.w, view.h, view.left, view.top, host.rotation, host.scaleX)
+        return upperHalf(p[0], p[1], host.w, host.h, turnDeg)
+    }
+
     /** A tap on the picture; [upperHalf]: it was in the picture's upper half. */
     fun tap(touchOn: Boolean, tap: Tap, locked: Boolean, upperHalf: Boolean = true): Act = when {
         !touchOn -> Act.NOTHING

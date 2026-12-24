@@ -654,6 +654,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // before the screen is built, so the style applies from the first frame
         intent.getStringExtra("preview_layout")?.let { Prefs.put(Prefs.PREVIEW_LAYOUT, ControlRules.PreviewLayout.of(it).key) }
         intent.getStringExtra("ui_style")?.let { Prefs.put(Prefs.UI_STYLE, if (it == "retro") "retro" else "modern") }
+        // any launch (the desktop launcher's checks): the first-run screen counts as seen, so a
+        // fresh install with its permissions granted (adb install -g) goes straight to the camera
+        if (intent.getBooleanExtra("skip_onboarding", false) && hasCameraPermission()) Prefs.put(Prefs.ONBOARDED, true)
         // any launch: the clip's shape for the layout sheets (#387): auto | landscape | vertical
         intent.getStringExtra("layout_clip_shape")?.let { Prefs.put(Prefs.CLIP_SHAPE, ClipShape.Mode.of(it).key) }
         // any test: the long exposure's read-back fails (#344)

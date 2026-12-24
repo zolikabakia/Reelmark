@@ -15,10 +15,19 @@ import java.util.List;
  *                                                                camera is up, save the phone's screen
  *  java -jar build/libs/reelmark-launcher.jar --self-test x.json run the in-app self-test, save its result
  *
- *  adb: $ADB, $ANDROID_HOME/platform-tools, F:/Android/Sdk/platform-tools, or PATH.
- *  Device: $EMU_SERIAL, else the first attached device in the "device" state (emulator-5562 is
- *  never used). With none connected, the launcher starts the "Blackmagic" emulator ($REELMARK_AVD
- *  to choose another) with a hidden window, so it never takes focus, and waits for its cameras.
+ *  adb: $ADB, $ANDROID_HOME/platform-tools, F:/Android/Sdk/platform-tools, or PATH (the SDK's
+ *  own adb first: a second adb build on the PATH would kill its server).
+ *  Device: $EMU_SERIAL, else an attached emulator (emulator-5554 first; emulator-5562 is never
+ *  used). A real phone is never chosen by itself, only named in $EMU_SERIAL: nothing is
+ *  installed on a phone that happens to be plugged in. With no emulator running, the launcher
+ *  starts the "Blackmagic" emulator ($REELMARK_AVD to choose another) with a hidden window, so it
+ *  never takes focus, and waits for its cameras.
+ *
+ *  The self-test is the app's own (SelfTest.kt): it opens the camera as a person would, steps
+ *  through the lenses (move), records a short take (act) and reads the readouts back (hud), and
+ *  writes {"version": 1, "steps": [...]}; the launcher waits for that file (up to 4 minutes: an
+ *  emulator that has run a long time is slow) and starts the test once more if the first launch
+ *  was dropped (Android restarts an app when it applies its theme just after a boot).
  */
 public final class ReelmarkLauncher {
     static final String PKG = "app.reelmark.camera";
@@ -47,7 +56,7 @@ public final class ReelmarkLauncher {
 
     static void screenshot(File out) throws Exception {
         run("shell", "am", "force-stop", PKG);
-        run("shell", "am", "start", "-W", "-n", ACT);
+        run("shell", "am", "start", "-W", "-n", ACT, "--ez", "skip_onboarding", "true");
         Thread.sleep(3000);   // camera up (~0.5 s) plus about 120 frames
         byte[] png = runBytes("exec-out", "screencap", "-p");
         if (png.length < 1000)
@@ -63,8 +72,11 @@ public final class ReelmarkLauncher {
         String name = "selftest_" + System.currentTimeMillis() + ".json";
         String remote = "/sdcard/Android/data/" + PKG + "/files/" + name;
         run("shell", "am", "force-stop", PKG);
-        run("shell", "am", "start", "-n", ACT, "--es", "self_test", name);
-        for (int i = 0; i < 60; i++) {
+        run("logcat", "-c");
+        start(name);
+        boolean restarted = false;
+        long t0 = System.currentTimeMillis();
+        while (System.currentTimeMillis() - t0 < SELF_TEST_MS) {
             Thread.sleep(1000);
             byte[] data = runBytes("exec-out", "cat", remote);
             String s = new String(data, "UTF-8").trim();
@@ -75,8 +87,27 @@ public final class ReelmarkLauncher {
                 System.out.println(s);
                 return;
             }
+            // no step reported 40 s after the start: the launch was dropped (an app restart by the
+            // system just after a boot); start the test once more, under a new name
+            if (!restarted && System.currentTimeMillis() - t0 > 40_000 &&
+                    !new String(runBytes("logcat", "-d", "-s", "SelfTest:I"), "UTF-8").contains("SelfTest")) {
+                restarted = true;
+                name = "selftest_" + System.currentTimeMillis() + ".json";
+                remote = "/sdcard/Android/data/" + PKG + "/files/" + name;
+                System.out.println("The self-test hasn't begun after 40 s: starting it again.");
+                run("shell", "am", "force-stop", PKG);
+                start(name);
+            }
         }
-        throw new IOException("the self-test did not finish within 60 s");
+        throw new IOException("the self-test did not finish within " + SELF_TEST_MS / 1000 + " s");
+    }
+
+    /** The longest wait for the self-test's result: it takes about 30 s, longer on a busy emulator. */
+    static final long SELF_TEST_MS = 240_000;
+
+    /** Starts the app with its self-test; its first-run screen counts as seen (debug builds). */
+    static void start(String name) throws Exception {
+        run("shell", "am", "start", "-n", ACT, "--es", "self_test", name, "--ez", "skip_onboarding", "true");
     }
 
     static void installIfBuilt() throws Exception {
@@ -86,7 +117,8 @@ public final class ReelmarkLauncher {
                     .getParentFile().getParentFile(), "outputs/apk/debug/reelmark-debug.apk");
         if (apk.exists()) {
             // a failed install must not go unnoticed: the old build would run instead (#74)
-            List<String> cmd = new ArrayList<>(Arrays.asList(adb, "-s", serial, "install", "-r", apk.getAbsolutePath()));
+            // -g: the camera, microphone and media permissions granted, so a fresh install opens the camera
+            List<String> cmd = new ArrayList<>(Arrays.asList(adb, "-s", serial, "install", "-r", "-g", apk.getAbsolutePath()));
             Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
             String out = new String(p.getInputStream().readAllBytes(), "UTF-8");
             int code = p.waitFor();
@@ -114,14 +146,22 @@ public final class ReelmarkLauncher {
     /** A device left over from other work that is never used (see docs/EMULATOR.md). */
     static final String IGNORED = "emulator-5562";
 
+    /** The emulator the checks run on when it is there. */
+    static final String PREFERRED = "emulator-5554";
+
     static String findDevice() throws Exception {
         if (System.getenv("EMU_SERIAL") != null) return System.getenv("EMU_SERIAL");
         String list = new String(exec(Arrays.asList(adb, "devices")), "UTF-8");
+        String any = null;
         for (String line : list.split("\\R")) {
             String[] p = line.trim().split("\\s+");
-            if (p.length == 2 && p[1].equals("device") && !p[0].equals(IGNORED)) return p[0];
+            // emulators only: a phone that happens to be plugged in is never touched
+            if (p.length == 2 && p[1].equals("device") && p[0].startsWith("emulator-") && !p[0].equals(IGNORED)) {
+                if (p[0].equals(PREFERRED)) return p[0];
+                if (any == null) any = p[0];
+            }
         }
-        return null;
+        return any;
     }
 
     /** The Android SDK folder: $ANDROID_HOME / $ANDROID_SDK_ROOT if it has an emulator, else

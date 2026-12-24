@@ -88,3 +88,5 @@ Cycle 15 (2026-12-23) verified 23 fixes, found #338, #340, #345 and #349 fixed o
 Cycle 16 (2026-12-23), on 1.0.0, verified 7 fixes, found #354, #359 and #362 fixed only in part, and added #367-#370 (1 High: a full-size RAW bracket can exhaust the Java heap since #354's copy; 3 Low).
 
 Validation of 1.1.0 (2026-12-24), before cycle 17: three separate checks of the 1.1.0 rows verified #65, #301, #302 and #372, found #297, #298, #299 and #300 fixed only in part, and added #375-#396 (3 High: direct takes record no poses, the lens JSON is wrong for 16:9 streams, the focus-assist and false-colour masks are unrotated in landscape; 9 Medium; 10 Low). Cycle 17 starts once these are fixed and verified.
+
+Validation of 1.1.1 (2026-12-24): three separate checks verified 22 fixes (#375-#387, #389-#394, #396, and #298, #300 completed), found #388, #395, #297 and #299 fixed only in part, and added #397-#409 (4 Medium, 9 Low; no High), including the person's request for an in-app player (#408) and the phone-test fix for Windows (#409, fixed). Cycle 17 waits for the next fix round and its check.

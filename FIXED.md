@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(77).md](ISSUES(77).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(78).md](ISSUES(78).md); the rules for
 both lists are there.
 
 
@@ -410,3 +410,7 @@ both lists are there.
 | 470 | Colour | Deleting the LUT in use during a take changes the recorded look mid-clip (Medium) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.1.8 validation): deleteRefusal checked before anything changes; verified by a separate check; the cited unit test fails with the fix reverted (build/r31_revert.txt); emulator run shows the delete refused and the LUT kept. |
 | 471 | Recording | An HLG take's proxy and stills get HLG pixels labelled as SDR (Medium) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.1.8 validation): BT.2100 inverse OETF, reference white at 75% HLG, BT.2087 matrix in linear light, GPU matches CPU, proxy and stills only when not already converted; verified by a separate check; the cited unit test fails with the fix reverted (build/r31_revert.txt) (#475 for highlight roll-off; real HLG GPU phone-only). |
 | 472 | Audio | A WebM take's meter treats a poll with no new samples as silence (Low) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.1.8 validation): empty WebM polls skipped and the ballistics given the sound's real length; verified by a separate check; the cited unit test fails with the fix reverted (build/r31_revert.txt) (#478). |
+| 465 | Tools | phone-test.sh checks none of the 1.1.x features (viewer, meter during a take, turning labels) (Medium) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.2.0 validation): completed by #474 (verified); the run itself is phone-only. |
+| 469 | Photo | The photo shutter stays dead after the camera closes during a capture (Medium) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.2.0 validation): completed by #473 (verified). |
+| 473 | Photo | A long exposure interrupted by the camera closing leaves AE lock on for good and drops the stacked frames (Medium) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.2.0 validation): closePlan gives AE lock back and saves the stacked frames (or says nothing was saved); the tests fail reverted (build/r32_revert.txt); emulator: 84 frames saved and ae_lock false (a real AE-lock lens is phone-only). |
+| 474 | Tools | phone-test.sh's new 1.1.x checks read the whole run's log, not their own step (Low) | 2026-12-24 | 2026-12-24 | Cycle 20 (1.2.0 validation): each 1.1.x check reads only the lines after its step's count; build/r32_revert474.txt shows the flip. |

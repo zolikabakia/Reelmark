@@ -112,3 +112,5 @@ Cycle 19 (2026-12-24), on 1.1.7: four reviews (including older areas: LUT import
 Validation of 1.1.8 (2026-12-24): 8 fixes verified; #469 and #465 hold only in part (re-fix #473, #474); #475-#478 filed for cycle 20.
 
 Stopped 2026-12-24 ~09:25 at the person's request, before cycle 20: 1.1.9 (#473, #474, completing #469 and #465) is pushed, but its separate check did not run (the check agent stopped on an account error), so #473 and #474 wait for validation. Open for cycle 20: #475-#478 (Low). #25 needs the test phone; #303 is the person's decision.
+
+Validation of 1.2.0 (2026-12-24): #473, #474 (completing #469, #465) verified; the landscape redesign #479 and the level #480 hold only in part (re-fix #481-#485, including #482 High: the horizon line tilts the wrong way).

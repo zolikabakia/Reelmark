@@ -95,6 +95,11 @@ object MediaItems {
         else -> TrackStep.NOW
     }
 
+    /** The track of each take in a delete (1.1.4, #422): judged on every part of the take deleted
+     *  together ([parts]: take name and that part's outcomes), so one part that stays keeps the track. */
+    fun trackSteps(parts: List<Pair<String, List<Deleted>>>): Map<String, TrackStep> =
+            parts.groupBy({ it.first }, { it.second }).mapValues { (_, lists) -> trackStep(lists.flatten()) }
+
     /** The key of a photo item in the list (clips use their own MediaStore id): negative, so the
      *  two tables' ids never collide. */
     fun photoKey(id: Long): Long = -(id + 1)

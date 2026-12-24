@@ -62,7 +62,7 @@ person's decision as with #303). Don't change the repository's git config.
 ## Tests and checks
 
 ```
-gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 286): the 1.1.3 re-fixes (Release113Test: the viewer's TalkBack controls, its clip reset and WebM frame step, one meter ballistics for idle and takes, the turned box); the 1.1.2 fixes (Release112Test: the held stamp rule, the WebM sound timeline and muxer start, the press share, photo grouping, track deletion, the photos permission, the analysis publish, the round buttons, the viewer's rules, the meter's backlog, the upright gaps, the label turn); the 1.1.1 fixes (Release111Test: the track mode's clock, lens geometry, turns, names and frame ring, the analysis copy's size and loop, the colour profile rules, WebM pauses, sound timeline, muxer start and size limit, the pacing after a stall, the photo permission); the 1.1.0 features (Release110Test: photo shots and the Media filter, noise-robust peaking, log strengths and profiles, fractional pacing, WebM timing, VP9 greying, preview layouts, track rows and lens intrinsics); clip notes (incl. the move out of the
+gradlew testDebugUnitTest   JVM unit tests (src/test/kotlin, 307): the 1.1.4 fixes (Release114Test: the upright rows with a panel open and on a tablet, no label turn when the screen follows, the turned toast's clamp, the level and the upper half when sideways and locked, the idle meter's real time per read, a take's VU from the real rms, the stamps after a resume, the needle's fall, a take's track over its parts, the missing permission, the sound hold, the narrow round buttons, a failed muxer end, the viewer's decode size and redraw loop, the proxy's interleaving); the 1.1.3 re-fixes (Release113Test: the viewer's TalkBack controls, its clip reset and WebM frame step, one meter ballistics for idle and takes, the turned box); the 1.1.2 fixes (Release112Test: the held stamp rule, the WebM sound timeline and muxer start, the press share, photo grouping, track deletion, the photos permission, the analysis publish, the round buttons, the viewer's rules, the meter's backlog, the upright gaps, the label turn); the 1.1.1 fixes (Release111Test: the track mode's clock, lens geometry, turns, names and frame ring, the analysis copy's size and loop, the colour profile rules, WebM pauses, sound timeline, muxer start and size limit, the pacing after a stall, the photo permission); the 1.1.0 features (Release110Test: photo shots and the Media filter, noise-robust peaking, log strengths and profiles, fractional pacing, WebM timing, VP9 greying, preview layouts, track rows and lens intrinsics); clip notes (incl. the move out of the
                             settings file and one save per burst), presets and lens limits, frame
                             watch, audio meter (incl. who releases the microphone), orientation,
                             lens rules (frame rates, correction, listing, LEGACY stream cap),
@@ -142,13 +142,19 @@ adb pull /sdcard/Android/data/app.reelmark.camera/files/now.png
     Still tool takes them, #154), decoded back (Android's decoders; libjxl for JPEG XL) and
     compared with the grab, so it must reach 28 dB PSNR.
 
-Both need the permissions granted once (first start). These test hooks work only in debug builds,
+Both need the camera and microphone permissions: the launcher installs with `adb install -g`, which
+grants them; installed by hand, grant them once at the first start. These test hooks work only in debug builds,
 only on a fresh start, and only with plain file names (no folders); a release build ignores them.
 The self-test also has a `double-press` step (two presses 20 ms apart leave nothing recording).
 
 From the desktop, `gradlew assemble` also builds `build/libs/reelmark-launcher.jar` (source in
-`launcher/`), which runs the real app on the connected phone or emulator through adb, with no
-window of its own. If nothing is connected it starts the `Blackmagic` emulator itself (with
+`launcher/`), which runs the real app on an emulator through adb, with no window of its own. It
+picks emulators only, `emulator-5554` first (`emulator-5562` is never used); a phone plugged in at
+the same time is never touched, and runs only when named in `EMU_SERIAL`. It installs the debug APK
+with `-g` (the permissions granted), starts it with `--ez skip_onboarding true` so a fresh install
+goes straight to the camera, waits up to 4 minutes for a self-test result, and starts the test once
+more if no self-test line has appeared after 40 s (a launch dropped by the theme restart just after
+a boot). If no emulator is running it starts the `Blackmagic` emulator itself (with
 `-writable-system`, ANDROID_HOME set to the SDK for that process only, and `-qt-hide-window`, so
 no window appears or takes focus while the GPU keeps drawing), waits until it has booted and its
 cameras are up, and leaves it running for the next check (log: `%TEMP%/reelmark-emulator.log`):
@@ -188,6 +194,12 @@ several screenshots for comparison. Screenshots are full device resolution (2160
   `build/r25_viewer.py` (the viewer, three ways round), `build/r25_webm_runs.py` (a paused VP9 take's
   key frames, a failed write), `build/r25_tablet.py` (every screen at tablet sizes),
   `build/r23_layouts.py` (now any size, `TURN=1` turns the virtual phone), `build/r25_revert.py`.
+- 1.1.4 (debug builds, record tests): `--ez webm_fail_stop true` (the WebM muxer's end reported as
+  failed, as MediaMuxer.stop() throws: a take holding data must be kept, #428), `--ei pauses N` (with `pause_ms`: N pauses spread over the take, #440). `--es media_view tap_leave|tap_twice` (the newest clip tapped and Media left
+  at once, or an older clip tapped and the newest at once: no viewer, or only the newest, #439). Any launch: `--ez show_battery true|false` (Settings' battery label), `--es test_toast <text>`
+  (that message shown every 2 s from 3 s to 13 s, for screenshots of a turned toast, #434).
+  `build/r23_layouts.py` now turns the virtual phone for the sideways sheets by default (#427;
+  `ROT=1` forces the screen as before). Scripts: `build/r27_revert.py`.
 - 1.1.1 test extras (debug builds): `--ez vp9_fail_configure true` (the next VP9 encoder's set-up
   fails, #392), `--es layout_clip_shape auto|landscape|vertical` (any launch: the clip's shape for
   the layout sheets, #387). Scripts: `build/r23_masks.py` (focus assist and false colour three

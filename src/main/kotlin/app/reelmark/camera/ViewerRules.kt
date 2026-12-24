@@ -139,6 +139,19 @@ object ViewerRules {
         return steps[steps.size / 2] / 1000.0
     }
 
+    /** The decoder's sample size for a [w] x [h] picture (1.1.4, #420): its long side within
+     *  [maxSide] and its pixels within [maxPixels] (a canvas draws at most 100 MB; 24 M pixels of
+     *  ARGB is 96 MB), so a huge picture never runs the viewer out of memory. */
+    fun sampleSize(w: Int, h: Int, maxSide: Int, maxPixels: Long): Int {
+        if (w <= 0 || h <= 0) return 1
+        val bySide = Math.ceil(maxOf(w, h) / maxSide.toDouble()).toInt()
+        val byPixels = Math.ceil(Math.sqrt(w.toLong() * h / maxPixels.toDouble())).toInt()
+        return maxOf(1, bySide, byPixels)
+    }
+
+    /** The redraw loop goes on only while something moves (1.1.4, #419): playing or scrubbing. */
+    fun keepTicking(playing: Boolean, scrubbing: Boolean): Boolean = playing || scrubbing
+
     /** The clip's slate data as lines for the viewer (empty when it has none). */
     fun slateLines(reel: Int, scene: Int, take: Int, interior: Boolean, day: Boolean, project: String, director: String,
                    camera: String, operator: String, good: Boolean, colour: String): List<String> = buildList {

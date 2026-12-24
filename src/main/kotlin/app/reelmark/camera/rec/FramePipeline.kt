@@ -79,6 +79,9 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
 
         fun setLapse(intervalNs: Long, fps: Int) = rule.setLapse(intervalNs, fps)
 
+        /** The pause ends now (#440): see StampRule.release. */
+        fun release(monoNs: Long, bootNs: Long) = rule.release(monoNs, bootNs)
+
         /** A fractional rate (#299): about one frame per [intervalNs] kept and stamped that far apart. */
         fun setPace(intervalNs: Long) = rule.setPace(intervalNs)
 
@@ -99,6 +102,25 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
         @Volatile var held = false
         private var due = -1L      // GL thread
         private var last = -1L     // GL thread
+        /** When the take went on after a pause, on the monotonic and the boot clock (the camera
+         *  stamps frames on one of them); -1 for none (1.1.4, #440). */
+        @Volatile private var resumeMono = -1L
+        @Volatile private var resumeBoot = -1L
+
+        /** The pause ends at [monoNs] / [bootNs]: frames exposed before it are left out and the
+         *  first kept frame is stamped no earlier, so the key frame asked for at the resume isn't
+         *  stamped inside the pause and dropped (#440). */
+        fun release(monoNs: Long, bootNs: Long) {
+            resumeMono = monoNs
+            resumeBoot = bootNs
+            held = false
+        }
+
+        /** The resume time on the clock of [ts] (whichever is nearer), or -1. */
+        private fun resumeAt(ts: Long): Long {
+            if (resumeMono < 0) return -1L
+            return if (kotlin.math.abs(ts - resumeBoot) < kotlin.math.abs(ts - resumeMono)) resumeBoot else resumeMono
+        }
 
         fun setLapse(intervalNs: Long, fps: Int) {
             stepNs = 1_000_000_000L / maxOf(1, fps)
@@ -114,13 +136,24 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
                 due = -1L   // after the pause, the next frame is kept at once (a timelapse, a pace)
                 return -1L
             }
+            val r = resumeAt(ts)
+            if (r >= 0) {
+                if (ts < r) return -1L   // exposed before the resume: still the pause's (#440)
+                resumeMono = -1L
+                resumeBoot = -1L
+            }
             if (lapseNs <= 0L && paceNs > 0L) {
                 // a frame arriving up to half an interval early still counts: camera jitter never drops
                 // one; after a gap (a pause, a stall) the stamps take the real time up again, and the
                 // keeping starts again from that stamp, one grid for both (#394)
-                val r = app.reelmark.camera.TakeKind.paceFrame(due, last, ts, paceNs) ?: return -1L
-                due = r[0]
-                last = r[1]
+                val p = app.reelmark.camera.TakeKind.paceFrame(due, last, ts, paceNs) ?: return -1L
+                due = p[0]
+                last = p[1]
+                // the first frame after a resume is never stamped before it (#440)
+                if (r >= 0 && last < r) {
+                    last = r
+                    due = r + paceNs
+                }
                 return last
             }
             if (lapseNs <= 0L) return ts

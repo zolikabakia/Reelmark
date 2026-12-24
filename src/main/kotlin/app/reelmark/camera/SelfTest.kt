@@ -80,8 +80,10 @@ internal class SelfTest(private val a: CineActivity, private val path: String) {
             val n = a.testStills
             for (k in 1..n)
                 later(hold * k / (n + 1)) { a.stills.shoot() }
-            // pause a third of the way in and go on after pause_ms (0.5.1): one clip, the pause left out
-            if (a.testPauseMs > 0) later(hold / 3) {
+            // pause a third of the way in and go on after pause_ms (0.5.1): one clip, the pause left out;
+            // with the pauses extra, that many pauses spread over the take (1.1.4, #440)
+            val np = a.testPauses
+            if (a.testPauseMs > 0) for (k in 1..np) later(hold * k / (np + 2)) {
                 a.recorder.pause()
                 later(a.testPauseMs) { a.recorder.resume() }
             }

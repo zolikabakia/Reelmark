@@ -120,15 +120,27 @@ internal class MediaScreen(private val a: CineActivity) {
     /** The app went to the background: a playing clip stops. */
     fun pauseViewer() = viewer.pause()
 
+    /** Back from the background: the clip in the viewer again (#421). */
+    fun resumeViewer() = viewer.resume()
+
     /** Opens [c] in the viewer, with its proxy when it has one (looked up off the UI thread). */
+    /** The latest tap (#439): an earlier one's late lookup never opens the viewer. */
+    private var openToken = 0
+
     private fun openViewer(c: Clip) {
+        val token = ++openToken
         if (c.photo) {
             showViewer(c, null)
             return
         }
-        IO.execute {
+        // on its own thread, not behind the thumbnails (#439)
+        OPEN.execute {
             val p = proxiesOf(a.contentResolver, c.name).firstOrNull()
-            a.ui.post { showViewer(c, p) }
+            a.ui.post {
+                // only if Media is still shown and this is still the latest tap
+                if (token == openToken && a.tabNow() == CineActivity.TAB_MEDIA) showViewer(c, p)
+                else Log.i(TAG, "viewer not opened: the tap was overtaken or Media left (#439)")
+            }
         }
     }
 
@@ -138,6 +150,21 @@ internal class MediaScreen(private val a: CineActivity) {
     fun viewForTest(kind: String, tries: Int = 20) {
         if (all.isEmpty()) {
             if (tries > 0) a.ui.postDelayed({ viewForTest(kind, tries - 1) }, 500)
+            return
+        }
+        // a tap overtaken (#439): Media left at once (tap_leave), or a second clip tapped at once
+        // (tap_twice): no viewer, or only the second clip's
+        if (kind == "tap_leave" || kind == "tap_twice") {
+            val clips = all.filter { !it.photo }.sortedByDescending { it.added }
+            val c = clips.firstOrNull() ?: return
+            Log.i(TAG, "test: $kind with ${c.name} (#439)")
+            if (kind == "tap_twice" && clips.size > 1) {
+                openViewer(clips[1])
+                openViewer(c)
+            } else {
+                openViewer(c)
+                a.showTab(CineActivity.TAB_CAMERA)
+            }
             return
         }
         // two kinds (#416): the first opened and moved to 70 %, then the second opened in its place
@@ -286,6 +313,7 @@ internal class MediaScreen(private val a: CineActivity) {
             val needAsk = ArrayList<Uri>()
             val gone = ArrayList<String>()
             val asked = ArrayList<String>()   // takes whose clip waits for the system's confirmation
+            val parts = ArrayList<Pair<String, List<MediaItems.Deleted>>>()   // each deleted part's outcome, by take (#422)
             for (c in s) {
                 // every file of the item: a clip, or all of a photo's (#302)
                 val outcomes = ArrayList<MediaItems.Deleted>()
@@ -309,15 +337,7 @@ internal class MediaScreen(private val a: CineActivity) {
                 }
                 // and its take's track mode files, with the take's last part (#297, #379): not while
                 // the clip waits for the system's confirmation (a cancel keeps the clip and its track)
-                val take = TrackRules.Names.takeOf(c.name)
-                if (TrackRules.Names.deleteWith(take, staying)) {
-                    // only once the clip itself is gone (#404)
-                    when (MediaItems.trackStep(outcomes)) {
-                        MediaItems.TrackStep.NOW -> deleteTrack(take)
-                        MediaItems.TrackStep.AFTER_CONFIRM -> asked += take
-                        MediaItems.TrackStep.KEEP -> Log.i(TAG, "${c.name} wasn't deleted: its track stays (#404)")
-                    }
-                }
+                parts += TrackRules.Names.takeOf(c.name) to outcomes
                 // and its proxy, which Media never shows (#239)
                 for (pu in proxiesOf(a.contentResolver, c.name)) {
                     try {
@@ -328,6 +348,16 @@ internal class MediaScreen(private val a: CineActivity) {
                     } catch (e: Exception) {
                         Log.w(TAG, "proxy delete failed", e)
                     }
+                }
+            }
+            // each take's track, judged on all its parts deleted together (#422), only once the clips
+            // themselves are gone (#404)
+            for ((take, step) in MediaItems.trackSteps(parts)) {
+                if (!TrackRules.Names.deleteWith(take, staying)) continue
+                when (step) {
+                    MediaItems.TrackStep.NOW -> deleteTrack(take)
+                    MediaItems.TrackStep.AFTER_CONFIRM -> asked += take
+                    MediaItems.TrackStep.KEEP -> Log.i(TAG, "a part of $take wasn't deleted: its track stays (#404, #422)")
                 }
             }
             ClipNotes.removeAll(gone)   // one save for all of them (#89)
@@ -854,6 +884,8 @@ internal class MediaScreen(private val a: CineActivity) {
         /** One small pool shared by every Media screen of the process, with daemon threads: a
          *  rebuilt screen adds no threads (#125). */
         private val IO: ExecutorService = Executors.newFixedThreadPool(2) { r -> Thread(r, "rm-media").apply { isDaemon = true } }
+        /** Opening a clip has a thread of its own (#439). */
+        private val OPEN: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "rm-media-open").apply { isDaemon = true } }
 
         private var pruned = false
 

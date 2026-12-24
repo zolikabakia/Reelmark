@@ -209,6 +209,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     internal var testHoldMs = 2500L
     /** Record test: a pause this long a third of the way into the take (0.5.1). */
     internal var testPauseMs = 0L
+    internal var testPauses = 1
     internal var testDoublePress = false
     internal var testProxyOnAtPress = false
     internal var testProxyRace = false
@@ -661,6 +662,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // any launch (the desktop launcher's checks): the first-run screen counts as seen, so a
         // fresh install with its permissions granted (adb install -g) goes straight to the camera
         if (intent.getBooleanExtra("skip_onboarding", false) && hasCameraPermission()) Prefs.put(Prefs.ONBOARDED, true)
+        // any launch (debug): the battery label on or off (Settings > Monitoring), for the #434 shots
+        if (BuildConfig.DEBUG && intent.hasExtra("show_battery")) Prefs.put(Prefs.SHOW_BATTERY, intent.getBooleanExtra("show_battery", false))
+        // any launch (debug): a message shown again every 2 s for 12 s from 3 s on, for screenshots
+        // of a long toast with the labels turned (1.1.4, #434)
+        if (BuildConfig.DEBUG) intent.getStringExtra("test_toast")?.let { t ->
+            for (k in 0 until 6) ui.postDelayed({ showToast(t) }, 3000L + 2000L * k)
+        }
         // any launch: the first-run screen again (the tablet sheets, #414)
         if (intent.getBooleanExtra("show_onboarding", false)) Prefs.put(Prefs.ONBOARDED, false)
         // any launch: a tab opened (camera | media | settings), for screenshots (#414)
@@ -742,6 +750,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             ClipRecorder.testMaxBytes = getLongExtra("max_bytes", 0)
             ClipRecorder.webmFailConfigureForTest = getBooleanExtra("vp9_fail_configure", false)   // #392
             ClipRecorder.webmFailWriteAtForTest = getIntExtra("webm_fail_write", 0)   // #400
+            ClipRecorder.webmFailStopForTest = getBooleanExtra("webm_fail_stop", false)   // #428
             ClipRecorder.testFreeBytes = getLongExtra("free_bytes", -1)
             ClipRecorder.testFailStart = getBooleanExtra("fail_start", false)
             ClipRecorder.testFailProxyStart = getBooleanExtra("fail_proxy_start", false)
@@ -804,6 +813,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             }
             testHoldMs = getLongExtra("hold_ms", 2500)
             testPauseMs = getLongExtra("pause_ms", 0)   // 0.5.1
+            testPauses = getIntExtra("pauses", 1).coerceIn(1, 4)   // 1.1.4 (#440): more than one pause in a take
             testDoublePress = getBooleanExtra("double_press", false)
             testProxyOnAtPress = getBooleanExtra("proxy_on_at_press", false)   // #230
             testProxyRace = getBooleanExtra("proxy_race", false)   // #236
@@ -822,9 +832,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
         timecode = Hud.Timecode(this)
         root.addView(timecode)
-        battery = label(12f)
+        battery = label(12f).apply { gravity = android.view.Gravity.CENTER }   // turns in place (#434)
         root.addView(battery)
-        resBadge = label(11f)
+        resBadge = label(11f).apply { gravity = android.view.Gravity.CENTER }
         resBadge.setBackgroundColor(0xCC000000.toInt())
         resBadge.setPadding(Theme.dpi(5f), Theme.dpi(1f), Theme.dpi(5f), Theme.dpi(1f))
         root.addView(resBadge)
@@ -987,7 +997,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
      *  ballistics as the idle meter (VU or Peak as chosen). */
     private fun startTakeMeter() {
         val run = ++takeMeterRun
-        val bal = AudioMeter.Ballistics(Prefs.str(Prefs.METER).startsWith("vu"))
+        val vuChosen = Prefs.str(Prefs.METER).startsWith("vu")
+        // VU needs the sound's rms: a WebM take gives it; MediaRecorder gives only its peak, so an
+        // MP4 take's meter shows Peak (a peak taken as a sine's rms read 9-15 dB hot for speech, #431)
+        val rmsKnown = recorder.levels()[1] >= 0
+        val bal = AudioMeter.Ballistics(vuChosen && rmsKnown)
+        if (vuChosen && !rmsKnown) Log.i(TAG, "meter during the take: Peak (the recorder gives no average level, #431)")
         Thread({
             var last = SystemClock.elapsedRealtimeNanos()
             var since = last
@@ -1004,8 +1019,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 val now = SystemClock.elapsedRealtimeNanos()
                 val dt = (now - last) / 1e6   // the reading's real length
                 last = now
-                val p = recorder.maxAmplitude() / 32767.0
-                takeDb = bal.next(p, p / 1.414, dt)   // the recorder gives a peak: a sine's rms
+                val lv = recorder.levels()
+                takeDb = bal.next(lv[0], AudioMeter.takeRms(lv[0], lv[1]), dt)
                 if (takeMeterPending.compareAndSet(false, true)) ui.post(showTakeLevel)
                 polls++
                 sum += dt
@@ -1034,7 +1049,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** The screen stays upright (auto-rotate off) and the phone is held sideways: the camera
      *  screen's icons, readouts, tab labels and toasts turn a quarter, animated, to read upright. */
     internal fun updateGlyphTurn() {
-        val target = if (tab == TAB_CAMERA) GlyphTurn.target(deviceOrientation, 90 * (display?.rotation ?: 0)) else 0f
+        val target = if (tab == TAB_CAMERA) GlyphTurn.target(deviceOrientation, 90 * (display?.rotation ?: 0), screenFollows()) else 0f
         if (target == glyphTarget) return
         glyphTarget = target
         val from = GlyphTurn.deg
@@ -1058,12 +1073,33 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         Log.i(TAG, "labels turned ${target.toInt()} degrees (phone at $deviceOrientation, screen at ${90 * (display?.rotation ?: 0)}) (#413)")
     }
 
+    /** Whether the screen turns with the phone by itself: auto-rotate on and nothing locked (the
+     *  rotate button, the orientation lock). Then the labels never turn (#433). */
+    private fun screenFollows(): Boolean {
+        if (Prefs.integer(Prefs.ROTATE_TO) in 0..3 || Prefs.bool(Prefs.LOCK_ORIENT)) return false
+        return try {
+            android.provider.Settings.System.getInt(contentResolver, android.provider.Settings.System.ACCELEROMETER_ROTATION, 1) == 1
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    /** The toast's turned state last laid out (#434). */
+    private var toastQuarter = false
+
     private fun turnGlyphsNow() {
         if (!::toast.isInitialized) return
         toast.rotation = GlyphTurn.deg
-        // the short labels turn too (#418): the battery and the resolution badge
+        // the short labels turn too (#418): the battery and the resolution badge, their text centred in
+        // their boxes so it turns in place (#434)
         battery.rotation = GlyphTurn.deg
         resBadge.rotation = GlyphTurn.deg
+        // a turned toast is measured against the screen's height and kept on it (#434)
+        val q = GlyphTurn.quarter(GlyphTurn.deg)
+        if (q != toastQuarter) {
+            toastQuarter = q
+            relayout()
+        }
         invalidateAll(root)
     }
 
@@ -1122,13 +1158,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         ui.postDelayed(startLevelLater, 600)   // the level (B12): after the camera starts, never before it
         if (tab == TAB_MEDIA)
             media?.reload()
+        media?.resumeViewer()   // the clip back where it was (#421)
         if (firstResume) mark("resume: tone, ticker, audio")
     }
 
     override fun onPause() {
         resumed = false
         overlay.pause()   // no analysis copies in the background (#384)
-        media?.pauseViewer()   // a clip playing in the viewer stops (#408)
+        media?.pauseViewer()   // a clip in the viewer lets its decoder go (#408, #421)
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
         orientation.disable()
         ui.removeCallbacks(startLevelLater)
@@ -1302,6 +1339,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private var lastLeaveBack = 0L
 
     /** With 'Back twice to leave' (0.5.0) the first back on the bare camera screen only says so. */
+    /** The tab shown now (#439). */
+    internal fun tabNow() = tab
+
     private fun leaveOnBack(): Boolean {
         val now = SystemClock.uptimeMillis()
         if (!Prefs.bool(Prefs.BACK_TWICE) || ControlRules.backLeaves(lastLeaveBack, now)) {
@@ -1738,12 +1778,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         } else {
             readouts.setCells(cells, shownWeights(floatArrayOf(1.15f, 0.8f, 1.35f, 1.05f, 0.95f, 1.35f, 0.85f), 0))
         }
+        // only a changed text is set: TextView.setText asks for a new layout of the whole screen
+        // even for the same text, once a second from the ticker (#275)
         if (cc != null)
-            resBadge.text = if (photo.on) preview.currentPictureSize?.let { s ->
+            setTextIfChanged(resBadge, if (photo.on) preview.currentPictureSize?.let { s ->
                 val mp = s.width * s.height / 1e6
                 (if (mp < 10) "%.1fMP" else "%.0fMP").format(Locale.US, mp)
             } ?: ""
-            else "${preview.videoProfile.videoFrameHeight}p"
+            else "${preview.videoProfile.videoFrameHeight}p")
     }
 
     internal fun refreshAll() {
@@ -1774,6 +1816,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     }
 
     private fun visibleIf(b: Boolean) = if (b) View.VISIBLE else View.GONE
+
+    private fun setTextIfChanged(v: TextView, t: String) {
+        if (v.text.toString() != t)
+            v.text = t
+    }
+
 
     /** The readouts' widths with the hidden ones at 0 (Settings > Readouts shown, B13); cells
      *  [first].. of the full row. A hidden cell takes no room, isn't drawn or tapped. */
@@ -2700,7 +2748,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         if (battery.visibility != View.VISIBLE)
             return
         val pct = getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
-        battery.text = if (pct >= 0) "▮ $pct%" else ""
+        setTextIfChanged(battery, if (pct >= 0) "▮ $pct%" else "")   // #275
     }
 
     // ------------------------------------------------------------------------------------------
@@ -3056,7 +3104,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     private val levelListener = object : android.hardware.SensorEventListener {
         override fun onSensorChanged(e: android.hardware.SensorEvent) {
-            val rot = display?.rotation ?: 0
+            // the horizon of the side the person holds the phone on: the screen's own turn and the
+            // labels' turn together (#435)
+            val rot = Level.personRotation(display?.rotation ?: 0, glyphTarget)
             // a little smoothing, so the line doesn't shiver
             val roll = Level.roll(e.values[0], e.values[1], rot)
             val tilt = Level.tilt(e.values[0], e.values[1], e.values[2])
@@ -3238,7 +3288,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }
         if (!tapped) return   // a swipe: the engine ignores it too
         val tap = TouchRules.Tap.of(Prefs.str(Prefs.TAP_ACTION))
-        val upper = event.y < previewHost.height / 2f
+        val upper = TouchRules.upperHalf(event.x, event.y, previewHost.width.toFloat(), previewHost.height.toFloat(), glyphTarget)   // the person's top (#436)
         when (TouchRules.tap(Prefs.bool(Prefs.TOUCH_ON), tap, aeAfLocked, upper)) {
             TouchRules.Act.FOCUS -> {
                 // the engine focuses (and meters, unless focus only) on the tapped point
@@ -3563,6 +3613,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
         private fun placeWrap(v: View, cx0: Float, top: Float, measure: Boolean) {
             val cx = if (mirrorW > 0) mirrorW - cx0 else cx0
+            if (v === toast && GlyphTurn.quarter(GlyphTurn.deg)) {
+                placeTurnedToast(cx, top, measure)
+                return
+            }
             if (measure) {
                 v.measure(MeasureSpec.makeMeasureSpec(if (width > 0) width else 4000, MeasureSpec.AT_MOST),
                         MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
@@ -3571,6 +3625,25 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 val h = v.measuredHeight
                 v.layout((cx - w / 2f).roundToInt(), top.roundToInt(), (cx + w / 2f).roundToInt(), (top + h).roundToInt())
             }
+        }
+
+        /** The toast turned a quarter (#434): as wide as the screen is tall (its words then run down
+         *  the screen), its centre kept so all of it stays on the screen and off the status bar. */
+        private fun placeTurnedToast(cx: Float, top: Float, measure: Boolean) {
+            val d = Theme.dp(1f)
+            val minY = barInsets.top + 8 * d
+            val maxY = height - barInsets.bottom - 8 * d
+            if (measure) {
+                val maxW = maxOf(Theme.dpi(120f), (maxY - minY - 16 * d).roundToInt())
+                toast.measure(MeasureSpec.makeMeasureSpec(maxW, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+                return
+            }
+            val w = toast.measuredWidth
+            val h = toast.measuredHeight
+            // turned, its width runs down the screen and its height across
+            val cy = ControlRules.clampCentre(top + h / 2f, w / 2f, minY, maxY)
+            val ccx = ControlRules.clampCentre(cx, h / 2f, barInsets.left + 8 * d, width - barInsets.right - 8 * d)
+            toast.layout((ccx - w / 2f).roundToInt(), (cy - h / 2f).roundToInt(), (ccx + w / 2f).roundToInt(), (cy + h / 2f).roundToInt())
         }
 
         /** Upright with a vertical clip (the real-phone run's highest finding): the 9:16 picture as
@@ -3672,10 +3745,6 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
                 var y = top
                 val tcH = 60 * d
-                // clear of the round buttons at the row's right (and as far in at its left, so it
-                // stays centred): they covered its last digits (1.1.1, the #387 sheets at 1080x2340)
-                place(timecode, left + 104 * d, y, right - 104 * d, y + tcH, m)
-                place(battery, left + 12 * d, y + 18 * d, left + 120 * d, y + 42 * d, m)
                 y += tcH
                 val statusH = 84 * d
                 val readH = 58 * d
@@ -3688,6 +3757,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                     onboarding?.let { place(it.view(), 0f, 0f, w, h, m) }
                     return
                 }
+                // clear of the round buttons at the row's right (and as far in at its left, so it
+                // stays centred): they covered its last digits (1.1.1, the #387 sheets at 1080x2340).
+                // Placed here, after the vertical clip's own layout has returned: placed before it
+                // too, the timecode and battery moved and moved back in every pass, and each move
+                // was an accessibility change (#275)
+                place(timecode, left + 104 * d, top, right - 104 * d, top + tcH, m)
+                place(battery, left + 12 * d, top + 18 * d, left + 120 * d, top + 42 * d, m)
                 // the preview layout (#300, #387): full screen fills the whole area behind the controls
                 // with what lies outside the frame dimmed; the other two keep the picture in its own
                 // row, nothing over it
@@ -3695,20 +3771,19 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 val barsUpright = layoutMode == ControlRules.PreviewLayout.BARS
                 // the panel's room only while it is open, and what height is left spread over three gaps
                 // instead of one blank band under the tools (#412)
-                val panelRoom = if (panel.isOpen) panelH + 6 * d else 0f
+                // the rows stay where they are whether a panel is open or not (#432); the spare height
+                // in at most 48 dp gaps, the rest centring the block on a tall screen (#425)
                 val controlsH = statusH + readH + toolH
-                val left2 = contentBottom - y
-                var pvH = minOf((right - left) / frameRatio(), left2 - controlsH - panelRoom - storH - 16 * d)
-                if (pvH < 120 * d)
-                    pvH = maxOf(100 * d, left2 - controlsH - panelRoom)
-                val gap = ControlRules.uprightGap(left2, pvH, controlsH, panelRoom, storH + 12 * d)
+                val rows = ControlRules.uprightRows(y, contentBottom, (right - left) / frameRatio(), controlsH, storH + 12 * d,
+                        panelH, panel.isOpen, 48 * d, 120 * d, d)
+                val pvH = rows[1]
                 run {
-                    y += gap
+                    y = rows[0]
                     val box = ControlRules.previewBox(layoutMode, left, if (layoutMode == ControlRules.PreviewLayout.FILL) top else y,
                             right, if (layoutMode == ControlRules.PreviewLayout.FILL) contentBottom else y + pvH, frameRatio(), y, y + pvH, topAligned = true)
                     place(previewHost, box[0], box[1], box[2], box[3], m)
                     this@CineActivity.overlay.surroundRatio = if (layoutMode == ControlRules.PreviewLayout.FILL) frameRatio() else 0f
-                    y += pvH + gap
+                    y = rows[2]
                 }
                 val sideW = (right - left) * 0.27f
                 place(histogram, left + 8 * d, y + 10 * d, left + 8 * d + sideW, y + statusH - 10 * d, m)
@@ -3729,11 +3804,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 place(tools, left + 16 * d, y, right - 16 * d, y + toolH, m)
                 y += toolH
                 val pw3 = minOf(right - left, 560 * d)   // a panel, not a stretch, on a tablet (#414)
-                place(panel.view(), (left + right - pw3) / 2, y + 6 * d, (left + right + pw3) / 2, y + 6 * d + panelH, m)
-                y += panelRoom + gap
+                // the open panel lies over the gap and the storage card: nothing moves (#432)
+                place(panel.view(), (left + right - pw3) / 2, rows[4], (left + right + pw3) / 2, rows[4] + panelH, m)
                 val sw = minOf(220 * d, (right - left) * 0.6f)
-                val sy = y + 6 * d
-                if (sy + storH > contentBottom - 4 * d)
+                val sy = rows[3] + 6 * d
+                // the open panel covers the card's place: the card steps aside, not drawn through it (#432)
+                if (panel.isOpen || sy + storH > contentBottom - 4 * d)
                     place(storage, 0f, 0f, 0f, 0f, m)
                 else
                     place(storage, (w - sw) / 2, sy, (w + sw) / 2, sy + storH, m)
@@ -3808,10 +3884,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                     val by = vt + vh - botH - 4 * d + (botH - bs) / 2
                     val sideRoom = box[0] - left
                     // never over the storage card on a narrow screen (#407)
-                    val rb2 = ControlRules.barsRoundButtons(vl, sideW, cx, sw, gap, sideRoom, bs, d)
+                    val rb2 = ControlRules.barsRoundButtons(vl, sideW, cx, sw, gap, sideRoom, bs, d, vl + vw - 6 * d - sideW)
                     val s2 = rb2[1]
                     val by2 = vt + vh - botH - 4 * d + (botH - s2) / 2
-                    if (rb2[0] == 1f) {
+                    if (rb2[0] == 3f) {
+                        place(rotateBtn, 0f, 0f, 0f, 0f, m)   // no room: hidden, never over the card (#426)
+                        place(hideBtn, 0f, 0f, 0f, 0f, m)
+                    } else if (rb2[0] == 1f) {
                         val gx = left + (sideRoom - bs) / 2
                         val my = (top + bottom) / 2
                         place(rotateBtn, gx, my - bs - 4 * d, gx + bs, my - 4 * d, m)
@@ -3984,6 +4063,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             ClipRecorder.testMaxBytes = 0
             ClipRecorder.webmFailConfigureForTest = false
             ClipRecorder.webmFailWriteAtForTest = 0
+            ClipRecorder.webmFailStopForTest = false
             ClipRecorder.testFreeBytes = -1
             ClipRecorder.testFailStart = false
             ClipRecorder.testFailProxyStart = false

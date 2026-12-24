@@ -3,6 +3,15 @@
 Measured on the Android emulator "Blackmagic" (Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
 RAM), debug build, back camera unless noted.
 
+## 1.1.4 (2026-12-24): review cycle 17's fixes
+
+The self-test after a cold boot and one warm-up take (`build/r10_selftest.py`): the camera opened
+579 / 596 ms from the start (3D / tiled LUT path), the take started 38 / 39 ms and its first frame
+came 76 / 64 ms after the press, in line with 1.1.0. One change lightens the idle screen: the
+camera screen no longer lays itself out again once a second (the resolution badge's unchanged text
+asked for it, and the timecode and battery were placed twice in each pass, #275). The camera still
+draws ~47 frames a second behind the Media and Settings tabs, as before (#445, open).
+
 ## 1.1.0 (2026-12-24): the feature requests #297-#302
 
 Same emulator, debug build, a fresh cold boot and one warm-up take (`build/r18_coldstart.py`, the

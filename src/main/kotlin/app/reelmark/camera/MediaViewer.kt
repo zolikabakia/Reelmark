@@ -82,6 +82,7 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
             }
             override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) = Unit
             override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                if (player != null) wantedMs = positionMs()   // back at the same place (#421)
                 releasePlayer()
                 surface?.release()
                 surface = null
@@ -95,8 +96,11 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
     /** Opens [c]: [proxyUri] is its proxy, if it has one. */
     fun show(c: MediaScreen.Clip, proxyUri: Uri?) {
         close(false)
-        // nothing of the last clip carries over: its place, length, frame step, size (#416)
+        // nothing of the last clip carries over: its place, length, frame step, size (#416), nor the
+        // last photo's pair (#439)
         st.reset()
+        processedIndex = -1
+        rawIndex = -1
         item = c
         proxy = proxyUri
         showingProxy = false
@@ -165,10 +169,18 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
         Log.i(TAG, "test: moved to $ms ms of $durationMs")
     }
 
-    /** The app went to the background: the clip stops playing. */
+    /** The app went to the background: the player and its decoder are let go, the place kept (#421). */
     fun pause() {
-        player?.let { if (prepared && it.isPlaying) it.pause() }
+        if (player != null) {
+            wantedMs = positionMs()
+            releasePlayer()
+        }
         root.invalidate()
+    }
+
+    /** Back from the background: the clip again, where it was. */
+    fun resume() {
+        if (isOpen && item?.photo == false && player == null && surface != null) startClip()
     }
 
     // ---- the clip ----------------------------------------------------------------------------
@@ -248,6 +260,12 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
             a.showToast("This clip can't be opened here: try Open in…")
             releasePlayer()
         }
+        tick()
+    }
+
+    /** Redraws a little later, once: the loop then goes on only while playing or scrubbing (#419). */
+    private fun tick() {
+        root.removeCallbacks(ticker)
         root.post(ticker)
     }
 
@@ -290,7 +308,7 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
         override fun run() {
             if (!isOpen || player == null) return
             if (!scrubbing) root.invalidate()
-            root.postDelayed(this, 50)
+            if (ViewerRules.keepTicking(player?.isPlaying == true, scrubbing)) root.postDelayed(this, 50)
         }
     }
 
@@ -314,6 +332,7 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
         }
         root.invalidate()
         root.nodesChanged()
+        tick()
     }
 
     private fun step(dir: Int) {
@@ -332,6 +351,7 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
         wantedMs = ms
         mp.seekTo(ms, if (exact) MediaPlayer.SEEK_CLOSEST else MediaPlayer.SEEK_PREVIOUS_SYNC)
         root.invalidate()
+        tick()
     }
 
     private fun applyVolume() {
@@ -385,6 +405,7 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
                 processedIndex = p
                 rawIndex = r
                 showingRaw = p < 0
+                root.nodesChanged()   // the JPEG / RAW controls are there now (#430)
                 loadPicture()
             }
         }
@@ -400,11 +421,13 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
         IO.execute {
             val bmp: Bitmap? = try {
                 ImageDecoder.decodeBitmap(ImageDecoder.createSource(a.contentResolver, uri)) { d, info, _ ->
-                    val big = maxOf(info.size.width, info.size.height)
-                    if (big > limit) d.setTargetSampleSize(Math.ceil(big / limit.toDouble()).toInt())
+                    // within a pixel budget, in 8-bit sRGB: an HDR picture would decode as 16-bit (#420)
+                    d.setTargetSampleSize(ViewerRules.sampleSize(info.size.width, info.size.height, limit, MAX_PIXELS))
+                    d.setTargetColorSpace(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
                     d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // OutOfMemoryError included: a picture too big shows a note, never ends the app (#420)
                 Log.w(TAG, "viewer: the picture can't be shown: $e")
                 null
             }
@@ -414,6 +437,7 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
             a.ui.post {
                 if (item !== c) return@post
                 photo.set(shown)
+                root.nodesChanged()   // (#430)
                 photoNote = when {
                     bmp != null -> ""
                     showingRaw -> "This phone can't show the RAW (DNG) here: try Open in…"
@@ -873,6 +897,8 @@ internal class MediaViewer(private val a: CineActivity, private val onClose: () 
 
     companion object {
         private const val TAG = "MediaViewer"
+        /** The most pixels a photo is decoded to (96 MB in ARGB, under a canvas's 100 MB, #420). */
+        const val MAX_PIXELS = 24_000_000L
         private val IO = Executors.newSingleThreadExecutor { r -> Thread(r, "rm-viewer").apply { isDaemon = true } }
     }
 }

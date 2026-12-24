@@ -32,7 +32,8 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
                  private val bitrate: Int, private val audio: Boolean, private val audioSource: Int, private val channels: Int,
                  private val audioBitrate: Int, private val mic: AudioDeviceInfo?,
                  private val maxBytes: Long = Long.MAX_VALUE, private val onFull: (String) -> Unit = {},
-                 private val failConfigureForTest: Boolean = false, private val failWriteAtForTest: Int = 0) {
+                 private val failConfigureForTest: Boolean = false, private val failWriteAtForTest: Int = 0,
+                 private val failStopForTest: Boolean = false) {
     private var video: MediaCodec? = null
     private var sound: MediaCodec? = null
     private var record: AudioRecord? = null
@@ -176,8 +177,23 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
     /** The loudest sample since the last call (0..32767), for the meters. */
     fun maxAmplitude(): Int = amplitude.also { amplitude = 0 }
 
+    @Volatile private var sumSq = 0.0
+    @Volatile private var samplesSince = 0L
+
+    /** The sound's peak and rms (0..1) since the last call (#431): the take's VU meter averages the
+     *  real level, as the idle meter does. */
+    fun levels(): DoubleArray {
+        val p = amplitude / 32767.0
+        val rms = app.reelmark.camera.AudioMeter.rmsOf(sumSq, samplesSince)
+        amplitude = 0
+        sumSq = 0.0
+        samplesSince = 0
+        return doubleArrayOf(p, rms)
+    }
+
     /** Ends the clip: the encoders finish, the file is closed. Throws if nothing was written. */
     fun stop() {
+        timeline.endHold()   // no more waiting for the microphone's clock (#424)
         running = false
         try {
             video?.signalEndOfInputStream()
@@ -190,17 +206,25 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
         synchronized(lock) {
             // stopped before the sound's format came: the pictures are kept, without sound (#401)
             if (!started && !closed) startIf(WebmTiming.muxerStart(videoTrack, soundOn, soundTrack, 0L, stopping = true))
+            // what waited for the microphone's clock goes in as it is (#424)
+            if (heldSound.isNotEmpty() && started && !closed) flushHeldSound()
             closed = true
             val m = muxer
             check(started && m != null) { "no frame reached the WebM clip" }
-            if (writeFailed) {
-                // after a failed write (storage full) the end may fail too: the file is kept (#400)
-                try {
-                    m.stop()
-                } catch (e: RuntimeException) {
-                    Log.w(TAG, "WebM end after a failed write: $e; the file is kept as written (#400)")
-                }
-            } else m.stop()
+            try {
+                m.stop()
+                // a debug hook (#428): the end reported as failed, as MediaMuxer.stop() throws. A
+                // real write failure at the end can't be made safely: with the muxer's own
+                // descriptor made read-only, Android 15's native WebM writer aborted the whole app
+                // (a ubsan overflow in its end) instead of throwing, so the free-space guard,
+                // which stops a take well before the disk is full (#252), is the real protection
+                if (failStopForTest) throw IllegalStateException("test hook (#428): the muxer's end failed")
+            } catch (e: RuntimeException) {
+                // whatever the cause (a full disk may show only now), a take that holds pictures is
+                // kept as written (#400, #428); only an empty one counts as failed
+                if (!WebmTiming.keepAfterStopFailure(bytes, writeFailed)) throw e
+                Log.w(TAG, "WebM end failed: $e; the file is kept as written ($bytes bytes, #428)")
+            }
         }
     }
 
@@ -277,8 +301,16 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
                 if (n > 0) {
                     emptySinceMs = -1L
                     var peak = 0
-                    for (k in 0 until n) { val a = kotlin.math.abs(buf[k].toInt()); if (a > peak) peak = a }
+                    var sq = 0.0
+                    for (k in 0 until n) {
+                        val a = kotlin.math.abs(buf[k].toInt())
+                        if (a > peak) peak = a
+                        val v = a / 32768.0
+                        sq += v * v
+                    }
                     if (peak > amplitude) amplitude = peak
+                    sumSq += sq
+                    samplesSince += n
                     val first = frames
                     frames += n / channels
                     // the microphone's own clock where it gives it, else the read's end less its length
@@ -327,6 +359,19 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
     private var lagSum = 0L
     private var lagMax = 0L
     private var lagN = 0
+
+    /** Sound packets held for the microphone's clock (#424): bytes, time, flags. */
+    private val heldSound = ArrayList<Triple<ByteArray, Long, Int>>()
+
+    private fun flushHeldSound() {
+        val held = ArrayList(heldSound)
+        heldSound.clear()
+        val info = MediaCodec.BufferInfo()
+        for ((b, pts, flags) in held) {
+            info.set(0, b.size, pts, flags)
+            write(false, ByteBuffer.wrap(b), info)
+        }
+    }
 
     /** Debug builds: how far behind the microphone the sound is read (its last sample's time
      *  [endUs] against now), logged every 5 s for the phone run (#417). */
@@ -421,7 +466,20 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
             if (pauses.inside(mono)) return
             if (baseUs < 0) baseUs = mono
             WebmTiming.place(mono, true, baseUs, pauses) ?: return
-        } else WebmTiming.placeSound(info.presentationTimeUs + timeline.correctionUs, baseUs, pauses) ?: return
+        } else {
+            // the sound waits (at most 150 ms) for the microphone's clock, so every packet gets the
+            // same correction and none are squeezed against the ones before (#424)
+            if (timeline.holding(nowUs)) {
+                val b = ByteArray(info.size)
+                data.position(info.offset)
+                data.limit(info.offset + info.size)
+                data.get(b)
+                heldSound += Triple(b, info.presentationTimeUs, info.flags)
+                return
+            }
+            if (heldSound.isNotEmpty()) flushHeldSound()
+            WebmTiming.placeSound(info.presentationTimeUs + timeline.correctionUs, baseUs, pauses) ?: return
+        }
         val out = MediaCodec.BufferInfo()
         data.position(info.offset)
         data.limit(info.offset + info.size)
@@ -561,7 +619,20 @@ object WebmTiming {
             s0Us = us
             fromFallback = fallback
             firstFrame = micFrame
+            beganAtUs = us
             return true
+        }
+
+        private var beganAtUs = -1L
+        @Volatile private var holdEnded = false
+
+        /** Whether sound is held for the microphone's clock (#424): begun on the fallback clock,
+         *  the clock not come yet, for at most [HOLD_US]. */
+        fun holding(nowUs: Long): Boolean = fromFallback && !holdEnded && s0Us >= 0 && nowUs - beganAtUs < HOLD_US
+
+        /** No more waiting (the take stops). */
+        fun endHold() {
+            holdEnded = true
         }
 
         /** The time of the next samples to queue. */
@@ -579,6 +650,13 @@ object WebmTiming {
             fromFallback = false
         }
     }
+
+    /** How long the sound waits for the microphone's clock at most (#424). */
+    const val HOLD_US = 150_000L
+
+    /** After the muxer's end failed, whether the take is kept (#428): when it holds data, whatever
+     *  the cause. */
+    fun keepAfterStopFailure(bytes: Long, writeFailed: Boolean): Boolean = bytes > 0 || writeFailed
 
     /** The take stops when the file has reached [maxBytes] less a margin for the end (#393). */
     fun overLimit(bytes: Long, maxBytes: Long): Boolean = bytes >= maxBytes - minOf(maxBytes / 50, 8_000_000L)

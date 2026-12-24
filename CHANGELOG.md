@@ -9,6 +9,42 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.1.4 (2026-12-24)
+
+Fixes from review cycle 17:
+
+- **Nothing moves when a panel opens upright** (`#432`): with a 16:9 clip the picture, the record
+  button and the readouts stay put; an open panel lies over the storage card instead of pushing the
+  screen up (it no longer jumps at the start of a take). On a tablet the gaps stay small and the
+  controls sit centred (`#425`).
+- **Labels turn only when the screen doesn't** (`#433`): with auto-rotate on, the labels no longer
+  swing a quarter turn and back. With the screen locked, turned messages stay on the screen and the
+  battery turns in its own corner (`#434`); the tool rail's 'A' badges turn too (`#429`), and the
+  Slate, the first-run screen and the panel lock keep their icons level with their text (`#437`).
+- **The level reads level sideways with the screen locked** (`#435`), and 'upper half brighter'
+  means the half that is up for you (`#436`).
+- **The meters**: the idle meter counts every sample it reads, so it rises at the right speed on
+  phones that deliver sound in larger blocks (`#438`); during a VP9 take VU uses the real loudness of
+  the sound (an MP4 take shows Peak, as Settings now says) (`#431`); the needle falls at the same speed
+  in a take as before it (`#441`).
+- **VP9 takes**: the picture after each resume starts clean on a key frame (`#440`); the first sound
+  waits briefly for the microphone's clock instead of being squeezed (`#424`); a take whose file can't
+  be finished cleanly is kept when it holds pictures (`#428`).
+- **The viewer**: no more redraw loops piling up (`#419`); very large or HDR pictures open scaled
+  instead of crashing (`#420`); it lets go of the player in the background and picks up the clip on
+  return (`#421`); a clip opens promptly and never on another tab (`#439`); TalkBack hears about the
+  JPEG / RAW controls (`#430`).
+- **Deleting** a multi-part take keeps its track while any part remains (`#422`); the first-run
+  screen recovers when only the photos permission is blocked (`#423`); sideways the round buttons
+  hide on very narrow screens rather than covering the card or meters (`#426`).
+- **Older items**: proxies are written with sound and picture interleaved (`#26`); with lens
+  correction off, focus and metering regions use the uncorrected frame (`#99`); the camera screen no
+  longer sends accessibility updates every second (`#275`).
+- Tools and docs: sideways layout sheets turn the virtual phone (`#427`); BUILDING.md describes the
+  desktop launcher as it is (`#443`); README points to the phone runs instead of counting them (`#444`).
+
+Known limits: as for 1.1.0 below.
+
 ## 1.1.3 (2026-12-24)
 
 Re-fixes of three 1.1.2 changes that a separate check found to hold only in part:

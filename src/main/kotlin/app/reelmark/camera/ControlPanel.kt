@@ -1064,7 +1064,7 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
                 c.drawText(text, w / 2, h / 2 - (fm.ascent + fm.descent) / 2, txt)
             } else {
                 fg.color = col
-                Icons.draw(c, if (on) Icons.LOCK else Icons.UNLOCK, w / 2, h / 2, minOf(w, h) * 0.55f, fg)
+                Icons.draw(c, if (on) Icons.LOCK else Icons.UNLOCK, w / 2, h / 2, minOf(w, h) * 0.55f, fg, turn = false)   // (#437)
             }
         }
 

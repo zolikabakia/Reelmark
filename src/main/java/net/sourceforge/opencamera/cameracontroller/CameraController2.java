@@ -4940,7 +4940,14 @@ public class CameraController2 extends CameraController {
                 return crop_rect;
             }
         }
-        Rect sensor_rect = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+        // Reelmark (#99): with lens distortion correction OFF, Camera2's region coordinates (focus,
+        // metering, faces) follow the pre-correction active array, not the corrected one
+        Rect sensor_rect = null;
+        if( distortion_correction_mode == CaptureRequest.DISTORTION_CORRECTION_MODE_OFF )
+            sensor_rect = characteristics.get(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE);
+        if( sensor_rect == null )
+            sensor_rect = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+        sensor_rect = new Rect(sensor_rect);
         sensor_rect.right -= sensor_rect.left;
         sensor_rect.left = 0;
         sensor_rect.bottom -= sensor_rect.top;

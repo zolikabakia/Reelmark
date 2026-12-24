@@ -39,6 +39,15 @@ object Level {
         return Math.toDegrees(atan2(sx.toDouble(), sy.toDouble())).toFloat()
     }
 
+    /** The quarter (0-3) the person sees the screen in: the display rotation [displayRot] and the
+     *  labels' turn [turnDeg] (GlyphTurn: what the screen didn't turn with the phone) together, so
+     *  with the screen locked upright and the phone sideways the horizon is the person's (1.1.4,
+     *  #435: it read ~90 degrees and never level). */
+    fun personRotation(displayRot: Int, turnDeg: Float): Int {
+        val deg = (displayRot and 3) * 90 + Math.round(turnDeg / 90f) * 90
+        return (((deg / 90) % 4) + 4) % 4
+    }
+
     /** The tilt, in degrees: 0 when the phone stands upright, positive when its top leans back. */
     fun tilt(gx: Float, gy: Float, gz: Float): Float =
             Math.toDegrees(atan2(gz.toDouble(), sqrt((gx * gx + gy * gy).toDouble()))).toFloat()

@@ -82,6 +82,11 @@ class OverlayDrawer {
 
     /** The level (B12), centred on the visible picture, in the style chosen. */
     private fun drawLevel(c: Canvas, w: Int, h: Int) {
+        // turned with the labels, so its marks lie along the person's horizon (#435)
+        GlyphTurn.withTurn(c, w.toFloat(), h.toFloat()) { bw, bh -> drawLevelIn(c, bw.toInt(), bh.toInt()) }
+    }
+
+    private fun drawLevelIn(c: Canvas, w: Int, h: Int) {
         val style = app.reelmark.camera.Level.Style.of(Prefs.str(Prefs.LEVEL_STYLE))
         // the Monitoring tools' quick toggle turns it off without losing the style (0.5.1)
         if (style == app.reelmark.camera.Level.Style.OFF || !Prefs.bool(Prefs.LEVEL_ON) || !levelKnown) return

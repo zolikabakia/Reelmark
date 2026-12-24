@@ -280,7 +280,8 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
                     s.mr?.resume()
                     s.webm?.resume()   // asks the encoder for a key frame first (#397)
                     s.pmr?.resume()
-                    if (s.webm != null) s.target?.held = false
+                    // frames exposed before the resume stay out, so the key frame isn't dropped (#440)
+                    if (s.webm != null) s.target?.release(System.nanoTime(), SystemClock.elapsedRealtimeNanos())
                 }
                 pausedTotal += SystemClock.uptimeMillis() - pausedAt
                 clock.resume(System.nanoTime())
@@ -304,6 +305,19 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             if (s.spec.audio) mr.maxAmplitude else 0
         } catch (e: RuntimeException) {
             0
+        }
+    }
+
+    /** The sound since the last call: its peak and rms (0..1), the rms -1 where the recorder
+     *  gives only its peak (MediaRecorder) (#431). */
+    fun levels(): DoubleArray {
+        val s = recording ?: return doubleArrayOf(0.0, -1.0)
+        s.webm?.let { return if (s.spec.audio) it.levels() else doubleArrayOf(0.0, 0.0) }
+        val mr = s.mr ?: return doubleArrayOf(0.0, -1.0)
+        return try {
+            doubleArrayOf(if (s.spec.audio) mr.maxAmplitude / 32767.0 else 0.0, -1.0)
+        } catch (e: RuntimeException) {
+            doubleArrayOf(0.0, -1.0)
         }
     }
 
@@ -837,7 +851,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             if (testMaxBytes > 0) webmMax = minOf(webmMax, testMaxBytes)
             val w = WebmWriter(pfd.fileDescriptor, spec.width, spec.height, spec.fps, spec.bitrate, spec.audio, spec.audioSource,
                     spec.channels, spec.audioBitrate, spec.mic, webmMax, { why -> h.post { if (recording?.webm != null) finish(why) } },
-                    webmFailConfigureForTest.also { webmFailConfigureForTest = false }, webmFailWriteAtForTest)
+                    webmFailConfigureForTest.also { webmFailConfigureForTest = false }, webmFailWriteAtForTest, webmFailStopForTest)
             s.webm = w
             w.prepare()
             val surface = w.surface ?: error("no encoder surface")
@@ -1135,6 +1149,60 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
 
     /** One proxy file: proxy picture with take times in [from, to) written at (time - timeBase),
      *  and the part's sound moved by [audioShiftUs]. */
+    /** A part's sound, written into the proxy beside its pictures (#26). */
+private inner class AudioFeed(part: Uri, private val mux: MediaMuxer, private val out: Int, private val shiftUs: Long) {
+        private val ex = MediaExtractor()
+        private val buf = ByteBuffer.allocate(1 shl 20)
+        private val info = MediaCodec.BufferInfo()
+        private var done = true
+        private var last = -1L
+
+        init {
+            try {
+                ex.setDataSource(context, part, null)
+                val t = track(ex, "audio/")
+                if (t >= 0) {
+                    ex.selectTrack(t)
+                    done = false
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "proxy sound unreadable: $e")
+            }
+        }
+
+        /** Writes the sound due by [videoUs]. */
+        fun upTo(videoUs: Long) {
+            while (!done) {
+                val t = maxOf(0L, ex.sampleTime + shiftUs)
+                if (ex.sampleTime < 0) { done = true; return }
+                if (!audioFirst(t, videoUs)) return
+                writeOne(t)
+            }
+        }
+
+        /** Writes what is left. */
+        fun rest() {
+            while (!done) {
+                if (ex.sampleTime < 0) { done = true; return }
+                writeOne(maxOf(0L, ex.sampleTime + shiftUs))
+            }
+        }
+
+        private fun writeOne(t: Long) {
+            val n = ex.readSampleData(buf, 0)
+            if (n < 0) { done = true; return }
+            if (t > last) {
+                val sync = ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
+                info.set(0, n, t, if (sync) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                mux.writeSampleData(out, buf, info)
+                last = t
+            }
+            ex.advance()
+        }
+
+        fun release() = try { ex.release() } catch (_: Exception) { }
+    }
+
     private fun makeProxyPart(spec: Spec, part: Uri, proxyName: String, proxyFormat: MediaFormat, pieces: List<File>,
                               pieceStart: LongArray, proxyStart: Long, mainVideoStart: Long, from: Long, to: Long,
                               timeBase: Long, audioShiftUs: Long): Boolean {
@@ -1158,6 +1226,9 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
             val info = MediaCodec.BufferInfo()
             var frames = 0
             var lastWritten = -1L
+            // the sound goes in beside the pictures, in time order (#26: it went in after all the
+            // pictures, so a player streaming the proxy waited for the end of the file for its sound)
+            val feed = if (aOut >= 0) AudioFeed(part, m, aOut, audioShiftUs) else null
             for ((j, piece) in pieces.withIndex()) {
                 val ex = MediaExtractor()
                 try {
@@ -1184,6 +1255,7 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
                             val w = maxOf(0L, tt - timeBase)
                             if (w > lastWritten) {
                                 val sync = ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
+                                feed?.upTo(w)   // the sound due by this picture first (#26)
                                 info.set(0, sz, w, if (sync) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
                                 m.writeSampleData(vOut, buf, info)
                                 lastWritten = w
@@ -1198,8 +1270,8 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
                 }
             }
             check(frames > 0) { "no proxy picture for $proxyName" }
-            if (aOut >= 0)
-                withExtractor(part) { a -> track(a, "audio/").takeIf { it >= 0 }?.let { copy(a, it, m, aOut, audioShiftUs) } }
+            feed?.rest()
+            feed?.release()
             m.stop()
             if (testProxyDelayMs > 0) {   // test hook (#244): time to delete the clip in Media meanwhile
                 Log.i(TAG, "proxy $proxyName held ${testProxyDelayMs} ms before it is published (test)")
@@ -1308,6 +1380,9 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
 
         /** Debug test hook (webm_fail_write, #400): the WebM take's Nth write fails (0: none). */
         @Volatile var webmFailWriteAtForTest = 0
+
+        /** Debug test hook (webm_fail_stop, #428): the WebM muxer's end fails (its file closed under it). */
+        @Volatile var webmFailStopForTest = false
         @Volatile var testFreeBytes = -1L
         @Volatile var testFailStart = false
         @Volatile var testFailProxyStart = false
@@ -1578,6 +1653,23 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
 
         private fun track(ex: MediaExtractor, prefix: String): Int =
                 (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith(prefix) == true } ?: -1
+
+        /** In which order two tracks' samples go into a file so they lie side by side (#26): the
+         *  sound sample at [audioUs] goes before the picture at [videoUs] when it is due by then.
+         *  Pure; unit-tested. */
+        fun audioFirst(audioUs: Long, videoUs: Long): Boolean = audioUs <= videoUs
+
+        /** The order two tracks' sample times end up in, written by [audioFirst] (unit tests). */
+        fun interleaved(videoUs: List<Long>, audioUs: List<Long>): List<Pair<Boolean, Long>> {
+            val out = ArrayList<Pair<Boolean, Long>>()
+            var a = 0
+            for (v in videoUs) {
+                while (a < audioUs.size && audioFirst(audioUs[a], v)) out += true to audioUs[a++]
+                out += false to v
+            }
+            while (a < audioUs.size) out += true to audioUs[a++]
+            return out
+        }
 
         /** Copy one track, every sample moved by [shiftUs]; returns the last written time. */
         private fun copy(ex: MediaExtractor, input: Int, mux: MediaMuxer, out: Int, shiftUs: Long): Long {

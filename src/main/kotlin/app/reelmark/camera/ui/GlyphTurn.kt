@@ -10,8 +10,10 @@ object GlyphTurn {
     /** The turn the glyphs need: the phone turned [deviceDeg] clockwise from upright (-1: not
      *  known), the screen's content turned [displayDeg] by the system to follow it; what is left
      *  over is turned back, as a quarter turn (0, 90, 180 or -90). */
-    fun target(deviceDeg: Int, displayDeg: Int): Float {
-        if (deviceDeg < 0) return 0f
+    fun target(deviceDeg: Int, displayDeg: Int, screenFollows: Boolean = false): Float {
+        // the screen turns with the phone itself (auto-rotate on, nothing locked): the labels stay
+        // level; turning them too swung them a quarter and back on every turn (1.1.4, #433)
+        if (deviceDeg < 0 || screenFollows) return 0f
         val m = (((deviceDeg + displayDeg) % 360) + 360) % 360
         return when (m) {
             90 -> -90f

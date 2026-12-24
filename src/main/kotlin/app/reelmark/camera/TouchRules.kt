@@ -48,6 +48,16 @@ object TouchRules {
     fun doubleTap(touchOn: Boolean, d: DoubleTap): Act =
             if (touchOn && d == DoubleTap.AUTOFOCUS) Act.AUTOFOCUS else Act.NOTHING
 
+    /** Whether a tap at ([x], [y]) in a [w] x [h] picture is in the person's upper half (1.1.4,
+     *  #436): with the labels turned ([turnDeg], the screen kept upright, the phone sideways) the
+     *  person's top is the screen's left (-90), right (90) or bottom (180). Pure; unit-tested. */
+    fun upperHalf(x: Float, y: Float, w: Float, h: Float, turnDeg: Float): Boolean = when (Math.round(turnDeg / 90f) * 90) {
+        -90, 270 -> x < w / 2
+        90, -270 -> x > w / 2
+        180, -180 -> y > h / 2
+        else -> y < h / 2
+    }
+
     /** A tap on the picture; [upperHalf]: it was in the picture's upper half. */
     fun tap(touchOn: Boolean, tap: Tap, locked: Boolean, upperHalf: Boolean = true): Act = when {
         !touchOn -> Act.NOTHING

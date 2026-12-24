@@ -239,7 +239,7 @@ internal class SlateScreen(private val a: CineActivity) {
         override fun onDraw(c: Canvas) {
             layoutTiles()
             c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bg)
-            Icons.draw(c, Icons.CLOSE, close.centerX(), close.centerY(), Theme.dp(22f), icon)
+            Icons.draw(c, Icons.CLOSE, close.centerX(), close.centerY(), Theme.dp(22f), icon, turn = false)   // the Slate doesn't turn (#437)
             if (page == 0) {
                 drawField(c, target, "SLATE FOR", if (ClipNotes.lastMode()) "Last clip" else "Next clip")   // (#79)
                 val l = a.currentLens
@@ -287,8 +287,8 @@ internal class SlateScreen(private val a: CineActivity) {
             val fm = numP.fontMetrics
             c.drawText(value.toString(), rr.centerX(), cy - (fm.ascent + fm.descent) / 2, numP)
             val s = minOf(Theme.dp(24f), rr.width() * 0.16f)
-            Icons.draw(c, Icons.LEFT, rr.left + s, cy, s, icon)
-            Icons.draw(c, Icons.RIGHT, rr.right - s, cy, s, icon)
+            Icons.draw(c, Icons.LEFT, rr.left + s, cy, s, icon, turn = false)
+            Icons.draw(c, Icons.RIGHT, rr.right - s, cy, s, icon, turn = false)
         }
 
         private fun drawToggle(c: Canvas, rr: RectF, label: String, on: Boolean) {

@@ -101,10 +101,16 @@ internal class OnboardingScreen(private val a: CineActivity, done: () -> Unit) {
 
     private fun granted(i: Int) = rowGranted(i, Build.VERSION.SDK_INT) { a.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
+    /** The permission the last ask was judged by (#423). */
+    private var askedPerm = ""
+
     private fun ask(i: Int) {
         if (granted(i))
             return
-        val p = perms(i)[0]
+        // the first one still missing decides (1.1.4, #423): with videos allowed and only the photos
+        // blocked, the row offers the settings instead of doing nothing
+        val p = firstMissing(i, Build.VERSION.SDK_INT) { a.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED } ?: perms(i)[0]
+        askedPerm = p
         // After a second "Don't allow", Android answers at once without asking: then the only way
         // is the app's page in the system settings, so offer that instead of doing nothing (#52).
         // "Blocked" is set only from a real refusal (see onResult), not from having asked once:
@@ -123,8 +129,9 @@ internal class OnboardingScreen(private val a: CineActivity, done: () -> Unit) {
         val i = requestCode - REQUEST_BASE
         if (i !in ITEMS.indices || permissions.isEmpty() || results.isEmpty())
             return
-        val p = perms(i)[0]
-        val denied = results[0] != PackageManager.PERMISSION_GRANTED
+        val p = askedPerm.ifEmpty { perms(i)[0] }
+        val k = permissions.indexOf(p).takeIf { it >= 0 && it < results.size } ?: 0
+        val denied = results[k] != PackageManager.PERMISSION_GRANTED
         val took = SystemClock.uptimeMillis() - askedAt
         // Android won't ask again when it refused without a rationale after having wanted one
         // (the second "Don't allow"), or answered so fast that no dialog can have been shown.
@@ -195,7 +202,7 @@ internal class OnboardingScreen(private val a: CineActivity, done: () -> Unit) {
             r.set(x, cy - s / 2, x + s, cy + s / 2)
             if (checked) {
                 c.drawRoundRect(r, Theme.dp(5f), Theme.dp(5f), boxFill)
-                Icons.draw(c, Icons.CHECK, r.centerX(), r.centerY(), s * 0.85f, tick)
+                Icons.draw(c, Icons.CHECK, r.centerX(), r.centerY(), s * 0.85f, tick, turn = false)   // (#437)
             } else {
                 c.drawRoundRect(r, Theme.dp(5f), Theme.dp(5f), box)
             }
@@ -287,5 +294,9 @@ internal class OnboardingScreen(private val a: CineActivity, done: () -> Unit) {
                 else listOf(needed(i, sdk))
 
         fun rowGranted(i: Int, sdk: Int, granted: (String) -> Boolean): Boolean = required(i, sdk).all(granted)
+
+        /** The first permission row [i] still lacks, which decides whether Android will ask again
+         *  (#423); null when it has them all. Pure; unit-tested. */
+        fun firstMissing(i: Int, sdk: Int, granted: (String) -> Boolean): String? = required(i, sdk).firstOrNull { !granted(it) }
     }
 }

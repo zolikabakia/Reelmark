@@ -143,7 +143,8 @@ object ControlRules {
      *  picture. Returns mode (0: both in the left gap, 1: a column beside the picture, 2: one in
      *  each gap, the battery giving way), the buttons' size, and the left button's and the right
      *  button's x in the strip (unused in mode 1): never over the storage card or the histogram. */
-    fun barsRoundButtons(vl: Float, sideW: Float, cx: Float, sw: Float, gap: Float, sideRoom: Float, bs: Float, d: Float): FloatArray {
+    fun barsRoundButtons(vl: Float, sideW: Float, cx: Float, sw: Float, gap: Float, sideRoom: Float, bs: Float, d: Float,
+                         metersL: Float = Float.MAX_VALUE): FloatArray {
         val gapL = vl + 12 * d + sideW            // the left gap starts after the histogram
         val cardL = cx - sw / 2 - 6 * d            // and ends before the card
         val cardR = cx + sw / 2 + 6 * d
@@ -157,12 +158,45 @@ object ControlRules {
             sideRoom >= bs + 12 * d -> floatArrayOf(1f, bs, 0f, 0f)
             cardL - gapL >= 2 * minS + 8 * d -> pair((cardL - gapL - 8 * d) / 2)
             else -> {
-                // one each side of the card, as big as the gaps allow
-                val s = minOf(bs, maxOf(minS, minOf(cardL - gapL, gap)))
-                floatArrayOf(2f, s, gapL + maxOf(0f, (cardL - gapL - s) / 2), cardR + maxOf(0f, (gap - s) / 2))
+                // one each side of the card, as big as both gaps allow, clear of the meters; with no
+                // room for even a small one (a narrow window), mode 3: hidden, never over anything (#426)
+                val leftRoom = cardL - gapL
+                val rightRoom = minOf(gap, metersL - 6 * d - cardR)
+                val s = minOf(bs, leftRoom, rightRoom)
+                if (s < minS) floatArrayOf(3f, 0f, 0f, 0f)
+                else floatArrayOf(2f, s, gapL + maxOf(0f, (leftRoom - s) / 2), cardR + maxOf(0f, (rightRoom - s) / 2))
             }
         }
     }
+
+    /** Upright with a landscape clip (1.1.4, #432, #425): where the rows go in [top]..[bottom] (under
+     *  the timecode row, over the tabs), for a picture at most [pictureMax] tall, the controls
+     *  ([controlsH]: the record row, readouts and tools) and the storage card ([storageRoom]).
+     *  Returns pictureTop, pictureH, controlsTop, storageTop, panelTop. An open panel ([panelOpen])
+     *  lies over the gap and card under the tools: nothing else moves when it opens or closes (a
+     *  panel closing at the record press moved the record button mid-take). The spare height is
+     *  spread over three gaps of at most [maxGap] (a tablet's would be ~140 dp), what is left
+     *  centring the block. Pure; unit-tested. */
+    fun uprightRows(top: Float, bottom: Float, pictureMax: Float, controlsH: Float, storageRoom: Float, panelH: Float,
+                    panelOpen: Boolean, maxGap: Float, minPicture: Float, d: Float): FloatArray {
+        val avail = bottom - top
+        var pvH = minOf(pictureMax, avail - controlsH - storageRoom - 4 * d)
+        if (pvH < minPicture) pvH = maxOf(minPicture * 0.8f, avail - controlsH)
+        val free = maxOf(0f, avail - pvH - controlsH - storageRoom)
+        val gap = minOf(free / 3f, maxGap)
+        val lead = maxOf(0f, free - 3 * gap) / 2f
+        val pictureTop = top + lead + gap
+        val controlsTop = pictureTop + pvH + gap
+        val storageTop = controlsTop + controlsH + gap
+        // the panel under the tools, but never past the bottom
+        val panelTop = minOf(controlsTop + controlsH + 6 * d, bottom - panelH)
+        return floatArrayOf(pictureTop, pvH, controlsTop, storageTop, panelTop)
+    }
+
+    /** A turned view's centre (1.1.4, #434): [c] kept at least [half] of its turned size inside
+     *  [min]..[max], so a turned toast never runs off the screen or under the status bar. */
+    fun clampCentre(c: Float, half: Float, min: Float, max: Float): Float =
+            if (max - min <= 2 * half) (min + max) / 2 else c.coerceIn(min + half, max - half)
 
     /** A list's side padding on a screen [widthPx] wide (1.1.2, #414): [basePx] as on a phone, more
      *  on a tablet, so the list is never wider than [maxPx] and reads as a column, not a stretch. */

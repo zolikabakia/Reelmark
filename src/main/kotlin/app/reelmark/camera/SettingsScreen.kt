@@ -199,7 +199,7 @@ internal class SettingsScreen(private val a: CineActivity) {
         choice("AUDIO", "Sound format", Prefs.AUDIO_FORMAT)   // AAC; PCM greyed out with the reason
         choice("AUDIO", "Channels", Prefs.CHANNELS, arrayOf("Mono", "Stereo"), arrayOf("mono", "stereo"))
         choice("AUDIO", "Sample rate", Prefs.SAMPLE_RATE, arrayOf("Auto", "44.1 kHz", "48 kHz"), arrayOf("auto", "44100", "48000"))
-        choice("AUDIO", "Meter scale", Prefs.METER, arrayOf("VU (averaged), reference -18 dBFS", "VU (averaged), reference -20 dBFS", "Peak (fast), reference -18 dBFS", "Peak (fast), reference -20 dBFS"),
+        choice("AUDIO", "Meter scale", Prefs.METER, arrayOf("VU (averaged; Peak during MP4 takes), reference -18 dBFS", "VU (averaged; Peak during MP4 takes), reference -20 dBFS", "Peak (fast), reference -18 dBFS", "Peak (fast), reference -20 dBFS"),
                 arrayOf("vu18", "vu20", "ppm18", "ppm20"))
 
         choice("MONITORING", "Focus assist style", Prefs.PEAK_STYLE, arrayOf("Sharp edges glow", "Thick coloured lines"), arrayOf("edges", "lines"))

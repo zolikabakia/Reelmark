@@ -158,7 +158,17 @@ internal class AudioMeter(
     }
 
     companion object {
+        /** The rms of [n] samples whose squares (0..1 full scale) add up to [sumSq] (#431). */
+        fun rmsOf(sumSq: Double, n: Long): Double = if (n <= 0) 0.0 else Math.sqrt(sumSq / n)
+
+        /** The rms a take's meter averages (#431): the recorder's own when it measures one (a WebM
+         *  take: [rms] >= 0), else the peak's sine equivalent (MediaRecorder gives only a peak).
+         *  Pure; unit-tested. */
+        fun takeRms(peak: Double, rms: Double): Double = if (rms >= 0) rms else peak / 1.414
+
         private const val RATE = 48000
+        /** A wait longer than this is a backlog: measured from its newest data only (#410, #438). */
+        const val BACKLOG_MS = 50
 
         private fun note(what: String) {
             try {
@@ -221,41 +231,61 @@ internal class AudioMeter(
             val db = FloatArray(2)
             var n = 0
             var skippedTotal = 0L
+            var sinceReportMs = 0.0
+            val backlog = BACKLOG_MS * RATE / 1000 * ch   // samples
+            fun add(b: ShortArray, len: Int) {
+                for (i in 0 until len) {
+                    val c = if (ch == 1) 0 else i % 2
+                    val v = abs(b[i].toInt()) / 32768.0
+                    if (v > peak[c]) peak[c] = v
+                    sq[c] += v * v
+                }
+            }
             while (r.running) {
-                var got = reader.read(buf, 0, buf.size)
+                val got = reader.read(buf, 0, buf.size)
                 if (got < 0)
                     break   // dead recorder (e.g. the audio server restarted): end this run
                 if (got == 0)
                     continue
-                // the backlog: full blocks already waiting replace this one, the newest wins
+                peak.fill(0.0)
+                sq.fill(0.0)
+                add(buf, got)
+                var total = got
+                // what else is already waiting is measured too (1.1.4, #438: a phone that delivers
+                // 20 ms at a time left every other block unmeasured, the needle rose at half speed);
+                // a backlog longer than BACKLOG_MS (after a stall) counts from its newest data only (#410)
                 var skipped = 0
                 while (true) {
                     val more = reader.readNow(spare, 0, spare.size)
-                    if (more < spare.size) break   // nothing more, or a part block: the sound now
-                    spare.copyInto(buf)
-                    got = more
-                    skipped++
+                    if (more <= 0) break
+                    if (total + more > backlog) {
+                        peak.fill(0.0)
+                        sq.fill(0.0)
+                        total = 0
+                        skipped++
+                    }
+                    add(spare, more)
+                    total += more
+                    if (more < spare.size) break   // a part block: the sound now
                 }
                 if (skipped > 0) {
                     skippedTotal += skipped
                     if (skippedTotal == skipped.toLong() || skipped >= 5) note("meter caught up: ${skipped * 10} ms of backlog skipped (#410)")
                 }
-                peak.fill(0.0)
-                sq.fill(0.0)
-                for (i in 0 until got) {
-                    val c = if (ch == 1) 0 else i % 2
-                    val v = abs(buf[i].toInt()) / 32768.0
-                    if (v > peak[c]) peak[c] = v
-                    sq[c] += v * v
-                }
                 if (ch == 1) {
                     peak[1] = peak[0]
                     sq[1] = sq[0]
                 }
+                // the length really read, as the ballistics' time (#438)
+                val ms = total * 1000.0 / (RATE * ch)
                 for (c in 0..1)
-                    db[c] = bal[c].next(peak[c], sqrt(sq[c] / maxOf(1, got / ch)), 10.0)
-                if (++n % 3 == 0 || skipped > 0)   // ~33 updates a second; at once after a backlog
+                    db[c] = bal[c].next(peak[c], sqrt(sq[c] / maxOf(1, total / ch)), ms)
+                n++
+                sinceReportMs += ms
+                if (sinceReportMs >= 29.5 || skipped > 0) {   // ~33 updates a second; at once after a backlog
                     sink.onLevels(db[0], db[1])
+                    sinceReportMs = 0.0
+                }
             }
             return n
         }

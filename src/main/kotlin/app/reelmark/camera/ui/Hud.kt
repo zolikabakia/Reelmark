@@ -178,14 +178,18 @@ object Hud {
             invalidate()
         }
 
+        private var lastSetMs = 0L
+
         /** Levels in dBFS (-90 = silence). */
         fun set(leftDb: Float, rightDb: Float) {
             val now = System.currentTimeMillis()
+            val dt = if (lastSetMs == 0L) 30.0 else (now - lastSetMs).toDouble()
+            lastSetMs = now
             var change = false
             for (i in 0..1) {
                 val v = (if (i == 0) leftDb else rightDb).coerceIn(-90f, 0f)
-                // fall back smoothly (meter ballistics), rise instantly
-                val nl = if (v > level[i]) v else level[i] - (level[i] - v) * 0.25f
+                // fall back smoothly by time, rise instantly: the same however often it is called (#441)
+                val nl = fall(level[i], v, dt)
                 if (abs(nl - level[i]) > 0.2f) {
                     level[i] = nl
                     change = true
@@ -281,8 +285,17 @@ object Hud {
             peakP.color = Theme.TEXT
         }
 
-        private companion object {
-            val SCALE = intArrayOf(-48, -36, -24, -12, 0)
+        companion object {
+            private val SCALE = intArrayOf(-48, -36, -24, -12, 0)
+
+            /** The needle from [prev] towards a quieter [v] after [dtMs] (rising at once): a quarter of
+             *  the way per 30 ms, as it fell per call at the idle meter's 33 calls a second (1.1.4,
+             *  #441: the take meter calls less often, so its tails hung on). Pure; unit-tested. */
+            fun fall(prev: Float, v: Float, dtMs: Double): Float {
+                if (v >= prev) return v
+                val k = 1 - Math.pow(0.75, dtMs.coerceIn(0.0, 1000.0) / 30.0)
+                return (prev - (prev - v) * k).toFloat()
+            }
         }
     }
 
@@ -815,12 +828,16 @@ object Hud {
                 val col = if (selected[i]) Theme.ACCENT_INK else if (enabled[i]) Theme.TEXT else Theme.TEXT_OFF
                 icon.color = col
                 if (overlay && !selected[i]) icon.setShadowLayer(Theme.dp(3f), 0f, 0f, 0xCC000000.toInt()) else icon.clearShadowLayer()
-                Icons.draw(c, icons[i], cx - if (auto[i]) size * 0.22f else 0f, cy, size, icon)
+                // the icon and its A badge turn together with the phone (#429)
+                c.save()
+                if (GlyphTurn.deg != 0f) c.rotate(GlyphTurn.deg, cx, cy)
+                Icons.draw(c, icons[i], cx - if (auto[i]) size * 0.22f else 0f, cy, size, icon, turn = false)
                 if (auto[i]) {
                     a.color = col
                     a.textSize = size * 0.42f
                     c.drawText("A", cx + size * 0.38f, cy + size * 0.16f, a)
                 }
+                c.restore()
             }
         }
 

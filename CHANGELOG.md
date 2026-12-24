@@ -9,6 +9,34 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.2.0 (2026-12-24)
+
+**The camera screen held sideways, redesigned** (`#479`). It is laid out like a monitor now:
+
+- The picture is as large as it fits and centred in the room the controls leave. In "Full screen"
+  and "Between the bars" nothing lies over the recorded frame but the guides (level, frame lines,
+  focus assist).
+- One control column at the right: the record button big and in the middle, under the right
+  thumb, the tools above and below it, and the mode tabs as a slim strip of icons at the edge.
+  During a take the pause button sits beside the record button.
+- The timecode (smaller now), the readouts, the histogram, the meters and the storage (a small chip
+  instead of a card) sit in a column at the left on a phone, the readouts as a grid, or in strips
+  above and below the picture on a tablet, whichever leaves the bigger picture. The rotate and hide
+  buttons are part of it.
+- "Filling the screen" lets the picture take the whole area; the column or strips then lie over it
+  on a dark translucent backing, so every word reads on any scene.
+- A panel (frame rate, ISO and the others) opens over the left column on a phone, never over the
+  picture.
+- Both landscape directions, the left-handed layout and the screen kept upright (#413) work as
+  before; the upright screen is unchanged.
+
+**The level turns properly** (`#480`): its horizon line now stays on the real horizon through
+every turn of the phone, with the screen following or kept by the rotate button, both ways round
+and upside down, in every level style; it no longer jumps a quarter or points the wrong way while
+the labels turn, and Flip or the front lens shown unmirrored no longer tilt it the wrong way.
+
+Known limits: as for 1.1.0 below.
+
 ## 1.1.9 (2026-12-24)
 
 Re-fixes of two 1.1.8 changes that a separate check found to hold only in part:

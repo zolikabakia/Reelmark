@@ -45,10 +45,24 @@ class OverlayDrawer {
     private val faceBox = FloatArray(4)
     private var facesLogged = -1
 
-    // the level (B12): roll and tilt in degrees, set by the activity's gravity listener
-    @Volatile var levelRoll = 0f
-    @Volatile var levelTilt = 0f
-    @Volatile var levelKnown = false
+    // the level (B12): gravity in the phone's own axes, smoothed (#480), set by the activity's
+    // listener; the screen's rotation, the labels' turn target and the picture box's Flip and mirror,
+    // set by the activity at each draw
+    val gravity = app.reelmark.camera.Level.Gravity()
+    val levelKnown get() = gravity.known
+    @Volatile var displayRot = 0
+    @Volatile var turnTarget = 0f
+    @Volatile var host180 = false
+    @Volatile var hostMirror = false
+    private var levelLogAt = 0L
+
+    /** The roll against the screen now (the display rotation only). */
+    fun screenRoll(): Float = app.reelmark.camera.Level.roll(gravity.x, gravity.y, displayRot)
+
+    /** The roll the person sees against their own horizontal (the labels' turn target), -90..90. */
+    fun personRoll(): Float = app.reelmark.camera.Level.wrap90(screenRoll() + turnTarget)
+
+    fun tilt(): Float = app.reelmark.camera.Level.tilt(gravity.x, gravity.y, gravity.z)
     private val levelLine = Theme.stroke(Color.WHITE, 2f)
     private val levelDim = Theme.stroke(0x99FFFFFF.toInt(), 1.4f)
     private val levelFill = Theme.fill(Theme.ACCENT)
@@ -80,6 +94,9 @@ class OverlayDrawer {
     private val lockText = Theme.text(13f, Theme.ACCENT_INK, Theme.BOLD)
     private val lockBg = Theme.fill(Theme.ACCENT)
 
+    /** Debug test hook (level_log, #480): how often the level's drawing is logged (ms; 0 never). */
+    @Volatile var levelLogEvery = 0L
+
     /** The level (B12), centred on the visible picture, in the style chosen. */
     private fun drawLevel(c: Canvas, w: Int, h: Int) {
         // turned with the labels, so its marks lie along the person's horizon (#435)
@@ -92,10 +109,28 @@ class OverlayDrawer {
         if (style == app.reelmark.camera.Level.Style.OFF || !Prefs.bool(Prefs.LEVEL_ON) || !levelKnown) return
         val cx = w / 2f
         val cy = h / 2f
-        val roll = levelRoll
-        val tilt = levelTilt
+        // measured and drawn in the same turn (#480): the turn drawn now, the screen's rotation now
+        val s = screenRoll()
+        val g = GlyphTurn.deg
+        val roll = app.reelmark.camera.Level.drawRoll(s, g, host180, hostMirror)
+        val tilt = tilt()
         val flat = app.reelmark.camera.Level.flat(tilt)
-        val level = app.reelmark.camera.Level.isLevel(roll)
+        val level = app.reelmark.camera.Level.isLevel(app.reelmark.camera.Level.wrap90(s + g))
+        if (net.sourceforge.opencamera.BuildConfig.DEBUG && levelLogEvery > 0) {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - levelLogAt >= levelLogEvery) {
+                levelLogAt = now
+                // what the screen shows against the world: the horizon on screen is at -s; the old
+                // rule (the target's quarter) drew at -oldRoll in the same turned canvas
+                val oldRoll = app.reelmark.camera.Level.wrap180(s - Math.round(turnTarget / 90f) * 90f)
+                android.util.Log.i("Reelmark", String.format(java.util.Locale.US,
+                        "level (#480): horizon on screen %.1f, line drawn %.1f (old rule %.1f), turn %.1f of %.1f, display %d, flip %b, mirror %b, level %b",
+                        app.reelmark.camera.Level.wrap180(-s),
+                        app.reelmark.camera.Level.onScreenAngle(-roll, g, host180, hostMirror),
+                        app.reelmark.camera.Level.onScreenAngle(-oldRoll, g, host180, hostMirror),
+                        g, turnTarget, displayRot, host180, hostMirror, level))
+            }
+        }
         val col = if (level) Theme.ACCENT else Color.WHITE
         levelLine.color = col
         levelLine.setShadowLayer(Theme.dp(2f), 0f, 0f, 0xAA000000.toInt())

@@ -93,6 +93,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** Sideways, the strip under a side inset (3-button navigation, a cutout): the tab bar's
      *  background only, the tabs themselves stay out of it (#363). */
     private lateinit var tabInset: View
+    /** The side panels' backings sideways (1.2.0, #479): the left column or the strips, and the
+     *  control column. */
+    private lateinit var infoBack: Hud.Backing
+    private lateinit var infoBack2: Hud.Backing
+    private lateinit var ctrlBack: Hud.Backing
     private lateinit var battery: TextView
     private lateinit var resBadge: TextView
     private lateinit var toast: TextView
@@ -684,6 +689,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             ClipRecorder.forceHlgDerivedForTest = intent.getBooleanExtra("force_hlg_derived", false)
             if (intent.getBooleanExtra("hlg_convert_check", false)) ui.postDelayed({ stills.hlgConvertCheckForTest() }, 6000)
         }
+        // any launch (debug): the level's drawing logged every N ms (1.2.0, #480)
+        if (BuildConfig.DEBUG) overlay.levelLogEvery = intent.getLongExtra("level_log", 0L)
+        if (BuildConfig.DEBUG) intent.getStringExtra("level_style")?.let { Prefs.put(Prefs.LEVEL_STYLE, Level.Style.of(it).key); Prefs.put(Prefs.LEVEL_ON, true) }
         // any launch (debug): Flip on or off (1.1.7, #461: the exposure tap with Flip); record tests
         // also take it below
         if (BuildConfig.DEBUG && intent.hasExtra("flip")) Prefs.put(Prefs.FLIP, intent.getBooleanExtra("flip", false))
@@ -863,6 +871,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         previewHost = PreviewHost(this)
         previewHost.setBackgroundColor(0xFF000000.toInt())
         root.addView(previewHost)
+        infoBack = Hud.Backing(this)
+        infoBack2 = Hud.Backing(this)
+        ctrlBack = Hud.Backing(this)
+        root.addView(infoBack)
+        root.addView(infoBack2)
+        root.addView(ctrlBack)
 
         timecode = Hud.Timecode(this)
         root.addView(timecode)
@@ -913,7 +927,6 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // open panel was drawn over the pause button, and a tap there moved a chip mid-take)
         root.addView(rotateBtn)
         root.addView(hideBtn)
-        root.addView(pauseBtn)
 
         tabs = Hud.TabBar(this)
         // Photo | Video | Media | Settings: the first two are the camera in each mode (#273)
@@ -930,6 +943,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         root.addView(tabs)
         tabInset = View(this).apply { setBackgroundColor(0xFF0E0D0C.toInt()) }
         root.addView(tabInset)
+        // sideways the pause button sits in the tab strip beside the record button (#479): above it
+        root.addView(pauseBtn)
         tabs.setCurrent(tabBar(TAB_CAMERA, photo.on))
 
         toast = label(14f)
@@ -949,17 +964,20 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     private fun applyOrientation() {
         val l = landscape
-        // upright with a vertical picture, the readouts and tools lie over the picture, as in landscape
-        val over = l || frameVertical()
+        // upright with a vertical picture, the readouts and tools lie over the picture; sideways they
+        // sit beside it on their own backing (1.2.0, #479)
+        val over = !l && frameVertical()
         shapeShown = frameVertical()
         readouts.setOverlay(over)
-        readoutsRight.setOverlay(l)
-        readoutsRight.visibility = if (l) View.VISIBLE else View.GONE
+        readoutsRight.setOverlay(false)
+        readoutsRight.visibility = View.GONE
         histogram.setCard(!over)
         meters.setCard(!over)
         storage.setCard(!over)
+        storage.setChip(l)
+        tabs.setCompact(l)
         tools.setVertical(l)
-        tools.setOverlay(over && !l)
+        tools.setOverlay(over)
         val order = toolOrder()
         tools.setIcons(order.map { TOOL_ICONS.getOrElse(it) { 0 } }.toIntArray(), order.map { TOOL_NAMES.getOrElse(it) { "" } }.toTypedArray())
         timecode.setTextScale(if (l) 0.82f else 1f)
@@ -1823,12 +1841,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
         val open = if (::panel.isInitialized) panel.openCell() else -1
         cells.forEachIndexed { i, c -> c.selected = i == open }
-        if (landscape) {
-            readouts.setCells(cells.copyOfRange(0, 4), shownWeights(floatArrayOf(1.1f, 0.8f, 1.3f, 1f), 0))
-            readoutsRight.setCells(cells.copyOfRange(4, 7), shownWeights(floatArrayOf(0.9f, 1.3f, 0.9f), 4))
-        } else {
-            readouts.setCells(cells, shownWeights(floatArrayOf(1.15f, 0.8f, 1.35f, 1.05f, 0.95f, 1.35f, 0.85f), 0))
-        }
+        // one strip for all seven, sideways too: a grid in the left column or a row above the picture (#479)
+        readouts.setCells(cells, shownWeights(floatArrayOf(1.15f, 0.8f, 1.35f, 1.05f, 0.95f, 1.35f, 0.85f), 0))
         // only a changed text is set: TextView.setText asks for a new layout of the whole screen
         // even for the same text, once a second from the ticker (#275)
         if (cc != null)
@@ -1856,7 +1870,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         timecode.visibility = if (photo.on || (cleanUi && !rec)) View.INVISIBLE else View.VISIBLE
         for (v in arrayOf<View>(readouts, tools))
             v.visibility = if (cleanUi) View.INVISIBLE else View.VISIBLE
-        readoutsRight.visibility = if (landscape && !cleanUi) View.VISIBLE else View.GONE
+        // sideways the backings stay with hidden controls: the timecode, meters and the show button
+        // still lie on them, never bare over the picture (fill, #479)
+        readoutsRight.visibility = View.GONE
         resBadge.visibility = if (landscape && !cleanUi) View.VISIBLE else View.GONE
         refreshShutter()
         battery.visibility = visibleIf(Prefs.bool(Prefs.SHOW_BATTERY) && !cleanUi)
@@ -3162,6 +3178,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             r = minOf(w.toFloat(), l + previewHost.width)
             b = minOf(h.toFloat(), t + previewHost.height)
         }
+        // the level is drawn against the screen as it is now (#480): its rotation, the labels' turn,
+        // and the picture box's Flip and mirror, which the drawing undoes
+        overlay.displayRot = display?.rotation ?: 0
+        overlay.turnTarget = glyphTarget
+        overlay.host180 = Math.round(((previewHost.rotation % 360f) + 360f) % 360f) == 180
+        overlay.hostMirror = previewHost.scaleX < 0f
         canvas.save()
         canvas.translate(l, t)
         overlay.draw(canvas, (r - l).roundToInt(), (b - t).roundToInt(), l, t, w, h)
@@ -3172,15 +3194,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     private val levelListener = object : android.hardware.SensorEventListener {
         override fun onSensorChanged(e: android.hardware.SensorEvent) {
-            // the horizon of the side the person holds the phone on: the screen's own turn and the
-            // labels' turn together (#435)
-            val rot = Level.personRotation(display?.rotation ?: 0, glyphTarget)
-            // a little smoothing, so the line doesn't shiver
-            val roll = Level.roll(e.values[0], e.values[1], rot)
-            val tilt = Level.tilt(e.values[0], e.values[1], e.values[2])
-            overlay.levelRoll = if (overlay.levelKnown) overlay.levelRoll * 0.7f + roll * 0.3f else roll
-            overlay.levelTilt = if (overlay.levelKnown) overlay.levelTilt * 0.7f + tilt * 0.3f else tilt
-            overlay.levelKnown = true
+            // a little smoothing, so the line doesn't shiver: on the gravity itself, in the phone's
+            // own axes, so nothing jumps when the screen or the labels turn (1.2.0, #480); the roll is
+            // worked out where it is drawn, against the screen and the turn drawn then
+            overlay.gravity.add(e.values[0], e.values[1], e.values[2])
         }
 
         override fun onAccuracyChanged(s: android.hardware.Sensor?, accuracy: Int) = Unit
@@ -3188,7 +3205,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     /** The level's roll and tilt now, in degrees; null before the sensor has reported (B12). */
     internal fun levelNow(): Pair<Double, Double>? =
-            if (overlay.levelKnown) Math.round(overlay.levelRoll * 10) / 10.0 to Math.round(overlay.levelTilt * 10) / 10.0 else null
+            if (overlay.levelKnown) Math.round(overlay.personRoll() * 10) / 10.0 to Math.round(overlay.tilt() * 10) / 10.0 else null
 
     private val startLevelLater = Runnable { if (AnalysisRules.runs(true, tab == TAB_CAMERA, resumed)) startLevel() }
 
@@ -3202,7 +3219,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     private fun stopLevel() {
         getSystemService(android.hardware.SensorManager::class.java)?.unregisterListener(levelListener)
-        overlay.levelKnown = false
+        overlay.gravity.reset()
     }
 
     // ---- touch on the picture (B11): tap to focus, long press for AE/AF lock, both settings ----
@@ -3813,6 +3830,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             val right = w - insetR
             val bottom = h - barInsets.bottom
             if (!landscape) {
+                // the side panels' backings are sideways only (#479)
+                place(infoBack, 0f, 0f, 0f, 0f, m)
+                place(infoBack2, 0f, 0f, 0f, 0f, m)
+                place(ctrlBack, 0f, 0f, 0f, 0f, m)
+                readouts.setColumns(0)
                 val tabH = 64 * d
                 // above the navigation bar, now that it stays shown (0.5.1): the gesture handle
                 // would otherwise lie over the tabs' labels
@@ -3897,121 +3919,137 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 // between the bars the toast shows over the readouts, not the picture (#387)
                 placeWrap(toast, w / 2f, if (barsUpright) readTop + 4 * d else top + tcH + 12 * d, m)
             } else {
-                val railW = 78 * d
-                val colW = 84 * d
-                // the tabs within the inset, the inset strip only the bar's background (#363)
-                val tr = ControlRules.tabsRect(right, railW, w)
+                // 1.2.0 (#479): one control column at the right (record and tools, the mode tabs a
+                // slim icon strip at the far edge), the readouts, timecode, histogram, meters and
+                // storage in a left column or in strips above and below the picture, and the picture
+                // the largest box left, centred, nothing over it but the guides (fit, bars); fill
+                // lets the column or strips lie over it, each on a dark backing
+                val layoutMode = ControlRules.PreviewLayout.of(Prefs.str(Prefs.PREVIEW_LAYOUT))
+                val fill = layoutMode == ControlRules.PreviewLayout.FILL
+                val shape = if (frameVertical()) 1f / frameRatio() else frameRatio()   // the clip's or photo's shape
+                val land = ControlRules.landscapeLayout(layoutMode, left, top, right, bottom, shape, d)
+                // the tabs at the far edge, through the inset (#363); the screens beside them
+                val tr = ControlRules.tabsRect(right, ControlRules.LAND_TABS_DP * d, w)
                 place(tabs, tr[0], 0f, tr[1], h, m)
                 place(tabInset, tr[2], 0f, tr[3], h, m)
-                val railLeft = right - railW
                 for (v in screens())
-                    place(v, left, top, railLeft, bottom, m)
-                val colL = railLeft - colW
-                // control column: tools above and below the record button
-                place(tools, colL, top + 8 * d, railLeft, bottom - 8 * d, m)
-                // the record button sits in the two middle slots of ten, never larger than they are
+                    place(v, left, top, tr[0], bottom, m)
+                // the control column on the tab strip's own dark backing: one panel, not two
+                val col = land.ctrl
+                ctrlBack.set(0xFF0E0D0C.toInt(), 0f)
+                place(ctrlBack, col[0], 0f, col[2], h, m)
+                place(tools, col[0], top + 8 * d, col[2], bottom - 8 * d, m)
+                // the record button in the two middle slots, under the right thumb
                 val rb = landscapeRecordSize(bottom - top - 16 * d, d)
                 val midY = (top + bottom) / 2
-                place(record, colL + (colW - rb) / 2, midY - rb / 2, colL + (colW + rb) / 2, midY + rb / 2, m)
-                // the preview fills the rest, 16:9 centred
-                val pw = colL - 4 * d - left
-                val ph = bottom - top
-                val shape = if (frameVertical()) 1f / frameRatio() else frameRatio()   // the clip's or photo's shape
-                // the preview layout (#300): FIT as before, BARS clear of the readouts and meters,
-                // FILL the whole area with what lies outside the frame dimmed
-                val layoutMode = ControlRules.PreviewLayout.of(Prefs.str(Prefs.PREVIEW_LAYOUT))
-                val barsMode = layoutMode == ControlRules.PreviewLayout.BARS
+                val colX = (col[0] + col[2]) / 2
+                place(record, colX - rb / 2, midY - rb / 2, colX + rb / 2, midY + rb / 2, m)
+                // the pause button beside it, in the tab strip's middle (between Video and Media)
                 val bs = 40 * d
-                // between the bars nothing lies over the picture (#387): room for the pause button
-                // beside the control column, and for an open panel at the picture's right
-                val panelW0 = minOf(176 * d, pw * 0.3f)
-                val areaR = left + pw - (if (barsMode) bs + 14 * d else 0f) - (if (barsMode && panel.isOpen) panelW0 + 8 * d else 0f)
-                val box = ControlRules.previewBox(layoutMode, left, top, areaR, bottom, shape, top + 52 * d, bottom - 62 * d, topAligned = false)
-                var vl = box[0]
-                var vt = box[1]
-                var vw = box[2] - box[0]
-                var vh = box[3] - box[1]
-                place(previewHost, vl, vt, vl + vw, vt + vh, m)
-                this@CineActivity.overlay.surroundRatio = if (layoutMode == ControlRules.PreviewLayout.FILL) shape else 0f
-                if (frameVertical() || vw < pw * 0.8f || layoutMode == ControlRules.PreviewLayout.BARS) {
-                    // a tall picture, or between the bars (#300): the readouts and meters use the
-                    // whole area, above, below and beside the picture
-                    vl = left
-                    vt = top
-                    vw = pw
-                    vh = ph
-                }
-                // overlays on the picture
-                val topH = 52 * d
-                val tcW = minOf(250 * d, vw * 0.30f)
-                val cx = vl + vw / 2
-                place(timecode, cx - tcW / 2, vt + 2 * d, cx + tcW / 2, vt + topH, m)
-                val leftW = (vw - tcW) / 2 - 6 * d
-                place(readouts, vl + 4 * d, vt + 2 * d, vl + 4 * d + leftW, vt + topH, m)
-                val badgeW = 44 * d
-                place(readoutsRight, cx + tcW / 2 + 4 * d, vt + 2 * d, vl + vw - badgeW - 6 * d, vt + topH, m)
-                placeWrap(resBadge, vl + vw - badgeW / 2 - 4 * d, vt + 14 * d, m)
-                val botH = 58 * d
-                val sideW = if (barsMode) minOf(150 * d, vw * 0.2f) else minOf(170 * d, vw * 0.24f)
-                place(histogram, vl + 6 * d, vt + vh - botH - 4 * d, vl + 6 * d + sideW, vt + vh - 4 * d, m)
-                place(meters, vl + vw - 6 * d - sideW, vt + vh - botH - 4 * d, vl + vw - 6 * d, vt + vh - 4 * d, m)
-                val sw = minOf(190 * d, vw * 0.26f)
-                // the storage card is placed once, below: in a very narrow window between the bars the
-                // round buttons take its place (#450)
-                var storageShown = true
-                if (barsMode) {
-                    // between the bars (#387): the battery and the round buttons in the bottom strip's
-                    // gaps beside the storage card, or beside the picture where the strip is too full
-                    val gap = (vw - 2 * sideW - sw) / 2 - 18 * d
-                    val by = vt + vh - botH - 4 * d + (botH - bs) / 2
-                    val sideRoom = box[0] - left
-                    // never over the storage card on a narrow screen (#407)
-                    val rb2 = ControlRules.barsRoundButtons(vl, sideW, cx, sw, gap, sideRoom, bs, d, vl + vw - 6 * d - sideW)
-                    val s2 = rb2[1]
-                    val by2 = vt + vh - botH - 4 * d + (botH - s2) / 2
-                    if (rb2[0] == 3f) {
-                        // no room beside the card: in its place, the card stepping aside (#426, #450)
-                        storageShown = false
-                        place(rotateBtn, rb2[2], by2, rb2[2] + s2, by2 + s2, m)
-                        place(hideBtn, rb2[3], by2, rb2[3] + s2, by2 + s2, m)
-                    } else if (rb2[0] == 1f) {
-                        val gx = left + (sideRoom - bs) / 2
-                        val my = (top + bottom) / 2
-                        place(rotateBtn, gx, my - bs - 4 * d, gx + bs, my - 4 * d, m)
-                        place(hideBtn, gx, my + 4 * d, gx + bs, my + 4 * d + bs, m)
-                    } else {
-                        place(rotateBtn, rb2[2], by2, rb2[2] + s2, by2 + s2, m)
-                        place(hideBtn, rb2[3], by2, rb2[3] + s2, by2 + s2, m)
-                    }
-                    val bw = if (rb2[0] == 2f) 0f else minOf(112 * d, maxOf(0f, gap))
-                    val bx = cx + sw / 2 + 6 * d + maxOf(0f, (gap - bw) / 2)
-                    val bty = vt + vh - botH - 4 * d + (botH - 22 * d) / 2
-                    if (bw >= 48 * d) place(battery, bx, bty, bx + bw, bty + 22 * d, m) else place(battery, 0f, 0f, 0f, 0f, m)
-                    // an open panel beside the picture, the pause button beside the control column
-                    val panelL = areaR + 4 * d
-                    place(panel.view(), panelL, vt + topH + 6 * d, panelL + panelW0, vt + vh - botH - 10 * d, m)
-                    place(pauseBtn, colL - 10 * d - bs, midY - bs / 2, colL - 10 * d, midY + bs / 2, m)
-                    // the toast over the readouts for its moment, not over the picture
-                    placeWrap(toast, cx, vt + 4 * d, m)
-                } else {
-                    place(battery, vl + 8 * d, vt + topH, vl + 120 * d, vt + topH + 22 * d, m)
-                    // 0.5.1: rotate and hide up the picture's left edge above the histogram; pause at
-                    // its right edge, level with the record button
-                    place(hideBtn, vl + 8 * d, vt + vh - botH - 12 * d - bs, vl + 8 * d + bs, vt + vh - botH - 12 * d, m)
-                    place(rotateBtn, vl + 8 * d, vt + vh - botH - 20 * d - 2 * bs, vl + 8 * d + bs, vt + vh - botH - 20 * d - bs, m)
-                    // pickers: a column along the picture's right edge, between the readouts and meters
-                    val panelW = minOf(176 * d, vw * 0.3f)
-                    val panelL = vl + vw - panelW - 4 * d
-                    place(panel.view(), panelL, vt + topH + 6 * d, vl + vw - 4 * d, vt + vh - botH - 10 * d, m)
-                    // the pause button beside an open panel, never under it (#339)
-                    val pauseR = ControlRules.pauseRight(colL - 10 * d, bs, panelL, vl + vw - 4 * d, panel.isOpen, 10 * d)
-                    place(pauseBtn, pauseR - bs, midY - bs / 2, pauseR, midY + bs / 2, m)
-                    placeWrap(toast, cx, vt + topH + 8 * d, m)
-                }
-                if (storageShown) place(storage, cx - sw / 2, vt + vh - botH - 4 * d, cx + sw / 2, vt + vh - 4 * d, m)
-                else place(storage, 0f, 0f, 0f, 0f, m)
+                val tabX = (tr[0] + tr[1]) / 2
+                place(pauseBtn, tabX - bs / 2, midY - bs / 2, tabX + bs / 2, midY + bs / 2, m)
+                // the picture
+                val p = land.pic
+                place(previewHost, p[0], p[1], p[2], p[3], m)
+                this@CineActivity.overlay.surroundRatio = if (fill) shape else 0f
+                // the backings: graphite beside the picture, translucent where they lie over it (fill)
+                val backC = if (fill) 0xC0141312.toInt() else Theme.PANEL
+                place(readoutsRight, 0f, 0f, 0f, 0f, m)
+                if (land.side) layoutLandSide(land, backC, d, m) else layoutLandStrips(land, backC, d, m)
+                placeWrap(toast, (p[0] + p[2]) / 2, p[1] + 10 * d, m)
             }
             onboarding?.let { place(it.view(), 0f, 0f, w, h, m) }
+        }
+
+        /** Sideways with the readouts in a left column (#479): the timecode with the resolution
+         *  badge, the readouts as a 2 x 4 grid, the histogram, the meters, the storage chip with the
+         *  battery, and the rotate and hide buttons, on ControlRules.landscapeInfoRows' grid. An open
+         *  panel lies over the column below the timecode. */
+        private fun layoutLandSide(land: ControlRules.Landscape, backC: Int, d: Float, m: Boolean) {
+            val i = land.info
+            val x0 = i[0] + 12 * d
+            val x1 = i[2] - 12 * d
+            val rows = ControlRules.landscapeInfoRows(i[1] + 12 * d, i[3] - 12 * d, d)
+            infoBack.set(backC, 12f)
+            infoBack2.set(backC, 12f)
+            if (cleanUi && !panel.isOpen) {
+                // the controls hidden: backings only behind what is left (the timecode; the meters
+                // and the show button), not a dark column over the picture (fill)
+                place(infoBack, i[0] + 4 * d, rows[0] - 8 * d, i[2] - 4 * d, rows[1] + 8 * d, m)
+                place(infoBack2, i[0] + 4 * d, rows[6] - 8 * d, i[2] - 4 * d, rows[11] + 8 * d, m)
+            } else {
+                place(infoBack, i[0] + 4 * d, i[1] + 4 * d, i[2] - 4 * d, i[3] - 4 * d, m)
+                place(infoBack2, 0f, 0f, 0f, 0f, m)
+            }
+            val badgeW = 42 * d
+            place(timecode, x0, rows[0], x1 - badgeW - 4 * d, rows[1], m)
+            placeWrap(resBadge, x1 - badgeW / 2, rows[0] + 4 * d, m)
+            readouts.setColumns(2)
+            // the pickers take the column below the timecode (never the picture); what they cover
+            // steps aside meanwhile, so nothing shows through them
+            // at least 196 dp wide, so the chips' words fit: a narrow column's panel reaches a little
+            // past it, on its own backing
+            val panelR = maxOf(i[2] - 4 * d, i[0] + 4 * d + 196 * d)
+            if (panel.isOpen) {
+                for (v in arrayOf<View>(readouts, histogram, meters, storage, battery, rotateBtn, hideBtn))
+                    place(v, 0f, 0f, 0f, 0f, m)
+                place(panel.view(), i[0] + 4 * d, rows[1] + 6 * d, panelR, i[3] - 4 * d, m)
+                return
+            }
+            place(panel.view(), i[0] + 4 * d, rows[1] + 6 * d, panelR, i[3] - 4 * d, m)
+            place(readouts, x0 - 6 * d, rows[2], x1, rows[3], m)
+            place(histogram, x0, rows[4], x1, rows[5], m)
+            place(meters, x0, rows[6], x1, rows[7], m)
+            // the chip takes the battery's room when the battery isn't shown (the default)
+            val chipR = if (battery.visibility == View.VISIBLE) x0 + (x1 - x0) * 0.64f else x1
+            place(storage, x0, rows[8], chipR, rows[9], m)
+            if (battery.visibility == View.VISIBLE) place(battery, chipR + 4 * d, rows[8], x1, rows[9], m)
+            else place(battery, 0f, 0f, 0f, 0f, m)
+            val bsz = rows[11] - rows[10]
+            place(rotateBtn, x0, rows[10], x0 + bsz, rows[11], m)
+            place(hideBtn, x0 + bsz + 10 * d, rows[10], x0 + 2 * bsz + 10 * d, rows[11], m)
+        }
+
+        /** Sideways with strips above and below the picture (#479; a 16:10 tablet, or "between the
+         *  bars"): the timecode, the readouts in a row and the resolution badge above; the histogram,
+         *  the meters, the storage chip, the battery and the rotate and hide buttons below. An open
+         *  panel is a column at the picture's left edge, on its own backing. */
+        private fun layoutLandStrips(land: ControlRules.Landscape, backC: Int, d: Float, m: Boolean) {
+            val a = land.info
+            val b = land.info2
+            infoBack.set(backC, 10f)
+            infoBack2.set(backC, 10f)
+            place(infoBack, a[0], a[1] + 2 * d, a[2], a[3] - 2 * d, m)
+            place(infoBack2, b[0], b[1] + 2 * d, b[2], b[3] - 2 * d, m)
+            val wTop = a[2] - a[0]
+            val tcW = minOf(180 * d, wTop * 0.2f)
+            val badgeW = 42 * d
+            place(timecode, a[0] + 10 * d, a[1] + 6 * d, a[0] + 10 * d + tcW, a[3] - 6 * d, m)
+            readouts.setColumns(0)
+            place(readouts, a[0] + 20 * d + tcW, a[1] + 2 * d, a[2] - badgeW - 14 * d, a[3] - 2 * d, m)
+            placeWrap(resBadge, a[2] - 10 * d - badgeW / 2, a[1] + 12 * d, m)
+            val y0 = b[1] + 8 * d
+            val y1 = b[3] - 8 * d
+            val wb = b[2] - b[0]
+            var x = b[0] + 10 * d
+            val histW = minOf(170 * d, wb * 0.2f)
+            place(histogram, x, y0, x + histW, y1, m)
+            x += histW + 10 * d
+            val metW = minOf(190 * d, wb * 0.22f)
+            place(meters, x, y0, x + metW, y1, m)
+            x += metW + 12 * d
+            val chipW = minOf(170 * d, wb * 0.18f)
+            val cy = (y0 + y1) / 2
+            place(storage, x, cy - 13 * d, x + chipW, cy + 13 * d, m)
+            x += chipW + 8 * d
+            val bsz = y1 - y0
+            val btnL = b[2] - 10 * d - 2 * bsz - 10 * d
+            place(battery, x, cy - 11 * d, minOf(x + 80 * d, btnL - 8 * d), cy + 11 * d, m)
+            place(rotateBtn, btnL, y0, btnL + bsz, y1, m)
+            place(hideBtn, btnL + bsz + 10 * d, y0, btnL + 2 * bsz + 10 * d, y1, m)
+            val p = land.pic
+            val pw = minOf(200 * d, (p[2] - p[0]) * 0.3f)
+            place(panel.view(), p[0] + 8 * d, p[1] + 8 * d, p[0] + 8 * d + pw, p[3] - 8 * d, m)
         }
 
         private fun screens() = listOfNotNull(media?.view(), settings?.view(), slate?.view())

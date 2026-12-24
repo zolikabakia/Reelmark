@@ -19,7 +19,7 @@ logic of a well-known cinema camera app, with its own name, icon, look and wordi
 > emulator (Android 15, 4K and 1080p screens, a back camera and a three-lens front camera) and on a
 > real phone through `tools/phone-test.sh` (see [docs/PHONE-TESTING.md](docs/PHONE-TESTING.md); each
 > run's files are kept locally, and its results are summarised in the issue list and CHANGELOG.md).
-> What is still open, and what only a phone can show, is in [ISSUES(75).md](ISSUES(75).md).
+> What is still open, and what only a phone can show, is in [ISSUES(77).md](ISSUES(77).md).
 
 ## Download
 
@@ -33,10 +33,15 @@ To test on your own phone from Linux, see [docs/PHONE-TESTING.md](docs/PHONE-TES
 ## Features
 
 - **Camera screen** in portrait and both landscape directions, the picture always upright and the
-  camera kept running through a turn of the phone. Three preview layouts: full screen with the
-  controls over the picture, between the bars (readouts above it, tools below), or filling the
-  screen with what lies outside the recorded frame dimmed; and a compact **retro** style of the
-  same controls in monospaced lettering (1.1.0).
+  camera kept running through a turn of the phone. Held sideways (1.2.0) it is laid out like a
+  monitor: the picture as large as it fits and centred, nothing over it but the guides; one control
+  column at the right with the record button under the thumb, the tools above and below it and the
+  mode tabs as a slim icon strip at the edge; the timecode, readouts, histogram, meters and a
+  storage chip in a column at the left (on a phone) or in strips above and below the picture (on a
+  tablet). Three preview layouts: full screen (the whole frame), between the bars (readouts above
+  it, tools below), or filling the screen with what lies outside the recorded frame dimmed and the
+  controls on dark backings over it; and a compact **retro** style of the same controls in
+  monospaced lettering (1.1.0).
 - **Readouts and rulers:** lens, frame rate, shutter (speed or angle), iris (on lenses with an
   adjustable aperture), ISO (presets and third stops), white balance (presets and Kelvin), tint.
   Locks for shutter, ISO and white balance; AUTO keys for white balance, exposure and focus.
@@ -118,7 +123,7 @@ To test on your own phone from Linux, see [docs/PHONE-TESTING.md](docs/PHONE-TES
   hooks takes about 0.6-0.7 s); see [docs/PERFORMANCE.md](docs/PERFORMANCE.md). No AppCompat or
   other runtime libraries (the Kotlin standard library, and libjxl for JPEG XL stills).
 
-![Landscape](docs/images/camera-landscape.png)
+![Landscape (1.2.0): the readouts in a column at the left, one control column at the right](docs/images/camera-landscape.png)
 
 | Monitoring tools | Slate | Media | Settings |
 |---|---|---|---|

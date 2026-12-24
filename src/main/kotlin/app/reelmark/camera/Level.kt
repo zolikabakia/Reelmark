@@ -23,6 +23,78 @@ object Level {
     /** Within this many degrees, the picture counts as level. */
     const val LEVEL_DEG = 1f
 
+    /** [a] degrees folded into -180..180. */
+    fun wrap180(a: Float): Float {
+        var x = a % 360f
+        if (x > 180f) x -= 360f
+        if (x <= -180f) x += 360f
+        return x
+    }
+
+    /** [a] degrees folded into -90..90 (1.2.0, #480): a horizon line has no direction, so a roll
+     *  and the same roll plus 180 are the same line. */
+    fun wrap90(a: Float): Float {
+        var x = wrap180(a)
+        if (x > 90f) x -= 180f
+        if (x <= -90f) x += 180f
+        return x
+    }
+
+    /** The roll to draw with inside the labels' turned canvas (1.2.0, #480), so the line on the
+     *  screen is the world's horizon at every moment: [screenRoll] is the roll against the screen
+     *  ([roll] with the display rotation only), [turnDeg] the turn the canvas is drawn with now
+     *  (GlyphTurn.deg, animated, not its target: measured against the target and drawn in the
+     *  animated turn, the line was off by the turn still to go, and a quarter change swung it), and
+     *  the picture box may be turned 180 degrees ([host180], Flip) or mirrored ([hostMirror], a front
+     *  lens shown unmirrored), which the drawing undoes (a mirror tilted the horizon the wrong way).
+     *  The line drawn at -result in the turned canvas then lies at -[screenRoll] on the screen, and
+     *  the bubble's offset keeps its side. Pure; unit-tested. */
+    fun drawRoll(screenRoll: Float, turnDeg: Float, host180: Boolean, hostMirror: Boolean): Float = wrap180(when {
+        !host180 && !hostMirror -> screenRoll + turnDeg
+        host180 && !hostMirror -> screenRoll + turnDeg + 180f
+        !host180 -> -180f - screenRoll + turnDeg
+        else -> turnDeg - screenRoll
+    })
+
+    /** Where a line drawn at angle [theta] in the turned canvas lies on the screen (degrees, y down):
+     *  the turn [turnDeg], then the picture box's mirror and 180-degree turn. For checks. */
+    fun onScreenAngle(theta: Float, turnDeg: Float, host180: Boolean, hostMirror: Boolean): Float {
+        var a = theta + turnDeg
+        if (hostMirror) a = 180f - a
+        if (host180) a += 180f
+        return wrap180(a)
+    }
+
+    /** Gravity smoothed in the phone's own axes (1.2.0, #480): smoothing the roll after its quarter
+     *  was chosen swung the line through the angles in between at every quarter change; the
+     *  vector doesn't jump when the screen or the labels turn. Not thread-safe: the sensor and the
+     *  drawing both run on the UI thread. */
+    class Gravity {
+        var x = 0f
+            private set
+        var y = 0f
+            private set
+        var z = 0f
+            private set
+        var known = false
+            private set
+
+        fun add(gx: Float, gy: Float, gz: Float, k: Float = 0.3f) {
+            if (!known) {
+                x = gx; y = gy; z = gz
+                known = true
+                return
+            }
+            x += (gx - x) * k
+            y += (gy - y) * k
+            z += (gz - z) * k
+        }
+
+        fun reset() {
+            known = false
+        }
+    }
+
     /** Gravity ([gx], [gy] in the phone's own axes) as the screen shows it, for the display
      *  rotation [rotation] (0-3, quarter turns): x to the right of the screen, y down it. */
     fun onScreen(gx: Float, gy: Float, rotation: Int): Pair<Float, Float> = when (rotation and 3) {

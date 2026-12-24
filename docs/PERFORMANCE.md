@@ -3,6 +3,23 @@
 Measured on the project's 4K AVD (local name in $REELMARK_AVD; Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
 RAM), debug build, back camera unless noted.
 
+## 1.2.0 (2026-12-24): the camera screen held sideways redesigned (#479)
+
+At 1080x2400 / 420 dpi, the phone turned with tools/emu.py turn, preview layout fit (`build/r33_perf.py`,
+before: 1.1.9's layout, after: 1.2.0's, each after a cold boot; outputs in `build/r33_perf_before.txt`
+and `build/r33_perf_after.txt`):
+
+| | before | after |
+|---|---|---|
+| cold start (am start -W TotalTime), median of 5 | 776 ms | 724 ms |
+| camera ready after onCreate, median of 5 | 830 ms | 861 ms |
+| idle camera screen, 10 s: janky frames / 90th percentile | 20.4 % / 18 ms | 21.6 % / 19 ms |
+| a take, 10 s: janky frames / 90th percentile | 4.9 % / 18 ms | 2.6 % / 19 ms |
+
+Within the emulator's spread (the after run's first cold start, 1687 ms, came right after a batch of
+screen tours): the new layout adds three plain backing views and draws the same controls, so it costs
+nothing measurable. The idle screen's janky share is the emulator's (it was the same before).
+
 ## 1.1.6 (2026-12-24): nothing redraws behind Media and Settings (#445)
 
 Frames drawn in 5 idle seconds (`dumpsys gfxinfo`, `build/r29_tabs.py`, twice each): the camera 226

@@ -37,6 +37,32 @@ object Hud {
 
     // ------------------------------------------------------------------------------------------
     /** HH:MM:SS:FF timecode, red while recording. */
+    /** A plain backing for a group of controls (1.2.0, #479): graphite beside the picture, a
+     *  translucent dark one where the controls lie over it (fill), so text reads on any scene. */
+    class Backing(c: Context) : View(c) {
+        private val p = Theme.fill(Theme.PANEL)
+        private val r = RectF()
+        private var radius = 0f
+
+        init {
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+
+        fun set(color: Int, radiusDp: Float) {
+            val rad = Theme.dp(radiusDp)
+            if (p.color != color || radius != rad) {
+                p.color = color
+                radius = rad
+                invalidate()
+            }
+        }
+
+        override fun onDraw(c: Canvas) {
+            r.set(0f, 0f, width.toFloat(), height.toFloat())
+            c.drawRoundRect(r, radius, radius, p)
+        }
+    }
+
     class Timecode(c: Context) : View(c) {
         private val p = Theme.text(38f, Theme.TEXT, Theme.MONO).apply {
             textAlign = Paint.Align.CENTER
@@ -64,7 +90,8 @@ object Hud {
         }
 
         override fun onDraw(c: Canvas) {
-            p.textSize = Theme.dp(38f) * scale
+            // never taller than its box (1.2.0, #479: the timecode is a row of the left column sideways)
+            p.textSize = minOf(Theme.dp(38f) * scale, height * 0.85f)
             val max = width * 0.94f
             val w = p.measureText(text)
             if (w > max)
@@ -328,6 +355,18 @@ object Hud {
             invalidate()
         }
 
+        private var chip = false
+        private val chipBg = Theme.fill(Theme.PANEL_HI)   // raised a little off the column's backing
+
+        /** A small one-line chip instead of the card (1.2.0, #479: sideways the card was one of three
+         *  big boxes over the picture). */
+        fun setChip(c: Boolean) {
+            if (c != chip) {
+                chip = c
+                invalidate()
+            }
+        }
+
         fun set(remainingSec: Long, usedFrac: Float, freeBytes: Long, recording: Boolean) {
             val rem = if (remainingSec >= 3600)
                 String.format(Locale.US, "%d:%02d:%02d", remainingSec / 3600, remainingSec / 60 % 60, remainingSec % 60)
@@ -351,11 +390,34 @@ object Hud {
 
         override fun onDraw(c: Canvas) {
             r.set(0f, 0f, width.toFloat(), height.toFloat())
-            c.drawRoundRect(r, Theme.dp(8f), Theme.dp(8f), bg)
+            val radius = if (chip) height / 2f else Theme.dp(8f)
+            c.drawRoundRect(r, radius, radius, if (chip) chipBg else bg)
             // turned with the phone (#418): stacked when the box is tall
             GlyphTurn.withTurn(c, width.toFloat(), height.toFloat()) { bw, bh ->
-                if (bw >= bh) drawAcross(c, bw, bh) else drawStacked(c, bw, bh)
+                if (chip && bw >= bh) drawChip(c, bw, bh) else if (bw >= bh) drawAcross(c, bw, bh) else drawStacked(c, bw, bh)
             }
+        }
+
+        /** One line (#479): the card's icon, the time left, the free space at the right and the fill
+         *  as a hairline along the bottom. */
+        private fun drawChip(c: Canvas, w: Float, h: Float) {
+            val pad = h * 0.42f
+            val iconS = h * 0.6f
+            Icons.draw(c, Icons.STORAGE, pad + iconS / 2, h / 2, iconS, icon, turn = false)
+            val x = pad + iconS + h * 0.3f
+            big.textSize = h * 0.5f
+            small.textSize = h * 0.4f
+            c.drawText(remaining, x, baseline(big, h / 2), big)
+            val fw = small.measureText(free)
+            if (x + big.measureText(remaining) + h * 0.4f + fw < w - pad) c.drawText(free, w - pad - fw, baseline(small, h / 2), small)
+            val by = h - Theme.dp(3f)
+            r.set(pad, by, w - pad, by + Theme.dp(1.5f))
+            c.drawRect(r, track)
+            fillP.color = if (rec) Theme.REC else Theme.ACCENT
+            r.set(pad, by, pad + (w - 2 * pad) * maxOf(0.02f, used), by + Theme.dp(1.5f))
+            c.drawRect(r, fillP)
+            big.textSize = Theme.dp(17f)
+            small.textSize = Theme.dp(11.5f)
         }
 
         /** The card stacked (a tall box, the phone turned): time left, the fill bar, used, free. */
@@ -589,6 +651,37 @@ object Hud {
 
         private var cells = emptyArray<Cell>()
         private var weights: FloatArray? = null
+        /** 0: one row; else a grid of that many columns (1.2.0, #479: sideways the readouts are a
+         *  grid in the left column, not a row over the picture). */
+        private var columns = 0
+        private val box = RectF()
+
+        fun setColumns(c: Int) {
+            if (c != columns) {
+                columns = c
+                invalidate()
+                nodes.changed()
+            }
+        }
+
+        /** Cell [i]'s box; false when it is hidden (Settings > Readouts shown). */
+        private fun cellBox(i: Int, out: RectF): Boolean {
+            if (columns <= 0) {
+                out.set(cellX(i), 0f, cellX(i + 1), height.toFloat())
+                return out.width() >= 1f
+            }
+            val shown = cells.indices.filter { (weights?.getOrNull(it) ?: 1f) > 0f }
+            val k = shown.indexOf(i)
+            if (k < 0) {
+                out.setEmpty()
+                return false
+            }
+            val g = app.reelmark.camera.ControlRules.gridCell(k, shown.size, columns, width.toFloat(), height.toFloat())
+            out.set(g[0], g[1], g[2], g[3])
+            return true
+        }
+
+        private val nodeBox = RectF()
         private var onItem: OnItem? = null
         private val lab = Theme.text(12f, Theme.TEXT, Theme.BOLD)
         private val v = Theme.text(22f, Theme.TEXT, Theme.BOLD)
@@ -611,13 +704,16 @@ object Hud {
         // TalkBack: one node per readout, "Shutter 1/100, auto"; a click opens it as a tap does (#242)
         private val nodes = ItemNodes(this, object : ItemNodes.Items {
             override fun count() = cells.size
-            override fun bounds(i: Int, out: Rect) = out.set(cellX(i).toInt(), 0, cellX(i + 1).toInt(), height)
+            override fun bounds(i: Int, out: Rect) {
+                cellBox(i, nodeBox)
+                out.set(nodeBox.left.toInt(), nodeBox.top.toInt(), nodeBox.right.toInt(), nodeBox.bottom.toInt())
+            }
             override fun label(i: Int) = cells[i].let { c ->
                 spokenName(c.label) + " " + c.value + (if (c.locked) ", locked" else if (c.auto) ", auto" else "")
             }
             override fun enabled(i: Int) = cells[i].enabled
             override fun selected(i: Int) = cells[i].selected
-            override fun present(i: Int) = cellX(i + 1) - cellX(i) >= 1f || width == 0
+            override fun present(i: Int) = cellBox(i, nodeBox) || width == 0
             override fun click(i: Int) {
                 onItem?.onItem(this@ReadoutStrip, i)
             }
@@ -629,7 +725,9 @@ object Hud {
 
         private var downItem = BarTouch.NONE
 
-        private fun hitCell(x: Float) = cells.indices.firstOrNull { x >= cellX(it) && x < cellX(it + 1) } ?: BarTouch.NONE
+        private val hitBox = RectF()
+
+        private fun hitCell(x: Float, y: Float) = cells.indices.firstOrNull { cellBox(it, hitBox) && hitBox.contains(x, y) } ?: BarTouch.NONE
 
         /** Drawn over the preview: a soft shadow under the text. */
         fun setOverlay(o: Boolean) {
@@ -659,14 +757,17 @@ object Hud {
         }
 
         override fun onDraw(c: Canvas) {
-            val h = height.toFloat()
-            val valSize = minOf(Theme.dp(22f), h * 0.42f)
-            v.textSize = valSize
-            lab.textSize = minOf(Theme.dp(12f), h * 0.22f)
             for ((i, cell) in cells.withIndex()) {
-                val x0 = cellX(i)
-                val x1 = cellX(i + 1)
-                if (x1 - x0 < 1f) continue   // hidden (Settings > Readouts shown)
+                if (!cellBox(i, box)) continue   // hidden (Settings > Readouts shown)
+                val x0 = box.left
+                val x1 = box.right
+                val h = box.height()
+                // a grid's cells are shorter: the caption a little larger for its height (#479)
+                val valSize = if (columns > 0) minOf(Theme.dp(20f), h * 0.46f) else minOf(Theme.dp(22f), h * 0.42f)
+                v.textSize = valSize
+                lab.textSize = if (columns > 0) minOf(Theme.dp(12f), h * 0.28f) else minOf(Theme.dp(12f), h * 0.22f)
+                c.save()
+                c.translate(0f, box.top)
                 val pad = Theme.dp(6f)
                 if (cell.selected) {
                     r.set(x0 + Theme.dp(2f), Theme.dp(2f), x1 - Theme.dp(2f), h - Theme.dp(2f))
@@ -710,17 +811,18 @@ object Hud {
                 c.drawText(cell.value, lx, h * 0.80f, v)
                 v.textSize = valSize
                 c.restore()
+                c.restore()
             }
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             val l = onItem
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> downItem = hitCell(e.x)
+                MotionEvent.ACTION_DOWN -> downItem = hitCell(e.x, e.y)
                 MotionEvent.ACTION_CANCEL -> downItem = BarTouch.NONE
                 MotionEvent.ACTION_UP -> {
                     // only on the cell the finger went down on, lifted inside the strip (#245)
-                    val i = BarTouch.itemOnLift(downItem, hitCell(e.x), inside(e))
+                    val i = BarTouch.itemOnLift(downItem, hitCell(e.x, e.y), inside(e))
                     downItem = BarTouch.NONE
                     if (l != null && i != BarTouch.NONE && cells[i].enabled) {
                         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -1092,6 +1194,17 @@ object Hud {
             invalidate()
         }
 
+        private var compact = false
+
+        /** Icons only (1.2.0, #479: sideways the tabs are a slim strip at the far edge; TalkBack still
+         *  reads each tab's name). */
+        fun setCompact(c: Boolean) {
+            if (c != compact) {
+                compact = c
+                invalidate()
+            }
+        }
+
         fun setCurrent(i: Int) {
             current = i
             invalidate()
@@ -1139,8 +1252,9 @@ object Hud {
                 val cx = if (vertical) width / 2f else slot * (i + 0.5f)
                 val cy = if (vertical) slot * (i + 0.5f) else height / 2f
                 if (i == current) {
-                    val hw = minOf(slot, cell) * 0.42f
-                    r.set(cx - hw, cy - cell * 0.42f, cx + hw, cy + cell * 0.42f)
+                    val hw = minOf(slot, cell) * (if (compact) 0.36f else 0.42f)
+                    val hh = if (compact) hw else cell * 0.42f
+                    r.set(cx - hw, cy - hh, cx + hw, cy + hh)
                     c.drawRoundRect(r, Theme.dp(10f), Theme.dp(10f), sel)
                 }
                 val col = if (i == current) Theme.ACCENT else Theme.TEXT_DIM
@@ -1150,9 +1264,13 @@ object Hud {
                 c.save()
                 val g = GlyphTurn.deg
                 if (g != 0f) c.rotate(g, cx, cy)
-                Icons.draw(c, icons[i], cx, cy - cell * 0.12f, minOf(Theme.dp(26f), cell * 0.4f), icon, turn = false)
-                txt.textSize = minOf(Theme.dp(11.5f), cell * 0.18f)
-                c.drawText(labels[i], cx, cy + cell * 0.30f, txt)
+                if (compact) {
+                    Icons.draw(c, icons[i], cx, cy, minOf(Theme.dp(24f), cell * 0.46f), icon, turn = false)
+                } else {
+                    Icons.draw(c, icons[i], cx, cy - cell * 0.12f, minOf(Theme.dp(26f), cell * 0.4f), icon, turn = false)
+                    txt.textSize = minOf(Theme.dp(11.5f), cell * 0.18f)
+                    c.drawText(labels[i], cx, cy + cell * 0.30f, txt)
+                }
                 c.restore()
             }
         }

@@ -105,7 +105,7 @@ object ControlRules {
 
     /** Preview layouts (1.1.0, #300). */
     enum class PreviewLayout(val key: String, val title: String) {
-        FIT("fit", "Full screen (the whole frame, the controls over it)"),
+        FIT("fit", "Full screen (the whole frame as large as it fits; sideways the controls beside it)"),
         BARS("bars", "Between the bars (the readouts above the picture, the tools below)"),
         FILL("fill", "Full screen, surroundings dimmed (the picture fills the screen)");
 
@@ -209,6 +209,115 @@ object ControlRules {
      *  [min]..[max], so a turned toast never runs off the screen or under the status bar. */
     fun clampCentre(c: Float, half: Float, min: Float, max: Float): Float =
             if (max - min <= 2 * half) (min + max) / 2 else c.coerceIn(min + half, max - half)
+
+    /** The camera screen held sideways (1.2.0, #479): where everything goes. */
+    class Landscape(
+            /** The readouts, timecode, histogram, meters and storage are a column at the left ([side]),
+             *  else a strip above the picture and one below it. */
+            val side: Boolean,
+            /** The picture box: the largest box of the clip's shape in what the controls leave,
+             *  centred (fit, bars); the whole area left of the control column (fill). */
+            val pic: FloatArray,
+            /** The control column: the record button with the tools above and below it. */
+            val ctrl: FloatArray,
+            /** The mode tabs: a slim strip of icons at the far edge. */
+            val tabs: FloatArray,
+            /** The left column, or the strip above the picture. */
+            val info: FloatArray,
+            /** The strip below the picture (strips only; else empty). */
+            val info2: FloatArray)
+
+    const val LAND_COL_DP = 76f
+    const val LAND_TABS_DP = 52f
+    const val LAND_TOP_DP = 46f
+    const val LAND_BOTTOM_DP = 52f
+    const val LAND_GAP_DP = 8f
+
+    /** The left column's width for a content area [width] wide (1.2.0, #479): a sixth of it, at least
+     *  150 dp and at most 200 dp. */
+    fun landInfoWidth(width: Float, d: Float): Float = (width * 0.18f).coerceIn(150 * d, 200 * d)
+
+    /** The camera screen held sideways (1.2.0, #479: the readouts lay on the picture, the timecode
+     *  was large over its top, three cards covered its bottom, two columns at the right took a
+     *  quarter of the width and the picture wasn't centred). In the content area [l]..[r] x [t]..[b]
+     *  (inside the system bars), for a clip of [ratio] (width / height) and the preview [layout]:
+     *  - at the right edge one control column ([LAND_COL_DP] dp: record and tools) and the mode
+     *    tabs as a slim icon strip at the far edge ([LAND_TABS_DP] dp);
+     *  - the readouts and the rest either in a left column ([landInfoWidth]) or in a strip above the
+     *    picture and one below it, whichever leaves the bigger picture (a wide phone: the column; a
+     *    16:10 tablet: the strips); "between the bars" always takes the strips, as its name says;
+     *  - fit and bars: the picture is the largest box of the clip's shape in what is left, centred,
+     *    with nothing over it and the strips meeting its edges; fill: the picture takes the whole
+     *    area left of the control column and the column or strips lie over it (each on a dark backing).
+     *  Pure; unit-tested. */
+    fun landscapeLayout(layout: PreviewLayout, l: Float, t: Float, r: Float, b: Float, ratio: Float, d: Float): Landscape {
+        val gap = LAND_GAP_DP * d
+        val tabs = floatArrayOf(r - LAND_TABS_DP * d, t, r, b)
+        val ctrl = floatArrayOf(tabs[0] - LAND_COL_DP * d, t, tabs[0], b)
+        val areaR = ctrl[0]
+        val infoW = landInfoWidth(r - l, d)
+        val topH = LAND_TOP_DP * d
+        val botH = LAND_BOTTOM_DP * d
+        fun fit(x0: Float, y0: Float, x1: Float, y1: Float): FloatArray {
+            val aw = maxOf(1f, x1 - x0)
+            val ah = maxOf(1f, y1 - y0)
+            var w = aw
+            var h = w / ratio
+            if (h > ah) {
+                h = ah
+                w = h * ratio
+            }
+            val x = x0 + (aw - w) / 2
+            val y = y0 + (ah - h) / 2
+            return floatArrayOf(x, y, x + w, y + h)
+        }
+        val sideBox = fit(l + infoW + gap, t, areaR - gap, b)
+        val stripBox = fit(l + gap, t + topH, areaR - gap, b - botH)
+        fun area(p: FloatArray) = (p[2] - p[0]) * (p[3] - p[1])
+        val side = layout != PreviewLayout.BARS && area(sideBox) >= area(stripBox)
+        val none = floatArrayOf(0f, 0f, 0f, 0f)
+        if (layout == PreviewLayout.FILL) {
+            val pic = floatArrayOf(l, t, areaR, b)
+            return if (side) Landscape(true, pic, ctrl, tabs, floatArrayOf(l, t, l + infoW, b), none)
+            else Landscape(false, pic, ctrl, tabs, floatArrayOf(l, t, areaR, t + topH), floatArrayOf(l, b - botH, areaR, b))
+        }
+        return if (side) Landscape(true, sideBox, ctrl, tabs, floatArrayOf(l, t, l + infoW, b), none)
+        else Landscape(false, stripBox, ctrl, tabs,
+                floatArrayOf(stripBox[0], stripBox[1] - topH, stripBox[2], stripBox[1]),
+                floatArrayOf(stripBox[0], stripBox[3], stripBox[2], stripBox[3] + botH))
+    }
+
+    /** The left column's rows (1.2.0, #479), top to bottom in [top]..[bottom]: the timecode (with the
+     *  resolution badge), the readouts' grid (4 rows), the histogram, the meters, the storage chip
+     *  (with the battery) and the rotate / hide buttons, each of a fixed height, the height left over
+     *  in equal gaps of at most 14 dp (what is still left stays at the bottom). Returns top and bottom
+     *  of each row in turn (12 numbers). Pure; unit-tested. */
+    fun landscapeInfoRows(top: Float, bottom: Float, d: Float): FloatArray {
+        val heights = floatArrayOf(28f, 152f, 44f, 38f, 26f, 36f).map { it * d }
+        val used = heights.sum()
+        val gap = ((bottom - top - used) / (heights.size - 1)).coerceIn(2 * d, 14 * d)
+        val out = FloatArray(heights.size * 2)
+        var y = top
+        for ((i, h) in heights.withIndex()) {
+            out[i * 2] = y
+            out[i * 2 + 1] = y + h
+            y += h + gap
+        }
+        return out
+    }
+
+    /** The box (left, top, right, bottom) of the [k]th shown cell of [count] in a grid of [cols]
+     *  columns filling [w] x [h], row by row (1.2.0, #479: the readouts as a grid in the left column).
+     *  Pure; unit-tested. */
+    fun gridCell(k: Int, count: Int, cols: Int, w: Float, h: Float): FloatArray {
+        val c = maxOf(1, cols)
+        val rows = maxOf(1, (count + c - 1) / c)
+        val cw = w / c
+        val ch = h / rows
+        val col = k % c
+        val row = k / c
+        return floatArrayOf(col * cw, row * ch, (col + 1) * cw, (row + 1) * ch)
+    }
 
     /** A list's side padding on a screen [widthPx] wide (1.1.2, #414): [basePx] as on a phone, more
      *  on a tablet, so the list is never wider than [maxPx] and reads as a column, not a stretch. */

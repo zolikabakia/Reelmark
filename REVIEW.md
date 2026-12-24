@@ -116,3 +116,5 @@ Stopped 2026-12-24 ~09:25 at the person's request, before cycle 20: 1.1.9 (#473,
 Validation of 1.2.0 (2026-12-24): #473, #474 (completing #469, #465) verified; the landscape redesign #479 and the level #480 hold only in part (re-fix #481-#485, including #482 High: the horizon line tilts the wrong way).
 
 Validation of 1.2.1 (2026-12-24): #481-#485 verified, completing the landscape redesign #479 and the level #480; #486, #487 (Low, toasts) filed for cycle 20.
+
+Requests and heavy test (2026-12-24 evening): #494-#500 filed (custom aspect ratios, slow photos, hold-to-burst, monitoring panel menus, zoom not working (High), the take meter still ~0.5 s late (High), AE-lock badge and histogram not turning). Validation of 1.2.2: 11 verified; #487 in part (#501); #502-#504 new.

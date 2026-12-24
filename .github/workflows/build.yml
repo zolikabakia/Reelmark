@@ -5,8 +5,8 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# A newer push cancels the build still running for an older one of the same branch. The job that
-# publishes (the release) is never cancelled partway.
+# On main every push builds to the end (each run has its own concurrency group, #442); on other
+# branches a newer push cancels the older build. The release job is never cancelled partway.
 
 # read-only by default: only the release job may write, and it builds nothing.
 permissions:
@@ -96,7 +96,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2   # the parent commit too, to see whether this commit set the version (#442)
           sparse-checkout: |
             build.gradle
             CHANGELOG.md
@@ -108,6 +107,7 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
         run: |
           ls out/*.apk >/dev/null 2>&1 || { echo "nothing was built"; exit 1; }
           V=$(sed -n "s/^ *versionName '\([^']*\)'.*/\1/p" build.gradle | head -1)
@@ -115,12 +115,17 @@ jobs:
             echo "v$V is already released; its downloads stay as published (raise versionName to publish again)"
             exit 0
           fi
-          # only the commit that set this versionName publishes it, so a later commit pushed while that
-          # build runs can't release v$V from its own code (#442); re-run that commit's build if it failed
-          PREV=$(git show HEAD^:build.gradle 2>/dev/null | sed -n "s/^ *versionName '\([^']*\)'.*/\1/p" | head -1)
-          if [ -n "$PREV" ] && [ "$PREV" = "$V" ]; then
-            echo "versionName $V was set by an earlier commit; its own build publishes it"
-            exit 0
+          # only the push that set this versionName publishes it, so a later push made while that build
+          # runs can't release v$V from its own code (#442). Compared with the branch as it was before
+          # this push (github.event.before), so a bump in any commit of a multi-commit push counts;
+          # a manual run (workflow_dispatch) always may publish. Re-run that push's build if it failed.
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            PREV=$(gh api "repos/$GITHUB_REPOSITORY/contents/build.gradle?ref=$BEFORE" --jq .content 2>/dev/null | base64 -d 2>/dev/null |
+                   sed -n "s/^ *versionName '\([^']*\)'.*/\1/p" | head -1)
+            if [ -n "$PREV" ] && [ "$PREV" = "$V" ]; then
+              echo "versionName $V was already set before this push; that push's build publishes it"
+              exit 0
+            fi
           fi
           # a pre-release only while the major version is 0: 1.0.0 and later are full releases
           PRE=""

@@ -1098,7 +1098,8 @@ object Hud {
                 }
                 txt.color = colour(i)
                 icon.color = colour(i)
-                txt.textSize = minOf(Theme.dp(13f), h * 0.26f)
+                // words alone may take more of a low row (1.2.1: the frame-rate panel in a tablet's strip)
+                txt.textSize = minOf(Theme.dp(13f), h * (if (hasIcon) 0.26f else 0.34f))
                 // a long label (a look's name) is made smaller to fit its slot, never run into the next
                 val room = slot - Theme.dp(8f)
                 val tw = txt.measureText(labels[i])
@@ -1131,11 +1132,21 @@ object Hud {
                     hasIcon && labels[i].isEmpty() -> Icons.draw(c, iconAt(i), w / 2, cy, minOf(slot * 0.6f, Theme.dp(24f)), icon)
                     hasIcon -> {
                         Icons.draw(c, iconAt(i), w / 2, cy - slot * 0.14f, minOf(slot * 0.42f, Theme.dp(20f)), icon)
-                        c.drawText(fit(labels[i], w - Theme.dp(6f)), w / 2, cy + slot * 0.32f, txt)
+                        drawFitting(c, labels[i], w / 2, cy + slot * 0.32f, w - Theme.dp(6f))
                     }
-                    else -> c.drawText(fit(labels[i], w - Theme.dp(6f)), w / 2, baseline(txt, cy), txt)
+                    else -> drawFitting(c, labels[i], w / 2, baseline(txt, cy), w - Theme.dp(6f))
                 }
             }
+        }
+
+        /** A chip's words whole, made smaller to fit a narrow column (1.2.1, #485: "16 MB/min" and
+         *  "Lapse off" were cut off on a phone), never below 8.5 dp. */
+        private fun drawFitting(c: Canvas, s: String, x: Float, y: Float, max: Float) {
+            val base = txt.textSize
+            txt.textSize = app.reelmark.camera.ControlRules.fittingTextSize(base, txt.measureText(s), max, Theme.dp(8.5f))
+            // cut only when still too wide at the smallest size, not for a fraction of a pixel
+            c.drawText(if (txt.measureText(s) > max + 1f) fit(s, max) else s, x, y, txt)
+            txt.textSize = base
         }
 
         private fun fit(s: String, max: Float): String {

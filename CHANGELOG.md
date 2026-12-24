@@ -9,6 +9,25 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.2.1 (2026-12-24)
+
+**The level's horizon line points the right way** (`#482`). Tilting the phone counter-clockwise now
+turns the line clockwise on the screen, so it lies along the real horizon in the picture; in 1.2.0
+it turned with the phone, against the bubble. Checked against a model of the turned phone worked
+out from first principles, in every screen direction, mid-turn, with the screen kept upright, with
+Flip and with the front lens mirrored. The bubble and the tilt bar now also stay right with Flip
+and the mirror (`#483`).
+
+**Sideways, panels stay off the picture** (`#481`). On a phone an open panel (frame rate, ISO and
+the others) fits inside the left column; on a tablet it opens in the strip under the picture,
+which keeps room for it. "Between the bars" keeps the left column on a phone.
+
+Also:
+
+- The left column fits a short window, such as split screen (`#484`).
+- The frame-rate panel shows its size note ("16 MB/min") and "Lapse off" whole on a phone, and
+  messages held sideways show in the left column or the top strip, not on the picture (`#485`).
+
 ## 1.2.0 (2026-12-24)
 
 **The camera screen held sideways, redesigned** (`#479`). It is laid out like a monitor now:

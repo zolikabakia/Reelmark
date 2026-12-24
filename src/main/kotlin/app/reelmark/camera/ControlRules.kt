@@ -232,6 +232,8 @@ object ControlRules {
     const val LAND_TOP_DP = 46f
     const val LAND_BOTTOM_DP = 52f
     const val LAND_GAP_DP = 8f
+    /** The room kept under the picture in the strip layout, for an open panel (1.2.1, #481). */
+    const val LAND_STRIP_PANEL_DP = 150f
 
     /** The left column's width for a content area [width] wide (1.2.0, #479): a sixth of it, at least
      *  150 dp and at most 200 dp. */
@@ -245,7 +247,9 @@ object ControlRules {
      *    tabs as a slim icon strip at the far edge ([LAND_TABS_DP] dp);
      *  - the readouts and the rest either in a left column ([landInfoWidth]) or in a strip above the
      *    picture and one below it, whichever leaves the bigger picture (a wide phone: the column; a
-     *    16:10 tablet: the strips); "between the bars" always takes the strips, as its name says;
+     *    16:10 tablet: the strips), "between the bars" too (1.2.1, #481: forced to the strips, a
+     *    phone's panel had nowhere to go but the picture); the strips keep room under the picture
+     *    for an open panel ([LAND_STRIP_PANEL_DP]);
      *  - fit and bars: the picture is the largest box of the clip's shape in what is left, centred,
      *    with nothing over it and the strips meeting its edges; fill: the picture takes the whole
      *    area left of the control column and the column or strips lie over it (each on a dark backing).
@@ -272,9 +276,15 @@ object ControlRules {
             return floatArrayOf(x, y, x + w, y + h)
         }
         val sideBox = fit(l + infoW + gap, t, areaR - gap, b)
-        val stripBox = fit(l + gap, t + topH, areaR - gap, b - botH)
+        // the strips: the picture right under the top strip, and under it room for an open panel
+        // (1.2.1, #481: the panel lay over the picture) as well as the bottom strip's own
+        val stripRoom = maxOf(botH, LAND_STRIP_PANEL_DP * d)
+        val stripFit = fit(l + gap, t + topH, areaR - gap, b - stripRoom)
+        val stripBox = floatArrayOf(stripFit[0], t + topH, stripFit[2], t + topH + (stripFit[3] - stripFit[1]))
         fun area(p: FloatArray) = (p[2] - p[0]) * (p[3] - p[1])
-        val side = layout != PreviewLayout.BARS && area(sideBox) >= area(stripBox)
+        // whichever leaves the bigger picture, in every preview layout (1.2.1, #481: "between the
+        // bars" took the strips on a phone too, and the panel there covered the picture)
+        val side = area(sideBox) >= area(stripBox)
         val none = floatArrayOf(0f, 0f, 0f, 0f)
         if (layout == PreviewLayout.FILL) {
             val pic = floatArrayOf(l, t, areaR, b)
@@ -284,7 +294,37 @@ object ControlRules {
         return if (side) Landscape(true, sideBox, ctrl, tabs, floatArrayOf(l, t, l + infoW, b), none)
         else Landscape(false, stripBox, ctrl, tabs,
                 floatArrayOf(stripBox[0], stripBox[1] - topH, stripBox[2], stripBox[1]),
-                floatArrayOf(stripBox[0], stripBox[3], stripBox[2], stripBox[3] + botH))
+                floatArrayOf(stripBox[0], stripBox[3], stripBox[2], b))
+    }
+
+    /** Where an open panel goes sideways (1.2.1, #481): over the left column below the timecode row
+     *  ([tcBottom]), inside it; in the strip layout across the room under the picture. Never over
+     *  the picture in fit or bars (in fill the column and strips lie over it by design). Pure;
+     *  unit-tested. */
+    fun landscapePanel(land: Landscape, tcBottom: Float, d: Float): FloatArray {
+        val i = land.info
+        val b = land.info2
+        return if (land.side) floatArrayOf(i[0] + 4 * d, tcBottom + 6 * d, i[2] - 4 * d, i[3] - 4 * d)
+        else floatArrayOf(b[0], b[1] + 4 * d, b[2], b[3] - 4 * d)
+    }
+
+    /** The text size that fits words [width] wide (at [base]) into [max] (1.2.1, #485): a little under
+     *  the exact width, because text measured at the scaled size can come out a fraction of a pixel
+     *  wider and was then cut by a letter ("16 MB/mi"); never below [floor], never above [base].
+     *  Pure; unit-tested. */
+    fun fittingTextSize(base: Float, width: Float, max: Float, floor: Float): Float =
+        if (width <= max * FIT_ROOM || width <= 0f) base else minOf(base, maxOf(floor, base * max * FIT_ROOM / width))
+
+    /** The share of a chip's width its words may take (room for rounding and the chip's edge). */
+    const val FIT_ROOM = 0.92f
+
+    /** Where a message shows sideways (1.2.1, #485): centre x, top and widest width; in the left
+     *  column under the timecode, or in the strip above the picture; never on the picture (fit,
+     *  bars). Pure; unit-tested. */
+    fun landscapeToast(land: Landscape, tcBottom: Float, d: Float): FloatArray {
+        val i = land.info
+        return if (land.side) floatArrayOf((i[0] + i[2]) / 2, tcBottom + 8 * d, i[2] - i[0] - 16 * d)
+        else floatArrayOf((i[0] + i[2]) / 2, i[1] + 4 * d, (i[2] - i[0]) * 0.6f)
     }
 
     /** The left column's rows (1.2.0, #479), top to bottom in [top]..[bottom]: the timecode (with the
@@ -293,7 +333,11 @@ object ControlRules {
      *  in equal gaps of at most 14 dp (what is still left stays at the bottom). Returns top and bottom
      *  of each row in turn (12 numbers). Pure; unit-tested. */
     fun landscapeInfoRows(top: Float, bottom: Float, d: Float): FloatArray {
-        val heights = floatArrayOf(28f, 152f, 44f, 38f, 26f, 36f).map { it * d }
+        // on a short column (split screen) every row shrinks alike, so none runs off the bottom
+        // (1.2.1, #484)
+        val full = floatArrayOf(28f, 152f, 44f, 38f, 26f, 36f).map { it * d }
+        val k = minOf(1f, maxOf(0f, bottom - top - (full.size - 1) * 2 * d) / full.sum())
+        val heights = full.map { it * k }
         val used = heights.sum()
         val gap = ((bottom - top - used) / (heights.size - 1)).coerceIn(2 * d, 14 * d)
         val out = FloatArray(heights.size * 2)

@@ -40,29 +40,57 @@ object Level {
         return x
     }
 
-    /** The roll to draw with inside the labels' turned canvas (1.2.0, #480), so the line on the
-     *  screen is the world's horizon at every moment: [screenRoll] is the roll against the screen
-     *  ([roll] with the display rotation only), [turnDeg] the turn the canvas is drawn with now
-     *  (GlyphTurn.deg, animated, not its target: measured against the target and drawn in the
-     *  animated turn, the line was off by the turn still to go, and a quarter change swung it), and
-     *  the picture box may be turned 180 degrees ([host180], Flip) or mirrored ([hostMirror], a front
-     *  lens shown unmirrored), which the drawing undoes (a mirror tilted the horizon the wrong way).
-     *  The line drawn at -result in the turned canvas then lies at -[screenRoll] on the screen, and
-     *  the bubble's offset keeps its side. Pure; unit-tested. */
-    fun drawRoll(screenRoll: Float, turnDeg: Float, host180: Boolean, hostMirror: Boolean): Float = wrap180(when {
-        !host180 && !hostMirror -> screenRoll + turnDeg
-        host180 && !hostMirror -> screenRoll + turnDeg + 180f
-        !host180 -> -180f - screenRoll + turnDeg
-        else -> turnDeg - screenRoll
-    })
+    /** Where the level's parts go (1.2.1, #482, #483), in the picture box's own coordinates (the
+     *  overlay is drawn inside the box, which Flip turns 180 degrees and the front lens's mirror
+     *  flips): [line] the horizon's direction, [u] the person's horizontal (the labels' turn) and [v]
+     *  their down, all unit vectors (x right, y down); [raised] how far the person's horizontal tips
+     *  up to the right (-1..1, the bubble's side); [offLevel] the horizon in the picture against the
+     *  person's horizontal, -90..90 degrees (0: level). */
+    class Geometry(val line: FloatArray, val u: FloatArray, val v: FloatArray, val raised: Float, val offLevel: Float)
 
-    /** Where a line drawn at angle [theta] in the turned canvas lies on the screen (degrees, y down):
-     *  the turn [turnDeg], then the picture box's mirror and 180-degree turn. For checks. */
-    fun onScreenAngle(theta: Float, turnDeg: Float, host180: Boolean, hostMirror: Boolean): Float {
-        var a = theta + turnDeg
-        if (hostMirror) a = 180f - a
-        if (host180) a += 180f
+    private fun dir(deg: Float): FloatArray {
+        val a = Math.toRadians(deg.toDouble())
+        return floatArrayOf(kotlin.math.cos(a).toFloat(), kotlin.math.sin(a).toFloat())
+    }
+
+    /** A screen direction as the picture box draws it (#483): its Flip (a half turn) and mirror undone. */
+    fun toBox(x: Float, y: Float, flip: Boolean, mirror: Boolean): FloatArray {
+        var a = x
+        var b = y
+        if (flip) { a = -a; b = -b }
+        if (mirror) a = -a
+        return floatArrayOf(a, b)
+    }
+
+    /** An angle drawn in the picture box, as it lies on the screen (degrees, y down). */
+    fun boxToScreen(deg: Float, flip: Boolean, mirror: Boolean): Float {
+        var a = deg
+        if (mirror) a = 180f - a
+        if (flip) a += 180f
         return wrap180(a)
+    }
+
+    /** The level for gravity ([gx], [gy], in the phone's own axes), the display rotation
+     *  [displayRot], the labels' turn drawn now [turnDeg] and the picture box's [flip] and [mirror]
+     *  (1.2.1, #482, #483). The horizon is where the world's level lies in the camera's picture:
+     *  turning the phone counter-clockwise by a (gx > 0) turns the world clockwise in the picture, so
+     *  the line lies at +roll in the picture's own frame (1.2.0 drew it at -roll, turning with the
+     *  phone), and it is drawn in the box like the picture itself, so it follows Flip and the mirror
+     *  as the picture does. The bubble and the tilt bar are about the phone, not the picture: the
+     *  raised side and the lean back are worked out on the screen and drawn through Flip and the
+     *  mirror undone (1.2.0 left the bubble on the wrong side mirrored and the tilt bar upside down
+     *  with Flip). Pure; unit-tested against a physical model. */
+    fun geometry(gx: Float, gy: Float, displayRot: Int, turnDeg: Float, flip: Boolean, mirror: Boolean): Geometry {
+        val s = roll(gx, gy, displayRot)   // the world's horizon in the picture, as the screen shows it
+        val line = dir(s)
+        val uScreen = dir(turnDeg)
+        val vScreen = dir(turnDeg + 90f)
+        val u = toBox(uScreen[0], uScreen[1], flip, mirror)
+        val v = toBox(vScreen[0], vScreen[1], flip, mirror)
+        // world-up on the screen is the horizon's normal pointing up: (sin s, -cos s); along u
+        val raised = kotlin.math.sin(Math.toRadians((s - turnDeg).toDouble())).toFloat()
+        val off = wrap90(boxToScreen(s, flip, mirror) - turnDeg)
+        return Geometry(line, u, v, raised, off)
     }
 
     /** Gravity smoothed in the phone's own axes (1.2.0, #480): smoothing the roll after its quarter

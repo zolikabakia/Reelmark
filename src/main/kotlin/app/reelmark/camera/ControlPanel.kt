@@ -75,7 +75,11 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
 
     /** Landscape: the panel is a column along the picture's right edge with a vertical ruler
      *  (as the original does); portrait: a strip under the tool row with a horizontal ruler. */
+    private var formSet = false
+
     fun setLandscape(l: Boolean) {
+        if (formSet && l == landscape) return   // called at every layout sideways (#481)
+        formSet = true
         landscape = l
         box.setBackgroundColor(if (l) Theme.SCRIM else 0)
         ruler.setVertical(l)
@@ -1148,7 +1152,9 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
             // second row was left out sideways: the timelapse and A/P/M rows never showed)
             val hasRuler = ruler.visibility == VISIBLE
             val cols = listOf(chips, sub).filter { it.visibility == VISIBLE }
-            val chipW = if (hasRuler) minOf(w * (if (cols.size > 1) 0.3f else 0.42f), 80 * d) else w / maxOf(1, cols.size)
+            // a narrow column (the phone's left column, #481) gives the chips a little more of it
+            val share = if (cols.size > 1) (if (w < 200 * d) 0.34f else 0.3f) else 0.42f
+            val chipW = if (hasRuler) minOf(w * share, 80 * d) else w / maxOf(1, cols.size)
             var x = if (hasRuler) w - chipW * cols.size else 0f
             if (hasRuler) put(ruler, 0f, top, x, h, m) else put(ruler, 0f, 0f, 0f, 0f, m)
             for (c in listOf(chips, sub)) {

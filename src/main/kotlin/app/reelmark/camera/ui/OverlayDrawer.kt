@@ -59,8 +59,8 @@ class OverlayDrawer {
     /** The roll against the screen now (the display rotation only). */
     fun screenRoll(): Float = app.reelmark.camera.Level.roll(gravity.x, gravity.y, displayRot)
 
-    /** The roll the person sees against their own horizontal (the labels' turn target), -90..90. */
-    fun personRoll(): Float = app.reelmark.camera.Level.wrap90(screenRoll() + turnTarget)
+    /** The picture's horizon against the person's own horizontal (the labels' turn target), -90..90. */
+    fun personRoll(): Float = app.reelmark.camera.Level.geometry(gravity.x, gravity.y, displayRot, turnTarget, host180, hostMirror).offLevel
 
     fun tilt(): Float = app.reelmark.camera.Level.tilt(gravity.x, gravity.y, gravity.z)
     private val levelLine = Theme.stroke(Color.WHITE, 2f)
@@ -97,37 +97,36 @@ class OverlayDrawer {
     /** Debug test hook (level_log, #480): how often the level's drawing is logged (ms; 0 never). */
     @Volatile var levelLogEvery = 0L
 
-    /** The level (B12), centred on the visible picture, in the style chosen. */
+    /** The level (B12), centred on the visible picture, in the style chosen: drawn in the picture
+     *  box's own coordinates from Level.geometry (1.2.1, #482, #483), its marks along the person's
+     *  horizontal as the labels turn (#435), the horizon where it lies in the picture. */
     private fun drawLevel(c: Canvas, w: Int, h: Int) {
-        // turned with the labels, so its marks lie along the person's horizon (#435)
-        GlyphTurn.withTurn(c, w.toFloat(), h.toFloat()) { bw, bh -> drawLevelIn(c, bw.toInt(), bh.toInt()) }
-    }
-
-    private fun drawLevelIn(c: Canvas, w: Int, h: Int) {
         val style = app.reelmark.camera.Level.Style.of(Prefs.str(Prefs.LEVEL_STYLE))
         // the Monitoring tools' quick toggle turns it off without losing the style (0.5.1)
         if (style == app.reelmark.camera.Level.Style.OFF || !Prefs.bool(Prefs.LEVEL_ON) || !levelKnown) return
         val cx = w / 2f
         val cy = h / 2f
         // measured and drawn in the same turn (#480): the turn drawn now, the screen's rotation now
-        val s = screenRoll()
         val g = GlyphTurn.deg
-        val roll = app.reelmark.camera.Level.drawRoll(s, g, host180, hostMirror)
+        val geo = app.reelmark.camera.Level.geometry(gravity.x, gravity.y, displayRot, g, host180, hostMirror)
         val tilt = tilt()
         val flat = app.reelmark.camera.Level.flat(tilt)
-        val level = app.reelmark.camera.Level.isLevel(app.reelmark.camera.Level.wrap90(s + g))
+        val level = app.reelmark.camera.Level.isLevel(geo.offLevel)
+        val ln = geo.line
+        val u = geo.u
+        val v = geo.v
         if (net.sourceforge.opencamera.BuildConfig.DEBUG && levelLogEvery > 0) {
             val now = android.os.SystemClock.uptimeMillis()
             if (now - levelLogAt >= levelLogEvery) {
                 levelLogAt = now
-                // what the screen shows against the world: the horizon on screen is at -s; the old
-                // rule (the target's quarter) drew at -oldRoll in the same turned canvas
-                val oldRoll = app.reelmark.camera.Level.wrap180(s - Math.round(turnTarget / 90f) * 90f)
+                // what reaches the screen, for a check against a physical model (build/r34_levelsweep.py):
+                // the line's angle, where the bubble sits and where the tilt bar moves, on the screen
+                val lineDeg = Math.toDegrees(kotlin.math.atan2(ln[1].toDouble(), ln[0].toDouble())).toFloat()
+                val bub = app.reelmark.camera.Level.toBox(u[0] * geo.raised, u[1] * geo.raised, host180, hostMirror)   // its own inverse
+                val down = app.reelmark.camera.Level.toBox(v[0], v[1], host180, hostMirror)
                 android.util.Log.i("Reelmark", String.format(java.util.Locale.US,
-                        "level (#480): horizon on screen %.1f, line drawn %.1f (old rule %.1f), turn %.1f of %.1f, display %d, flip %b, mirror %b, level %b",
-                        app.reelmark.camera.Level.wrap180(-s),
-                        app.reelmark.camera.Level.onScreenAngle(-roll, g, host180, hostMirror),
-                        app.reelmark.camera.Level.onScreenAngle(-oldRoll, g, host180, hostMirror),
+                        "level (#482): line on screen %.1f, bubble on screen %.3f,%.3f, tilt down on screen %.3f,%.3f, turn %.1f of %.1f, display %d, flip %b, mirror %b, level %b",
+                        app.reelmark.camera.Level.boxToScreen(lineDeg, host180, hostMirror), bub[0], bub[1], down[0], down[1],
                         g, turnTarget, displayRot, host180, hostMirror, level))
             }
         }
@@ -137,22 +136,26 @@ class OverlayDrawer {
         when (style) {
             app.reelmark.camera.Level.Style.HORIZON, app.reelmark.camera.Level.Style.HORIZON_TILT -> {
                 if (!flat) {
-                    // the horizon line stays level with the world: turned against the roll
+                    // the horizon where it lies in the picture (#482), the fixed marks at the ends of the
+                    // person's horizontal
                     val half = minOf(w, h) * 0.28f
-                    val a = Math.toRadians(-roll.toDouble())
-                    val dx = (kotlin.math.cos(a) * half).toFloat()
-                    val dy = (kotlin.math.sin(a) * half).toFloat()
+                    val dx = ln[0] * half
+                    val dy = ln[1] * half
                     c.drawLine(cx - dx, cy - dy, cx - dx * 0.15f, cy - dy * 0.15f, levelLine)
                     c.drawLine(cx + dx * 0.15f, cy + dy * 0.15f, cx + dx, cy + dy, levelLine)
-                    // the fixed reference marks at the ends
-                    c.drawLine(cx - half - Theme.dp(10f), cy, cx - half + Theme.dp(4f), cy, levelDim)
-                    c.drawLine(cx + half - Theme.dp(4f), cy, cx + half + Theme.dp(10f), cy, levelDim)
+                    val m0 = half - Theme.dp(4f)
+                    val m1 = half + Theme.dp(10f)
+                    c.drawLine(cx - u[0] * m1, cy - u[1] * m1, cx - u[0] * m0, cy - u[1] * m0, levelDim)
+                    c.drawLine(cx + u[0] * m0, cy + u[1] * m0, cx + u[0] * m1, cy + u[1] * m1, levelDim)
                 }
                 if (style == app.reelmark.camera.Level.Style.HORIZON_TILT || flat) {
-                    // tilt: a short bar that moves up and down from the centre
+                    // tilt: a short bar that moves along the person's up and down (#483: not flipped by Flip)
                     val off = (tilt.coerceIn(-30f, 30f) / 30f) * minOf(w, h) * 0.2f
+                    val bx = cx + v[0] * off
+                    val by = cy + v[1] * off
+                    val k = Theme.dp(14f)
                     levelLine.color = if (app.reelmark.camera.Level.isLevel(tilt)) Theme.ACCENT else Color.WHITE
-                    c.drawLine(cx - Theme.dp(14f), cy + off, cx + Theme.dp(14f), cy + off, levelLine)
+                    c.drawLine(bx - u[0] * k, by - u[1] * k, bx + u[0] * k, by + u[1] * k, levelLine)
                     c.drawCircle(cx, cy, Theme.dp(3f), levelDim)
                 }
             }
@@ -160,19 +163,35 @@ class OverlayDrawer {
                 val r = Theme.dp(34f)
                 c.drawCircle(cx, cy, r, levelDim)
                 c.drawCircle(cx, cy, Theme.dp(6f), levelDim)
-                val bx = (kotlin.math.sin(Math.toRadians(roll.toDouble())) * r).toFloat().coerceIn(-r, r)
-                val by = ((tilt.coerceIn(-30f, 30f) / 30f) * r)
+                // to the raised side and to the back, on the screen whatever Flip and the mirror (#483)
+                val t = tilt.coerceIn(-30f, 30f) / 30f
+                var ox = (u[0] * geo.raised + v[0] * t) * r
+                var oy = (u[1] * geo.raised + v[1] * t) * r
+                val len = kotlin.math.sqrt(ox * ox + oy * oy)
+                if (len > r) { ox *= r / len; oy *= r / len }
                 levelFill.color = if (level && app.reelmark.camera.Level.isLevel(tilt)) Theme.ACCENT else 0xCCFFFFFF.toInt()
-                c.drawCircle(cx + bx, cy + by, Theme.dp(7f), levelFill)
+                c.drawCircle(cx + ox, cy + oy, Theme.dp(7f), levelFill)
             }
             app.reelmark.camera.Level.Style.TICKS -> if (!flat) {
-                val a = Math.toRadians(-roll.toDouble())
+                // marks where the horizon meets the person's left and right edges, fixed marks there
                 val len = Theme.dp(26f)
-                val dy = (kotlin.math.tan(a) * (w / 2f - len)).toFloat().coerceIn(-h / 3f, h / 3f)
-                c.drawLine(len * 0.2f, cy - dy, len * 1.2f, cy - dy, levelLine)
-                c.drawLine(w - len * 1.2f, cy + dy, w - len * 0.2f, cy + dy, levelLine)
-                c.drawLine(0f, cy, len * 0.5f, cy, levelDim)
-                c.drawLine(w - len * 0.5f, cy, w.toFloat(), cy, levelDim)
+                val reach = (kotlin.math.abs(u[0]) * w + kotlin.math.abs(u[1]) * h) / 2f - len
+                val along = ln[0] * u[0] + ln[1] * u[1]
+                val t = if (kotlin.math.abs(along) > 0.2f) reach / along else reach * 5f
+                for (sgn in floatArrayOf(-1f, 1f)) {
+                    val px = cx + ln[0] * t * sgn
+                    val py = cy + ln[1] * t * sgn
+                    // kept within a third of the picture across the horizontal
+                    val across = (px - cx) * v[0] + (py - cy) * v[1]
+                    val lim = (kotlin.math.abs(v[0]) * w + kotlin.math.abs(v[1]) * h) / 3f
+                    val cl = across.coerceIn(-lim, lim) - across
+                    val qx = px + v[0] * cl
+                    val qy = py + v[1] * cl
+                    c.drawLine(qx - u[0] * len * 0.5f, qy - u[1] * len * 0.5f, qx + u[0] * len * 0.5f, qy + u[1] * len * 0.5f, levelLine)
+                    val ex = cx + u[0] * (reach + len * 0.75f) * sgn
+                    val ey = cy + u[1] * (reach + len * 0.75f) * sgn
+                    c.drawLine(ex - u[0] * len * 0.25f, ey - u[1] * len * 0.25f, ex + u[0] * len * 0.25f, ey + u[1] * len * 0.25f, levelDim)
+                }
             }
             else -> Unit
         }

@@ -34,7 +34,6 @@ class Release120Test {
         assertTrue("clear of the controls", p[2] <= l.ctrl[0] - gap + 0.5f)
         assertEquals("centred across", p[0] - (l.info[2] + gap), (l.ctrl[0] - gap) - p[2], 0.5f)
         assertEquals("centred down", p[1], 1080f - p[3], 0.5f)
-        assertTrue("bigger than with strips", area(p) > area(phone(bars).pic))
     }
 
     @Test
@@ -49,8 +48,10 @@ class Release120Test {
     }
 
     @Test
-    fun betweenTheBarsTakesTheStrips() {
-        assertFalse(phone(bars).side)
+    fun betweenTheBarsTakesTheColumnOnAPhoneToo() {
+        // 1.2.1 (#481): bars took the strips on a phone and its panel covered the picture
+        assertTrue(phone(bars).side)
+        assertFalse(tablet(bars).side)
     }
 
     @Test
@@ -95,22 +96,8 @@ class Release120Test {
 
     // ---- #480 the level's horizon stays the world's through every turn ----
 
-    private fun screenOf(s: Float, deg: Float, flip: Boolean, mirror: Boolean) =
-            Level.onScreenAngle(-Level.drawRoll(s, deg, flip, mirror), deg, flip, mirror)
-
-    @Test
-    fun theHorizonStaysLevelWithTheWorldMidTurn() {
-        val s = 37f
-        for (deg in listOf(0f, -15f, -45f, -75f, -90f, 30f, 90f, 180f))
-            assertEquals("turn $deg: the line lies on the horizon, direction kept", Level.wrap180(-s), screenOf(s, deg, false, false), 0.01f)
-    }
-
-    @Test
-    fun flipAndTheMirrorDontTurnTheHorizonTheWrongWay() {
-        val s = 23f
-        for (flip in listOf(false, true)) for (mirror in listOf(false, true)) for (deg in listOf(0f, -45f, -90f))
-            assertEquals("flip $flip, mirror $mirror, turn $deg", Level.wrap180(-s), screenOf(s, deg, flip, mirror), 0.01f)
-    }
+    // (1.2.1, #482: the two 1.2.0 tests of the line's angle compared the drawing with its own formula
+    // and asserted the wrong direction; Release121Test checks it against a physical model)
 
     @Test
     fun levelIsJudgedOnTheLineEitherWayRound() {

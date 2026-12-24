@@ -640,6 +640,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         photoTestPath = plainName(intent.getStringExtra("photo_test"))
         // the screen tour (0.5.1): every screen and main panel, a screenshot each
         tourTag = plainName(intent.getStringExtra("screen_tour"))
+        // debug (1.2.1, #481): every panel opened in turn, a screenshot of each (panel_tour <tag>)
+        if (BuildConfig.DEBUG) plainName(intent.getStringExtra("panel_tour"))?.let { t -> ui.postDelayed({ startPanelTour(t) }, 6000) }
         // timing benches at the test phone's picture sizes (0.5.2): hdr | heic | avif, logged
         intent.getStringExtra("bench")?.let { Bench.start(it) }
         // any launch: Media opened on a list (all, clips, photos), and the newest photo deleted (#302)
@@ -3606,6 +3608,32 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** The tour's name prefix (letters, digits, dot, dash, underscore), or null for none. */
     private var tourTag: String? = null
 
+    /** Debug (1.2.1, #481): each readout's panel and each tool panel opened in turn, a screenshot
+     *  of each saved as <tag>_NN_<name>.png in the app's files. */
+    private fun startPanelTour(tag: String) {
+        val steps = ArrayList<Pair<String, () -> Unit>>()
+        for ((i, n) in listOf("lens", "fps", "shutter", "iris", "iso", "wb", "tint").withIndex())
+            steps += n to { panel.close(); panel.toggleCell(i) }
+        for ((t, n) in listOf(T_EV to "ev", T_FOCUS to "focus", T_TOOLS to "tools", T_LUT to "lut", T_STAB to "stab", T_ZOOM to "zoom"))
+            steps += n to { panel.close(); panel.toggleTool(t) }
+        fun step(i: Int) {
+            if (i >= steps.size) {
+                panel.close()
+                Log.i(TAG, "panel tour '$tag' done: ${steps.size} panels")
+                return
+            }
+            val (name, act) = steps[i]
+            try {
+                act()
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "panel tour step $name failed", e)
+            }
+            ui.postDelayed({ saveScreenshot("${tag}_%02d_$name.png".format(Locale.US, i + 1)) { ui.post { step(i + 1) } } }, 900)
+        }
+        Log.i(TAG, "panel tour '$tag': ${steps.size} panels")
+        step(0)
+    }
+
     private fun startTour(tag: String) {
         val wasPhoto = photo.on
         val steps = ArrayList<Pair<String, () -> Unit>>()
@@ -3726,6 +3754,24 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
         /** The toast turned a quarter (#434): as wide as the screen is tall (its words then run down
          *  the screen), its centre kept so all of it stays on the screen and off the status bar. */
+        /** A message centred at [cx0] from [top], at most [maxW] wide (its lines wrap): sideways in the
+         *  left column or the top strip (1.2.1, #485). Turned, as placeWrap. */
+        private fun placeWrapIn(v: View, cx0: Float, top: Float, maxW: Float, measure: Boolean) {
+            val cx = if (mirrorW > 0) mirrorW - cx0 else cx0
+            if (v === toast && GlyphTurn.quarter(GlyphTurn.deg)) {
+                placeTurnedToast(cx, top, measure)
+                return
+            }
+            if (measure) {
+                v.measure(MeasureSpec.makeMeasureSpec(maxOf(1, maxW.roundToInt()), MeasureSpec.AT_MOST),
+                        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+            } else {
+                val w = v.measuredWidth
+                val h = v.measuredHeight
+                v.layout((cx - w / 2f).roundToInt(), top.roundToInt(), (cx + w / 2f).roundToInt(), (top + h).roundToInt())
+            }
+        }
+
         private fun placeTurnedToast(cx: Float, top: Float, measure: Boolean) {
             val d = Theme.dp(1f)
             val minY = barInsets.top + 8 * d
@@ -3956,7 +4002,6 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 val backC = if (fill) 0xC0141312.toInt() else Theme.PANEL
                 place(readoutsRight, 0f, 0f, 0f, 0f, m)
                 if (land.side) layoutLandSide(land, backC, d, m) else layoutLandStrips(land, backC, d, m)
-                placeWrap(toast, (p[0] + p[2]) / 2, p[1] + 10 * d, m)
             }
             onboarding?.let { place(it.view(), 0f, 0f, w, h, m) }
         }
@@ -3972,6 +4017,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             val rows = ControlRules.landscapeInfoRows(i[1] + 12 * d, i[3] - 12 * d, d)
             infoBack.set(backC, 12f)
             infoBack2.set(backC, 12f)
+            panel.setLandscape(true)   // a column, inside the left column (#481)
+            val toastAt = ControlRules.landscapeToast(land, rows[1], d)
+            placeWrapIn(toast, toastAt[0], toastAt[1], toastAt[2], m)   // in the column, not on the picture (#485)
             if (cleanUi && !panel.isOpen) {
                 // the controls hidden: backings only behind what is left (the timecode; the meters
                 // and the show button), not a dark column over the picture (fill)
@@ -3987,16 +4035,16 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             readouts.setColumns(2)
             // the pickers take the column below the timecode (never the picture); what they cover
             // steps aside meanwhile, so nothing shows through them
-            // at least 196 dp wide, so the chips' words fit: a narrow column's panel reaches a little
-            // past it, on its own backing
-            val panelR = maxOf(i[2] - 4 * d, i[0] + 4 * d + 196 * d)
+            // inside the column, never over the picture (1.2.1, #481: it reached 28 dp into it); the
+            // chips make their words smaller to fit (#485)
+            val pr = ControlRules.landscapePanel(land, rows[1], d)
             if (panel.isOpen) {
                 for (v in arrayOf<View>(readouts, histogram, meters, storage, battery, rotateBtn, hideBtn))
                     place(v, 0f, 0f, 0f, 0f, m)
-                place(panel.view(), i[0] + 4 * d, rows[1] + 6 * d, panelR, i[3] - 4 * d, m)
+                place(panel.view(), pr[0], pr[1], pr[2], pr[3], m)
                 return
             }
-            place(panel.view(), i[0] + 4 * d, rows[1] + 6 * d, panelR, i[3] - 4 * d, m)
+            place(panel.view(), pr[0], pr[1], pr[2], pr[3], m)
             place(readouts, x0 - 6 * d, rows[2], x1, rows[3], m)
             place(histogram, x0, rows[4], x1, rows[5], m)
             place(meters, x0, rows[6], x1, rows[7], m)
@@ -4019,6 +4067,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             val b = land.info2
             infoBack.set(backC, 10f)
             infoBack2.set(backC, 10f)
+            panel.setLandscape(false)   // a row with its ruler across, in the room under the picture (#481)
+            val toastAt = ControlRules.landscapeToast(land, a[3], d)
+            placeWrapIn(toast, toastAt[0], toastAt[1], toastAt[2], m)   // in the top strip (#485)
             place(infoBack, a[0], a[1] + 2 * d, a[2], a[3] - 2 * d, m)
             place(infoBack2, b[0], b[1] + 2 * d, b[2], b[3] - 2 * d, m)
             val wTop = a[2] - a[0]
@@ -4029,7 +4080,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             place(readouts, a[0] + 20 * d + tcW, a[1] + 2 * d, a[2] - badgeW - 14 * d, a[3] - 2 * d, m)
             placeWrap(resBadge, a[2] - 10 * d - badgeW / 2, a[1] + 12 * d, m)
             val y0 = b[1] + 8 * d
-            val y1 = b[3] - 8 * d
+            val y1 = minOf(b[3], b[1] + ControlRules.LAND_BOTTOM_DP * d) - 8 * d   // the strip's own row
             val wb = b[2] - b[0]
             var x = b[0] + 10 * d
             val histW = minOf(170 * d, wb * 0.2f)
@@ -4047,9 +4098,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             place(battery, x, cy - 11 * d, minOf(x + 80 * d, btnL - 8 * d), cy + 11 * d, m)
             place(rotateBtn, btnL, y0, btnL + bsz, y1, m)
             place(hideBtn, btnL + bsz + 10 * d, y0, btnL + 2 * bsz + 10 * d, y1, m)
-            val p = land.pic
-            val pw = minOf(200 * d, (p[2] - p[0]) * 0.3f)
-            place(panel.view(), p[0] + 8 * d, p[1] + 8 * d, p[0] + 8 * d + pw, p[3] - 8 * d, m)
+            // the panel across the room under the picture, never over it (1.2.1, #481); what it covers
+            // steps aside meanwhile
+            val pr = ControlRules.landscapePanel(land, a[3], d)
+            place(panel.view(), pr[0], pr[1], pr[2], pr[3], m)
+            if (panel.isOpen)
+                for (v in arrayOf<View>(histogram, meters, storage, battery, rotateBtn, hideBtn))
+                    place(v, 0f, 0f, 0f, 0f, m)
         }
 
         private fun screens() = listOfNotNull(media?.view(), settings?.view(), slate?.view())

@@ -3,6 +3,31 @@
 Measured on the project's 4K AVD (local name in $REELMARK_AVD; Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
 RAM), debug build, back camera unless noted.
 
+## 1.3.1 (2026-12-25): stills (#495)
+
+Single pictures, five presses each as soon as the shutter takes the next, three runs, the emulator's back
+lens, 4:3 (`build/r37_photo.py`; before: 1.3.0 with only the measuring added, after: 1.3.1; outputs in
+`build/r37_photo_before.txt` and `build/r37_photo_after.txt`), medians:
+
+| | JPEG before | JPEG after | HEIF before | HEIF after |
+|---|---|---|---|---|
+| press to capture | 437 ms | 465 ms | 405 ms | 479 ms |
+| press to the picture | 633 ms | 663 ms | 602 ms | 677 ms |
+| the shutter ready again | 616 ms | 662 ms | 630 ms | 653 ms |
+| press to the next press | 633 ms | 666 ms | 644 ms | 667 ms |
+| five pictures saved | 3266 ms | 3554 ms | 3867 ms | 3867 ms |
+
+No change the emulator can show: its camera takes ~420 ms to start any capture. On the test phone (the
+1.2.1 run, phone-results/20261224-205122, local) the capture started 3-6 ms after the press and the
+picture came 262-355 ms after it (the camera's own processing), saved 59-312 ms later on the photo
+thread. What 1.3.1 changes is the preview, which the engine stopped before every still and restarted
+after: it now keeps running with the flash off. There was no pre-capture autofocus (focus is
+optimised for latency) and the encoding and saving were already off the capture path; the shutter
+takes the next press within ~10 ms of the picture. phone-test.sh's photo-timing step measures the phone.
+
+A held burst (#496) takes its pictures as fast as the camera delivers them, up to the rate chosen:
+2.0 a second on the emulator (`build/r37_burst.txt`).
+
 ## 1.3.0 (2026-12-25): the take meter's chain (#499)
 
 From the sound captured (the microphone's own clock) to the meter drawn on the screen, 8 s takes on the

@@ -402,6 +402,17 @@ rec timelapse   "$MAIN" 10000 --es codec hevc --es colour_mode none --es lapse_s
 # ---- what the clips must be (0.5.2, real-phone run 3) --------------------------------------------
 # one line each, PASS or FAIL, into checks.txt (needs ffprobe)
 probe() { grep -m1 "^$2=" "$OUT/clips/rec-$1.ffprobe.txt" 2>/dev/null | cut -d= -f2 | tr -d '\r'; }
+# 1.3.1 (#494): the 2.39:1 take's frame, from the clip itself where ffprobe is here, else what the app recorded
+ratio_check() {
+  local w h
+  w=$(probe ratio-239 width); h=$(probe ratio-239 height)
+  [ -z "$w" ] && w=$(took ratio-239 size | cut -dx -f1) && h=$(took ratio-239 size | cut -dx -f2)
+  if [ -n "$w" ] && [ "${h:-0}" -gt 0 ] 2>/dev/null; then
+    check ratio-video "$(awk -v w="$w" -v h="$h" 'BEGIN { r = w / h; if (r < 1) r = 1 / r; print (r > 2.36 && r < 2.42) ? 1 : 0 }')" "the 2.39:1 take is ${w}x${h}"
+  else
+    check ratio-video 0 "no size for the 2.39:1 take"
+  fi
+}
 check() {  # name, ok (0/1/skip), what
   case "$2" in
     1) echo "PASS $1: $3";;
@@ -512,6 +523,39 @@ photo long --es photo_drive long --es long_kind light --ei long_s 5
 pull_newest jpg photo-long
 photo heic-169 --es photo_format heic --es photo_aspect 16:9
 
+# ---- 1.3.1: photo timing (#495), a held burst (#496), custom ratios (#494) ------------------------
+say "1.3.1: photo timing, a held burst and custom ratios (about 2 minutes)"
+mkdir -p "$OUT/screens"
+jv() { grep -o "\"$2\": *[^,}]*" "$OUT/photo-$1.json" 2>/dev/null | head -1 | sed 's/.*: *//; s/"//g' | tr -d '\r'; }
+ja() { tr -d '\r\n ' < "$OUT/photo-$1.json" 2>/dev/null | grep -o "\"$2\":\[[^]]*\]" | head -1 | sed 's/.*://'; }   # arrays span lines
+# five presses, each as soon as the shutter takes the next: how long each part takes
+photo timing --ei presses 5
+pic=$(jv timing press_to_picture_ms)
+check photo-timing "$([ -n "$pic" ] && [ "$pic" -ge 0 ] 2>/dev/null && echo 1 || echo 0)" \
+  "press to capture $(jv timing press_to_capture_ms) ms, to the picture ${pic:-?} ms, ready again $(ja timing press_to_ready_ms) ms, press to next press $(ja timing shot_intervals_ms) ms"
+# the shutter held 2 s: a burst at up to 10 a second, one tile in Media
+photo hold --el hold_burst_ms 2000 --ei hold_rate 10 --ei hold_max 50 --es hold_format jpeg --es shutter_hold burst
+bt=$(jv hold burst_taken)
+adb shell am force-stop $PKG
+adb shell am start -n $PKG/.CineActivity --es open_tab media >/dev/null
+sleep 6
+adb exec-out screencap -p > "$OUT/screens/media-burst.png" 2>>"$LOG"
+check burst-hold "$([ "${bt:-0}" -ge 3 ] 2>/dev/null && echo 1 || echo 0)" "${bt:-0} pictures in a 2 s hold, up to 10 a second (one 'Burst of' tile: screens/media-burst.png)"
+echo ">>> Hold the shutter in the Photo mode for about two seconds: did a burst run with a counter, and is it one tile in Media? Type what you saw:"
+read -r burst_seen
+echo "burst by hand: $burst_seen" | tee -a "$OUT/by-hand.txt"
+# a custom photo shape (4:5) and a custom video frame (2.39:1)
+photo ratio-45 --es photo_aspect custom --es photo_custom_ratio 4:5
+pull_newest jpg photo-ratio-45
+dims=$(file "$OUT/photos/photo-ratio-45.jpg" 2>/dev/null | grep -oE '[0-9]+ ?x ?[0-9]+' | tail -1 | tr -d ' ')
+pw=${dims%x*}; ph=${dims#*x}
+if [ -n "$dims" ] && [ "${ph:-0}" -gt 0 ] 2>/dev/null; then
+  check ratio-photo "$(awk -v w="$pw" -v h="$ph" 'BEGIN { r = w / h; if (r > 1) r = 1 / r; print (r > 0.79 && r < 0.81) ? 1 : 0 }')" "the 4:5 photo is ${dims} (photos/photo-ratio-45.jpg)"
+else
+  check ratio-photo skip "no size read for the 4:5 photo (photos/photo-ratio-45.jpg)"
+fi
+rec ratio-239 "$MAIN" 4000 --es codec h264 --es video_frame custom --es video_frame_custom 2.39:1 --es layout_clip_shape landscape
+
 # ---- Reelmark's own screens (0.5.1): upright and both landscape ways, the main panels open ----
 # The screen tour hook shows each screen and panel in turn and saves a screenshot of each; they
 # go into this run's archive only (screens/), never into the repository. The phone's rotation is
@@ -599,6 +643,7 @@ adb shell am start -n $PKG/.CineActivity --ez exposure_auto true --ei rotate_to 
 sleep 10
 adb exec-out screencap -p > "$OUT/screens/zoom-2x.png" 2>>"$LOG"
 check_zoom_log "$OUT/logcat-reelmark.txt" "$n_zoom"
+ratio_check   # 1.3.1 (#494): the 2.39:1 take from the custom-ratio step
 echo ">>> Pinch the picture to zoom in and out, then try the zoom panel (the magnifier tool). Type what you saw:"
 read -r zoom_seen
 echo "zoom by hand: $zoom_seen" | tee -a "$OUT/by-hand.txt"

@@ -552,11 +552,30 @@ object Hud {
                 c.drawText("!", cx, baseline(warnP, cy), warnP)
         }
 
+        /** Held (true, after [holdAfterMs] with the finger still down) and released (false) (1.3.1, #496). */
+        var onHold: ((Boolean) -> Unit)? = null
+        var holdAfterMs = 350L
+        private var holding = false
+        private val holdStart = Runnable {
+            holding = true
+            onHold?.invoke(true)
+        }
+
         override fun onTouchEvent(e: MotionEvent): Boolean {
             // react on finger down: recording starts with no tap-up delay
             if (e.actionMasked == MotionEvent.ACTION_DOWN && isEnabled) {
                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 performClick()
+                holding = false
+                if (onHold != null) postDelayed(holdStart, holdAfterMs)
+                return true
+            }
+            if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
+                removeCallbacks(holdStart)
+                if (holding) {
+                    holding = false
+                    onHold?.invoke(false)
+                }
                 return true
             }
             return e.actionMasked != MotionEvent.ACTION_DOWN || super.onTouchEvent(e)

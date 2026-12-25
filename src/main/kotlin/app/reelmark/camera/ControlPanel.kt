@@ -1282,8 +1282,8 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
                 null,
                 ToolOptions(Prefs.T_SAFE_PCT, arrayOf("80%", "85%", "90%", "95%"), arrayOf("80", "85", "90", "95")),
                 // 0.5.0: 16:9 and 3:2 frames too (the person's other app's frame shapes)
-                ToolOptions(Prefs.T_GUIDE_RATIO, arrayOf("2.39:1", "1.85:1", "16:9", "3:2", "4:3", "1:1", "9:16"),
-                        arrayOf("2.39", "1.85", "1.778", "1.5", "1.333", "1.0", "0.5625")),
+                ToolOptions(Prefs.T_GUIDE_RATIO, arrayOf("2.39:1", "1.85:1", "16:9", "3:2", "4:3", "1:1", "9:16", "Custom"),
+                        arrayOf("2.39", "1.85", "1.778", "1.5", "1.333", "1.0", "0.5625", "custom")),
                 ToolOptions(Prefs.T_GRID_KIND, arrayOf("Thirds", "4x4", "Golden", "Diagonal", "Cross", "Dot"),
                         arrayOf("thirds", "quarters", "golden", "diagonal", "cross", "dot")),
                 ToolOptions(Prefs.PEAK_COLOR, arrayOf("White", "Red", "Green", "Blue", "Yellow", "Cyan", "Magenta", "Orange", "Accent", "Black"),

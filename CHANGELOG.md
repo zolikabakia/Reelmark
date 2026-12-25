@@ -9,6 +9,25 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.3.1 (2026-12-25)
+
+**Hold the shutter for a burst** (`#496`). In Photo, keep your finger on the shutter: after the first
+picture a burst runs until you let go, as fast as the camera delivers pictures up to the rate you
+choose, with the count shown large on the picture and in the shutter. Settings > Photo chooses what
+holding does (a burst, a focus and exposure lock, or nothing more), the burst's rate and length, and
+its format (as the photo format, JPEG or HEIF). A burst is one tile in Media ("Burst of 12, JPEG"),
+the Burst drive's pictures too. With RAW, the DNGs are kept and the burst slows down rather than
+running out of memory.
+
+**Custom aspect ratios** (`#494`). Settings > Recording > Video frame crops your clips to 2.39:1,
+1.85:1, 4:3, 1:1 or any ratio you type (65:24, 2.76:1 ...), from 1:1 to 3:1; the preview takes that
+shape and the frame lines can show it. In Photo, "Custom" among the shapes crops your pictures to
+the ratio you type (4:5, 5:4, 2:1 ...). Presets keep both.
+
+**Quicker stills** (`#495`). The camera's preview is no longer stopped and restarted around every
+picture, so it doesn't freeze when you press the shutter. The time from the press to the picture
+is now measured and logged; the saving was, and stays, off the shutter's path.
+
 ## 1.3.0 (2026-12-25)
 
 **Zoom works on every lens** (`#498`). On a phone whose lenses Reelmark lists one by one (the

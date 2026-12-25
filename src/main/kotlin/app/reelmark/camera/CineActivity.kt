@@ -737,6 +737,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }
         // any launch: the clip's shape for the layout sheets (#387): auto | landscape | vertical
         intent.getStringExtra("layout_clip_shape")?.let { Prefs.put(Prefs.CLIP_SHAPE, ClipShape.Mode.of(it).key) }
+        // any launch (1.3.1, #494): the video frame (16:9, 2.39, 1.85, 4:3, 1:1, custom), its custom ratio, the custom photo shape
+        for (k in listOf(Prefs.VIDEO_FRAME, Prefs.VIDEO_FRAME_CUSTOM, Prefs.PHOTO_CUSTOM_RATIO)) intent.getStringExtra(k)?.let { Prefs.put(k, it) }
         // any test: the long exposure's read-back fails (#344)
         photo.stackFailForTest = intent.getBooleanExtra("stack_fail", false)
         photo.stackAeLockForTest = intent.getBooleanExtra("stack_ae_lock_test", false)   // #473
@@ -772,6 +774,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             for (k in listOf(Prefs.PHOTO_TIMER, Prefs.BURST_N, Prefs.BRACKET_N, Prefs.HDR_N, Prefs.INTERVAL_S, Prefs.INTERVAL_N, Prefs.LONG_S))
                 if (hasExtra(k)) Prefs.put(k, getIntExtra(k, Prefs.intDefault(k)))
             if (hasExtra("hdr_keep")) Prefs.put(Prefs.HDR_KEEP, getBooleanExtra("hdr_keep", false))
+            photo.testPresses = getIntExtra("presses", 1).coerceIn(1, 50)   // (1.3.1, #495)
+            photo.testHoldBurstMs = getLongExtra("hold_burst_ms", 0L)   // the shutter held this long (1.3.1, #496)
+            for (k in listOf(Prefs.SHUTTER_HOLD, Prefs.HOLD_FORMAT)) getStringExtra(k)?.let { Prefs.put(k, it) }
+            for (k in listOf(Prefs.HOLD_RATE, Prefs.HOLD_MAX)) if (hasExtra(k)) Prefs.put(k, getIntExtra(k, Prefs.intDefault(k)))
             testHoldMs = getLongExtra("hold_ms", 3000)
         }
         testLens = intent.getIntExtra("lens", -1)
@@ -919,6 +925,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         storage = Hud.Storage(this)
         record = Hud.RecordButton(this)
         record.setOnClickListener { pressMain() }
+        // holding the shutter in Photo (1.3.1, #496): a burst, a focus and exposure lock, or nothing more
+        record.holdAfterMs = PhotoRules.HOLD_AFTER_MS
+        record.onHold = { held -> if (photo.on && tab == TAB_CAMERA) { if (held) photo.holdStart() else photo.holdStop() } }
         root.addView(histogram)
         root.addView(meters)
         root.addView(storage)
@@ -2176,7 +2185,18 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     internal fun frameVertical(): Boolean = if (photo.on) heldUpright() else clipVertical()
 
     /** The picture box's long side over its short side: the photo's shape, or 16:9. */
-    private fun frameRatio(): Float = if (photo.on) photo.aspect().ratio.toFloat() else 16f / 9f
+    private fun frameRatio(): Float = if (photo.on) photo.aspect().ratio.toFloat() else videoRatio().toFloat()
+
+    /** The video frame's shape, long side over short (1.3.1, #494): 16:9, a cinema shape or the custom ratio. */
+    internal fun videoRatio(): Double = AspectRules.videoRatio(Prefs.str(Prefs.VIDEO_FRAME), Prefs.str(Prefs.VIDEO_FRAME_CUSTOM))
+
+    /** The video frame's shape changed (1.3.1, #494): the picture box, the frame lines and the next take follow. */
+    internal fun frameChanged() {
+        Log.i(TAG, "video frame ${AspectRules.label(videoRatio())} (#494)")
+        applyOrientation()
+        root.requestLayout()
+        prepareRecorder()
+    }
 
     /** The long side the chosen resolution asks for (1920 for 1080p, 3840 for 4K). */
     private fun wantedLong(): Int {
@@ -2211,7 +2231,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         val highSpeed = ::preview.isInitialized && preview.isVideoHighSpeed
         return TakeKind.direct(photo.on, highSpeed, codec, colour.plan.mode == ColourPlan.Mode.NONE,
                 Prefs.bool(Prefs.DIRECT_OK), pipeline.tenBitAvailable, pipeline.hlgSurfaces && !ClipRecorder.hlgSurfaceRefused, directForTest,
-                lapse = (Prefs.str(Prefs.LAPSE_S).toDoubleOrNull() ?: 0.0) > 0, zoomed = DigitalZoom.on)
+                // Reelmark's zoom (#498) and a frame other than 16:9 (#494) are both the pipeline's crop
+                lapse = (Prefs.str(Prefs.LAPSE_S).toDoubleOrNull() ?: 0.0) > 0, zoomed = DigitalZoom.on || AspectRules.cropped(videoRatio()))
     }
 
     /** Reelmark's own zoom (1.3.0, #498), where the lens can't zoom itself: the preview, a take under way
@@ -2260,7 +2281,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         val vertical = clipVertical()
         // a direct take is the camera's full frame at the chosen resolution, turned by its tag
         val size = if (direct) maxOf(vp.videoFrameWidth, vp.videoFrameHeight) to minOf(vp.videoFrameWidth, vp.videoFrameHeight)
-        else ClipShape.size(wantedLong(), pipeline.inputWidth, pipeline.inputHeight, heldUpright(), vertical)
+        else ClipShape.size(wantedLong(), pipeline.inputWidth, pipeline.inputHeight, heldUpright(), vertical, videoRatio())
         val ow = maxOf(size.first, size.second)
         val oh = minOf(size.first, size.second)
         val camFps = Prefs.integer(Prefs.FPS)
@@ -3667,6 +3688,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     /** AE/AF lock: the distance autofocus found is held (manual focus at it) and auto exposure
      *  is locked where the lens can; "AE/AF lock" shows on the picture until released. */
+    /** AE/AF lock on the picture's middle (holding the shutter, 1.3.1, #496). */
+    internal fun lockAeAfMiddle() = lockAeAf(previewHost.width / 2f, previewHost.height / 2f)
+
     private fun lockAeAf(x: Float, y: Float) {
         val cc = preview.cameraController ?: return
         previewHost.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)

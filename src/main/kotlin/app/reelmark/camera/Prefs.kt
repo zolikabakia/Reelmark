@@ -81,6 +81,13 @@ object Prefs {
     const val PHOTO_TIMER = "photo_timer"      // seconds, 0 = off
     const val JPEG_QUALITY = "jpeg_quality"    // 80 .. 100
     const val BURST_N = "burst_n"
+    const val SHUTTER_HOLD = "shutter_hold"    // PhotoRules.HoldAction (1.3.1, #496)
+    const val VIDEO_FRAME = "video_frame"      // AspectRules.VIDEO_FRAMES key (1.3.1, #494)
+    const val VIDEO_FRAME_CUSTOM = "video_frame_custom"   // the custom ratio as typed
+    const val PHOTO_CUSTOM_RATIO = "photo_custom_ratio"   // the custom photo shape as typed
+    const val HOLD_RATE = "hold_rate"          // pictures a second, at most
+    const val HOLD_MAX = "hold_max"            // pictures, at most
+    const val HOLD_FORMAT = "hold_format"      // PhotoRules.HoldFormat
     const val BRACKET_N = "bracket_n"
     const val BRACKET_STEP = "bracket_step"    // EV between frames, as text ("1.0")
     const val HDR_N = "hdr_n"
@@ -236,6 +243,11 @@ object Prefs {
         PHOTO_FORMAT -> "jpeg"
         PHOTO_DRIVE -> "single"
         PHOTO_ASPECT -> "4:3"
+        SHUTTER_HOLD -> "burst"
+        VIDEO_FRAME -> "16:9"
+        VIDEO_FRAME_CUSTOM -> "2.39:1"
+        PHOTO_CUSTOM_RATIO -> "4:5"
+        HOLD_FORMAT -> "jpeg"
         BRACKET_STEP -> "1.0"
         LONG_KIND -> "light"
         LAPSE_S -> "0"
@@ -292,6 +304,8 @@ object Prefs {
         SLOWMO_PLAY -> 30
         HOLD_MS -> 500
         BURST_N -> 10
+        HOLD_RATE -> 5
+        HOLD_MAX -> 50
         PEAK_SENS -> 5
         BRACKET_N -> 3
         HDR_N -> 3

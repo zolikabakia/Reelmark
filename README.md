@@ -65,7 +65,8 @@ To test on your own phone from Linux, see [docs/PHONE-TESTING.md](docs/PHONE-TES
   microphone, 44.1 or 48 kHz, a dropped-frame warning (or stop), and an optional half-size proxy
   of every clip. Clips come out as the preview shows them, upright, mirrored or flipped exactly
   when the preview is: through the GPU pipeline the largest 16:9 or 9:16 part of the picture as the
-  phone is held (Settings > Clip shape); straight from the camera (10-bit, HLG and slow motion
+  phone is held (Settings > Clip shape), cropped to 2.39:1, 1.85:1, 4:3, 1:1 or a ratio you type
+  (Settings > Video frame, 1.3.1); straight from the camera (10-bit, HLG and slow motion
   where the GPU can't record them) the camera's full frame at the chosen resolution, turned by its
   orientation tag. A long take is never cut: near
   the 4 GB file limit recording carries on into the next file (name, name_p2, ...) without a
@@ -104,9 +105,11 @@ To test on your own phone from Linux, see [docs/PHONE-TESTING.md](docs/PHONE-TES
 - **Photo mode:** a Photo / Video switch, each mode with its own settings; full-size pictures
   from the camera's still stream in JPEG, RAW (DNG, written by Reelmark with the camera's levels,
   colour matrices and orientation), RAW + JPEG, HEIC, AVIF, PNG, WebP or JPEG XL; manual ISO,
-  shutter up to 30 s, white balance and focus; shapes 4:3, 16:9, 1:1, 3:2 and 2.39:1; single,
-  burst, exposure bracketing, HDR (exposures fused), interval and long exposure (light trails,
-  smooth water, bulb); a self-timer; A / P / M exposure modes with two custom slots; photo presets.
+  shutter up to 30 s, white balance and focus; shapes 4:3, 16:9, 1:1, 3:2, 2.39:1 and any ratio you
+  type (1.3.1); single, burst, exposure bracketing, HDR (exposures fused), interval and long exposure
+  (light trails, smooth water, bulb); hold the shutter for a burst until released, with its rate,
+  length and format, a counter and one tile in Media (1.3.1); a self-timer; A / P / M exposure modes
+  with two custom slots; photo presets.
 - **Shooting comforts (0.5.x):** pause and resume within one clip, a rotate button for phones
   kept with auto-rotate off, a button that hides the controls (and auto-hide while recording), a
   level (horizon, tilt, bubble or edge marks, with a quick toggle), volume keys for record, zoom,

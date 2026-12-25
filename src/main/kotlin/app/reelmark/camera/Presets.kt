@@ -16,11 +16,14 @@ internal object Presets {
             Prefs.NOISE_MODE, Prefs.EDGE_MODE, Prefs.OIS_MODE, Prefs.ABERRATION_MODE, Prefs.TONEMAP_MODE,
             Prefs.PHOTO_FORMAT, Prefs.PHOTO_DRIVE, Prefs.PHOTO_ASPECT, Prefs.PHOTO_TIMER, Prefs.JPEG_QUALITY,
             Prefs.BURST_N, Prefs.BRACKET_N, Prefs.BRACKET_STEP, Prefs.HDR_N, Prefs.HDR_KEEP,
-            Prefs.INTERVAL_S, Prefs.INTERVAL_N, Prefs.LONG_KIND, Prefs.LONG_S)
+            Prefs.INTERVAL_S, Prefs.INTERVAL_N, Prefs.LONG_KIND, Prefs.LONG_S,
+            Prefs.SHUTTER_HOLD, Prefs.HOLD_RATE, Prefs.HOLD_MAX, Prefs.HOLD_FORMAT,
+            Prefs.VIDEO_FRAME, Prefs.VIDEO_FRAME_CUSTOM, Prefs.PHOTO_CUSTOM_RATIO)
     private val BOOLS = setOf(Prefs.SHUTTER_AUTO, Prefs.ISO_AUTO, Prefs.WB_AUTO, Prefs.SHUTTER_ANGLE, Prefs.LOOK_IN_PROXY,
             Prefs.STAB, Prefs.PROXY, Prefs.HDR_KEEP)
     private val INTS = setOf(Prefs.FPS, Prefs.ISO, Prefs.WB_K, Prefs.TINT, Prefs.EV, Prefs.PHOTO_TIMER, Prefs.JPEG_QUALITY,
-            Prefs.BURST_N, Prefs.BRACKET_N, Prefs.HDR_N, Prefs.INTERVAL_S, Prefs.INTERVAL_N, Prefs.LONG_S)
+            Prefs.BURST_N, Prefs.BRACKET_N, Prefs.HDR_N, Prefs.INTERVAL_S, Prefs.INTERVAL_N, Prefs.LONG_S,
+            Prefs.HOLD_RATE, Prefs.HOLD_MAX)
     private val LONGS = setOf(Prefs.EXPOSURE_NS)
 
     /** Every preset setting's current (effective) value. */

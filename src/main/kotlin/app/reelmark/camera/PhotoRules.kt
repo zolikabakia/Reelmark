@@ -48,9 +48,10 @@ object PhotoRules {
         A16_9("16:9", "16:9", 16, 9),
         A1_1("1:1", "1:1", 1, 1),
         A3_2("3:2", "3:2", 3, 2),
-        A239("2.39:1", "2.39:1", 239, 100);
+        A239("2.39:1", "2.39:1", 239, 100),
+        CUSTOM("custom", "Custom", 0, 0);   // the ratio typed (1.3.1, #494), cropped on saving
 
-        val ratio get() = long.toDouble() / short
+        val ratio get() = if (short == 0) customRatio else long.toDouble() / short
 
         companion object {
             fun of(key: String) = entries.firstOrNull { it.key == key } ?: A4_3
@@ -71,6 +72,49 @@ object PhotoRules {
     /** Self-timer choices, seconds (0 = off). */
     val TIMERS = intArrayOf(0, 2, 5, 10)
     val BURST_COUNTS = intArrayOf(5, 10, 20, 30)
+
+    /** The custom photo shape's ratio, long side over short (1.3.1, #494): set from Settings by the photo mode. */
+    @Volatile var customRatio = 1.25
+
+    // ---- holding the shutter (1.3.1, #496) ----
+
+    /** What holding the shutter does, after its first picture. */
+    enum class HoldAction(val key: String, val title: String) {
+        BURST("burst", "A burst until released"),
+        LOCK("lock", "Lock focus and exposure"),
+        NOTHING("nothing", "Nothing more");
+
+        companion object {
+            fun of(key: String) = entries.firstOrNull { it.key == key } ?: BURST
+        }
+    }
+
+    /** The format of a held burst's pictures: the photo format, or a faster one. A RAW photo format keeps its DNGs,
+     *  which the RAW rules pace (#355, #367). */
+    enum class HoldFormat(val key: String, val title: String, val format: Format?) {
+        SAME("same", "As the photo format", null),
+        JPEG("jpeg", "JPEG", Format.JPEG),
+        HEIC("heic", "HEIF / HEIC", Format.HEIC);
+
+        companion object {
+            fun of(key: String) = entries.firstOrNull { it.key == key } ?: JPEG
+        }
+    }
+
+    /** A held burst's rate (pictures a second, at most) and length (pictures, at most). */
+    val HOLD_RATES = intArrayOf(2, 3, 5, 10)
+    val HOLD_MAXES = intArrayOf(10, 20, 50, 100)
+
+    /** How long the shutter is held before a press becomes a hold (ms). */
+    const val HOLD_AFTER_MS = 350L
+
+    /** Whether a held burst takes its next picture now: still held, under its most ([taken] of [max]), the shutter
+     *  free, the RAW rules letting one more in ([rawFits]), and at least 1/[rate] s since the last. Pure; unit-tested. */
+    fun holdShotDue(held: Boolean, taken: Int, max: Int, shutterFree: Boolean, rawFits: Boolean, sinceLastMs: Long, rate: Int): Boolean =
+            held && taken < max && shutterFree && rawFits && sinceLastMs >= 1000L / rate.coerceAtLeast(1)
+
+    /** A burst's picture [i] (1-based) of the burst named [base]: one tile in Media (MediaItems.groupBase). Pure. */
+    fun burstName(base: String, i: Int): String = String.format(java.util.Locale.US, "%s_B%02d", base, i)
     val BRACKET_COUNTS = intArrayOf(3, 5, 7)
     val HDR_COUNTS = intArrayOf(3, 4, 5, 6)
     /** Bracket steps in EV between neighbouring frames. */

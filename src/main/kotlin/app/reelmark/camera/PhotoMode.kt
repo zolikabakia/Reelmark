@@ -41,6 +41,10 @@ internal class PhotoMode(private val a: CineActivity) {
     /** Press to capture start and to the first picture, last time (ms; -1 unknown). */
     @Volatile var lastPressToCapture = -1L
     @Volatile var lastPressToPicture = -1L
+    /** When the shutter took the next press again, after this press (1.3.1, #495); -1 not yet. */
+    @Volatile var lastPressToReady = -1L
+    /** Debug (1.3.1, #495): the photo test's presses, each as soon as the shutter takes one again. */
+    var testPresses = 1
     private val pending = AtomicInteger(0)
 
     val on get() = ModeSettings.current() == ModeSettings.Mode.PHOTO
@@ -79,7 +83,12 @@ internal class PhotoMode(private val a: CineActivity) {
 
     /** The last note said about the saved format, so it is said once until it changes. */
     private var formatNote: String? = null
-    fun aspect() = PhotoRules.Aspect.of(Prefs.str(Prefs.PHOTO_ASPECT))
+    fun aspect(): PhotoRules.Aspect {
+        val a = PhotoRules.Aspect.of(Prefs.str(Prefs.PHOTO_ASPECT))
+        // the custom shape's ratio as typed (1.3.1, #494)
+        if (a == PhotoRules.Aspect.CUSTOM) PhotoRules.customRatio = AspectRules.parse(Prefs.str(Prefs.PHOTO_CUSTOM_RATIO)) ?: 1.25
+        return a
+    }
     fun longKind() = PhotoRules.LongKind.of(Prefs.str(Prefs.LONG_KIND))
 
     /** The engine runs a video session (frames reach the pipeline): in Video, and for a long
@@ -111,7 +120,7 @@ internal class PhotoMode(private val a: CineActivity) {
             })
 
     /** The countdown or progress shown on the picture, or null. */
-    fun banner(now: Long = SystemClock.uptimeMillis()): String? = when (state) {
+    fun banner(now: Long = SystemClock.uptimeMillis()): String? = if (holdActive) "$holdTaken" else when (state) {
         State.COUNTDOWN -> PhotoRules.countdownText(countdownEnd - now)
         State.INTERVAL -> "${intervalTaken}" + (Prefs.integer(Prefs.INTERVAL_N).takeIf { it > 0 }?.let { "/$it" } ?: "")
         State.STACKING -> "%.1fs".format(java.util.Locale.US, (now - stackStart) / 1000.0)
@@ -214,10 +223,11 @@ internal class PhotoMode(private val a: CineActivity) {
             state = State.IDLE
             return
         }
-        name = CineAppInterface.clipName()
+        name = holdName ?: CineAppInterface.clipName()
         pressUptime = SystemClock.uptimeMillis()
         lastPressToCapture = -1
         lastPressToPicture = -1
+        lastPressToReady = -1
         intervalCapturing = true
         val eff = effective()
         if (eff.note != formatNote) {
@@ -250,7 +260,7 @@ internal class PhotoMode(private val a: CineActivity) {
     /** One JPEG from the camera. */
     fun onJpeg(data: ByteArray) {
         gotPicture()
-        val f = format()
+        val f = if (holdActive || holdName != null) holdFormat() else format()
         if (!f.processed) return   // RAW only: the engine's JPEG is not kept
         val n = nameNow()
         save("${f.title}") { PhotoSaver.saveProcessed(a, data, n, f, aspect(), quality()) }
@@ -274,7 +284,7 @@ internal class PhotoMode(private val a: CineActivity) {
         }
         if (!f.processed) return
         images.forEachIndexed { i, j ->
-            save("${f.title} ${i + 1}/${images.size}") { PhotoSaver.saveProcessed(a, j, "${n}_${i + 1}", f, asp, quality()) }
+            save("${f.title} ${i + 1}/${images.size}") { PhotoSaver.saveProcessed(a, j, frameName(n, i + 1), f, asp, quality()) }
         }
     }
 
@@ -324,7 +334,7 @@ internal class PhotoMode(private val a: CineActivity) {
         val frames = RawRules.copyEach(raws, { PhotoSaver.RawFrame.of(it) }, { it.close() }, ::copyFailed)
         rawHeld.addAndGet(frames.size)
         frames.forEachIndexed { i, f ->
-            save("DNG ${i + 1}/${frames.size}") { try { PhotoSaver.saveDng(a, f, "${n}_${i + 1}", asp) } finally { rawHeld.decrementAndGet() } }
+            save("DNG ${i + 1}/${frames.size}") { try { PhotoSaver.saveDng(a, f, frameName(n, i + 1), asp) } finally { rawHeld.decrementAndGet() } }
         }
     }
 
@@ -342,8 +352,101 @@ internal class PhotoMode(private val a: CineActivity) {
             }
         } else if (state == State.CAPTURING) {
             state = State.IDLE
+            noteReady()
         }
         a.refreshShutter()
+    }
+
+    /** A drive's picture [i] of the press named [n]: a burst's as one tile in Media (#496), a bracket's as before. */
+    private fun frameName(n: String, i: Int): String = if (drive() == PhotoRules.Drive.BURST) PhotoRules.burstName(n, i) else "${n}_$i"
+
+    // ---- holding the shutter (1.3.1, #496) ----
+
+    /** A held burst runs: how many it has taken, its name, when it began and when it took its last. */
+    @Volatile var holdActive = false
+        private set
+    @Volatile var holdTaken = 0
+        private set
+    private var holdName: String? = null
+    private var holdBase = ""
+    private var holdStartMs = 0L
+    private var holdLastMs = 0L
+
+    /** Debug (1.3.1, #496): the photo test holds the shutter this long (0: a press). */
+    var testHoldBurstMs = 0L
+
+    /** The format of a held burst's processed pictures: the photo format, or the faster one chosen. */
+    private fun holdFormat(): PhotoRules.Format {
+        val f = format()
+        val h = PhotoRules.HoldFormat.of(Prefs.str(Prefs.HOLD_FORMAT)).format ?: return f
+        return if (f.raw && f.still == null) f else h   // RAW alone stays RAW (its DNGs, paced by the RAW rules)
+    }
+
+    /** The shutter is held (after its first picture): what holding does. A burst takes its pictures as one group,
+     *  each as soon as the shutter is free and at most the rate chosen, until released or the most is reached. */
+    fun holdStart() {
+        when (PhotoRules.HoldAction.of(Prefs.str(Prefs.SHUTTER_HOLD))) {
+            PhotoRules.HoldAction.NOTHING -> return
+            PhotoRules.HoldAction.LOCK -> {
+                a.lockAeAfMiddle()
+                return
+            }
+            PhotoRules.HoldAction.BURST -> Unit
+        }
+        if (drive() != PhotoRules.Drive.SINGLE || holdActive) return   // the other drives take their own pictures
+        holdBase = name.ifEmpty { CineAppInterface.clipName() }
+        holdActive = true
+        holdTaken = 1   // the press's own picture is the burst's first
+        holdStartMs = pressUptime
+        holdLastMs = pressUptime
+        Log.i(TAG, "burst held: up to ${Prefs.integer(Prefs.HOLD_MAX)} pictures at up to ${Prefs.integer(Prefs.HOLD_RATE)} a second, " +
+                "${holdFormat().title} (#496)")
+        a.refreshShutter()
+        a.ui.post(holdTick)
+    }
+
+    /** The shutter is released: the burst ends. */
+    fun holdStop() {
+        if (!holdActive) return
+        holdActive = false
+        holdName = null
+        a.ui.removeCallbacks(holdTick)
+        val ms = SystemClock.uptimeMillis() - holdStartMs
+        Log.i(TAG, String.format(java.util.Locale.US, "burst held: %d pictures in %d ms (%.1f a second) (#496)",
+                holdTaken, ms, holdTaken * 1000.0 / maxOf(1L, ms)))
+        a.showToast("Burst: $holdTaken pictures")
+        a.refreshShutter()
+    }
+
+    private val holdTick = object : Runnable {
+        override fun run() {
+            if (!holdActive) return
+            val max = Prefs.integer(Prefs.HOLD_MAX).coerceAtLeast(1)
+            if (holdTaken >= max) {
+                holdStop()
+                return
+            }
+            val now = SystemClock.uptimeMillis()
+            val rawFits = !format().raw || RawRules.pressFits(rawHeld.get(), 1, rawCap())
+            if (PhotoRules.holdShotDue(true, holdTaken, max, state == State.IDLE && Stills.queueAccepts(pending.get()), rawFits,
+                            now - holdLastMs, Prefs.integer(Prefs.HOLD_RATE))) {
+                holdTaken++
+                holdLastMs = now
+                // the first picture was named by its press: the burst's names follow it
+                holdName = PhotoRules.burstName(holdBase, holdTaken)
+                state = State.CAPTURING
+                takeOne()
+                a.refreshShutter()
+            }
+            a.ui.postDelayed(this, 10)
+        }
+    }
+
+    /** The shutter takes a press again (1.3.1, #495): when, after the press. */
+    private fun noteReady() {
+        if (lastPressToReady >= 0) return
+        lastPressToReady = SystemClock.uptimeMillis() - pressUptime
+        Log.i(TAG, "shutter: ready again $lastPressToReady ms after the press (#495)")
     }
 
     /** The camera closed while a press was being taken (1.1.8, #469: Power, Home or the screen
@@ -391,7 +494,7 @@ internal class PhotoMode(private val a: CineActivity) {
     private fun quality() = Prefs.integer(Prefs.JPEG_QUALITY).coerceIn(50, 100)
 
     /** Saves on the photo thread, one after another; counts and says what happened. */
-    private fun save(what: String, job: () -> android.net.Uri?) {
+    private fun save(what: String, quiet: Boolean = holdActive || holdName != null, job: () -> android.net.Uri?) {
         pending.incrementAndGet()
         work.execute {
             val t0 = SystemClock.uptimeMillis()
@@ -408,7 +511,8 @@ internal class PhotoMode(private val a: CineActivity) {
                 savedFiles += what
             } else failed++
             a.ui.post {
-                a.showToast(if (uri != null) "Saved: $what" else "The $what couldn't be saved")
+                // a held burst's pictures save quietly: it says how many when released (#496)
+                if (uri == null) a.showToast("The $what couldn't be saved") else if (!quiet) a.showToast("Saved: $what")
                 if (left == 0 && state == State.SAVING) state = State.IDLE
                 a.refreshShutter()
             }
@@ -529,12 +633,36 @@ internal class PhotoMode(private val a: CineActivity) {
         val failedBefore = failed
         savedFiles.clear()
         shutter()
+        // more presses, each as soon as the shutter takes one (1.3.1, #495): the time from one to the next
+        val intervals = ArrayList<Long>()
+        val readyTimes = ArrayList<Long>()
+        var pressed = 1
+        var lastAt = SystemClock.uptimeMillis()
+        fun again() {
+            if (pressed >= testPresses) return
+            if (state == State.IDLE && Stills.queueAccepts(pending.get())) {
+                val now = SystemClock.uptimeMillis()
+                readyTimes += lastPressToReady
+                intervals += now - lastAt
+                lastAt = now
+                pressed++
+                shutter()
+            }
+            a.ui.postDelayed({ again() }, 5)
+        }
+        if (testPresses > 1) a.ui.postDelayed({ again() }, 5)
+        // the shutter held (1.3.1, #496): the hold begins as a finger's would, and ends when released
+        if (testHoldBurstMs > 0) {
+            a.ui.postDelayed({ holdStart() }, PhotoRules.HOLD_AFTER_MS)
+            a.ui.postDelayed({ holdStop() }, testHoldBurstMs)
+        }
         val longS = Prefs.integer(Prefs.LONG_S)
         if (drive() == PhotoRules.Drive.LONG && longS == 0) a.ui.postDelayed({ shutter() }, holdMs)
         if (drive() == PhotoRules.Drive.INTERVAL) a.ui.postDelayed({ if (state == State.INTERVAL) shutter() }, holdMs)
         fun check() {
             val waited = SystemClock.uptimeMillis() - t0
-            if ((state != State.IDLE || pending.get() > 0 || saved + failed == before + failedBefore) && waited < 180_000) {
+            if ((state != State.IDLE || pending.get() > 0 || saved + failed == before + failedBefore || pressed < testPresses || holdActive ||
+                            (testHoldBurstMs > 0 && waited < testHoldBurstMs)) && waited < 180_000) {
                 a.ui.postDelayed({ check() }, 300)
                 return
             }
@@ -550,6 +678,14 @@ internal class PhotoMode(private val a: CineActivity) {
             o.put("files", JSONArray(savedFiles.toList()))
             o.put("press_to_capture_ms", lastPressToCapture)
             o.put("press_to_picture_ms", lastPressToPicture)
+            readyTimes += lastPressToReady
+            o.put("press_to_ready_ms", JSONArray(readyTimes))   // each press: when the shutter took the next (#495)
+            o.put("shot_intervals_ms", JSONArray(intervals))   // press to the next press (#495)
+            o.put("presses", pressed)
+            if (testHoldBurstMs > 0) {
+                o.put("hold_ms", testHoldBurstMs)
+                o.put("burst_taken", holdTaken)
+            }
             o.put("picture_size", a.preview.currentPictureSize?.let { "${it.width}x${it.height}" } ?: "")
             o.put("lens", a.currentLens?.describe() ?: "")
             o.put("waited_ms", waited)

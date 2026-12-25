@@ -37,8 +37,9 @@ object ClipShape {
      *  stream's short side. The clip takes the largest 16:9 (or 9:16) part of the upright picture
      *  and is never larger than that part: smaller than wanted rather than scaled up. Sides are
      *  even, as encoders need. With no stream known yet, the size wanted. */
-    fun size(wantLong: Int, streamW: Int, streamH: Int, upright: Boolean, vertical: Boolean): Pair<Int, Int> {
-        val wantShort = even(wantLong * 9f / 16f)
+    fun size(wantLong: Int, streamW: Int, streamH: Int, upright: Boolean, vertical: Boolean, ratio: Double = 16.0 / 9): Pair<Int, Int> {
+        // the frame's shape (1.3.1, #494: a custom ratio; 16:9 by default), long side over short
+        val wantShort = even((wantLong / ratio).toFloat())
         val wantW = if (vertical) wantShort else even(wantLong.toFloat())
         val wantH = if (vertical) even(wantLong.toFloat()) else wantShort
         if (streamW <= 0 || streamH <= 0) return wantW to wantH

@@ -20,6 +20,12 @@ object MediaItems {
     /** A file's name without its extension: the shot's base name. */
     fun baseOf(name: String): String = name.substringBeforeLast('.', name)
 
+    /** A burst's pictures (..._B01, _B02, ...) are one shot (1.3.1, #496). */
+    private val BURST = Regex("_B\\d{2,3}$")
+
+    /** The name a file is grouped by: its base, less a burst picture's number. Pure; unit-tested. */
+    fun groupBase(name: String): String = baseOf(name).replace(BURST, "")
+
     private fun isDng(f: PhotoFile) = f.mime.equals("image/x-adobe-dng", true) || f.name.endsWith(".dng", true)
 
     /** What a file is, in a word. */
@@ -47,7 +53,7 @@ object MediaItems {
      *  old format (to the second, #380: two shots could share one) is split where its files were
      *  added more than [SHOT_SECONDS] apart; a new, unique name never is (1.1.2, #403: in a RAW +
      *  JPEG burst the DNGs are saved seconds after their JPEGs). */
-    fun group(files: List<PhotoFile>): List<Shot> = files.groupBy { baseOf(it.name) }.flatMap { (base, fs) ->
+    fun group(files: List<PhotoFile>): List<Shot> = files.groupBy { groupBase(it.name) }.flatMap { (base, fs) ->
         val byTime = fs.sortedBy { it.added }
         val runs = ArrayList<MutableList<PhotoFile>>()
         if (uniqueName(base)) runs += byTime.toMutableList()
@@ -60,7 +66,10 @@ object MediaItems {
             val sorted = run.sortedBy { if (isDng(it)) 1 else 0 }
             val main = sorted.first()
             val kinds = sorted.map { formatOf(it) }.distinct()
-            val label = if (kinds.size == 2 && "RAW" in kinds) "RAW + " + kinds.first { it != "RAW" } else kinds.joinToString(" + ")
+            val kind = if (kinds.size == 2 && "RAW" in kinds) "RAW + " + kinds.first { it != "RAW" } else kinds.joinToString(" + ")
+            // a burst says how many pictures it holds (#496)
+            val pictures = run.map { baseOf(it.name) }.distinct().size
+            val label = if (pictures > 1 && run.any { BURST.containsMatchIn(baseOf(it.name)) }) "Burst of $pictures, $kind" else kind
             Shot(base, sorted, main, label)
         }
     }.sortedByDescending { it.added }

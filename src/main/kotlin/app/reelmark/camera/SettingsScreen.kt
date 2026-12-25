@@ -153,6 +153,9 @@ internal class SettingsScreen(private val a: CineActivity) {
 
         choice("CAMERA", "Clip shape", Prefs.CLIP_SHAPE, ClipShape.Mode.entries.map { it.title }.toTypedArray(),
                 ClipShape.Mode.entries.map { it.key }.toTypedArray())
+        // the video frame's shape (1.3.1, #494): the pipeline crops the clip to it
+        choice("RECORDING", "Video frame", Prefs.VIDEO_FRAME, AspectRules.VIDEO_FRAMES.map { it.second }.toTypedArray(),
+                AspectRules.VIDEO_FRAMES.map { it.first }.toTypedArray())
         choice("CAMERA", "Record start / stop cue", Prefs.INDICATOR, arrayOf("None", "Beep", "Beep and screen flash"), arrayOf("none", "beep", "beep_flash"))
         // 0.5.0: what the volume keys do (was a record toggle), the long-press time, back twice
         choice("CAMERA", "Volume keys", Prefs.VOLUME_ACTION, ControlRules.Volume.entries.map { it.title }.toTypedArray(),
@@ -239,6 +242,15 @@ internal class SettingsScreen(private val a: CineActivity) {
                 PhotoRules.TIMERS.map { it.toString() }.toTypedArray(), intValue = true)
         choice("PHOTO", "Burst length", Prefs.BURST_N, PhotoRules.BURST_COUNTS.map { "$it pictures" }.toTypedArray(),
                 PhotoRules.BURST_COUNTS.map { it.toString() }.toTypedArray(), intValue = true)
+        // holding the shutter (1.3.1, #496)
+        choice("PHOTO", "Holding the shutter", Prefs.SHUTTER_HOLD, PhotoRules.HoldAction.entries.map { it.title }.toTypedArray(),
+                PhotoRules.HoldAction.entries.map { it.key }.toTypedArray())
+        choice("PHOTO", "Held burst rate", Prefs.HOLD_RATE, PhotoRules.HOLD_RATES.map { "Up to $it a second" }.toTypedArray(),
+                PhotoRules.HOLD_RATES.map { it.toString() }.toTypedArray(), intValue = true)
+        choice("PHOTO", "Held burst length", Prefs.HOLD_MAX, PhotoRules.HOLD_MAXES.map { "Up to $it pictures" }.toTypedArray(),
+                PhotoRules.HOLD_MAXES.map { it.toString() }.toTypedArray(), intValue = true)
+        choice("PHOTO", "Held burst format", Prefs.HOLD_FORMAT, PhotoRules.HoldFormat.entries.map { it.title }.toTypedArray(),
+                PhotoRules.HoldFormat.entries.map { it.key }.toTypedArray())
         choice("PHOTO", "Bracket frames", Prefs.BRACKET_N, PhotoRules.BRACKET_COUNTS.map { "$it frames" }.toTypedArray(),
                 PhotoRules.BRACKET_COUNTS.map { it.toString() }.toTypedArray(), intValue = true)
         choice("PHOTO", "Bracket step", Prefs.BRACKET_STEP, PhotoRules.BRACKET_STEPS.map { "%.1f EV".format(java.util.Locale.US, it) }.toTypedArray(),
@@ -292,6 +304,29 @@ internal class SettingsScreen(private val a: CineActivity) {
     }
 
     private fun dialog() = AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+
+    /** Asks for a custom ratio (1.3.1, #494), shows what it read and keeps it under [key]; one Reelmark can't take
+     *  (outside 1:1 to 3:1, or not a ratio) is refused with what it takes, the last one kept. */
+    private fun askRatio(key: String, then: () -> Unit) {
+        val field = android.widget.EditText(a).apply {
+            setText(Prefs.str(key))
+            setSelectAllOnFocus(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            setTextColor(Theme.TEXT)
+        }
+        dialog().setTitle("Custom ratio").setMessage(AspectRules.HOW).setView(field)
+                .setPositiveButton("OK") { _, _ ->
+                    val r = AspectRules.parse(field.text.toString())
+                    if (r == null) a.showToast(AspectRules.HOW)
+                    else {
+                        Prefs.put(key, field.text.toString().trim())
+                        a.showToast("Custom ratio " + AspectRules.label(r))
+                    }
+                    then()
+                    refresh()
+                }
+                .setNegativeButton("Cancel") { _, _ -> then() }.show()
+    }
 
     private fun info(title: String, text: String) {
         dialog().setTitle(title).setMessage(text).setPositiveButton("OK", null).show()
@@ -621,6 +656,8 @@ internal class SettingsScreen(private val a: CineActivity) {
                 a.preview.reopenCamera()
             }
             Prefs.CLIP_SHAPE -> a.clipShapeChanged()   // the picture and the next clip take the new shape
+            // a custom ratio is typed when chosen (1.3.1, #494)
+            Prefs.VIDEO_FRAME -> if (Prefs.str(Prefs.VIDEO_FRAME) == "custom") askRatio(Prefs.VIDEO_FRAME_CUSTOM) { a.frameChanged() } else a.frameChanged()
             Prefs.PICTURE_STYLE -> PictureStyle.of(Prefs.str(Prefs.PICTURE_STYLE))?.let { style ->
                 // the style's parts, set together; the camera reopens for its curve (D)
                 val codecBefore = Prefs.str(Prefs.CODEC)
@@ -675,7 +712,9 @@ internal class SettingsScreen(private val a: CineActivity) {
             Prefs.INDICATOR -> a.updateTone()   // a beep chosen now sounds at the next press (#86)
             // the Photo mode (#273): RAW and the shape change the session; the drive and its
             // counts reach the engine's burst set-up
-            Prefs.PHOTO_FORMAT, Prefs.PHOTO_ASPECT -> if (a.photo.on) a.modeChanged(true)
+            Prefs.PHOTO_FORMAT -> if (a.photo.on) a.modeChanged(true)
+            Prefs.PHOTO_ASPECT -> if (Prefs.str(Prefs.PHOTO_ASPECT) == "custom") askRatio(Prefs.PHOTO_CUSTOM_RATIO) { if (a.photo.on) a.modeChanged(true) }
+                else if (a.photo.on) a.modeChanged(true)
             Prefs.PHOTO_DRIVE, Prefs.BURST_N, Prefs.BRACKET_N, Prefs.BRACKET_STEP, Prefs.HDR_N -> if (a.photo.on) a.modeChanged(false)
             Prefs.PHOTO_TIMER, Prefs.LONG_KIND, Prefs.LONG_S, Prefs.INTERVAL_S, Prefs.INTERVAL_N, Prefs.JPEG_QUALITY -> a.refreshShutter()
         }

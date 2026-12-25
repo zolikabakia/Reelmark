@@ -311,7 +311,11 @@ class OverlayDrawer {
 
         frame.set(0f, 0f, w.toFloat(), h.toFloat())
         if (Prefs.bool(Prefs.T_GUIDES)) {
-            fit(w, h, Prefs.str(Prefs.T_GUIDE_RATIO).toFloatOrNull() ?: 2.39f, frame)
+            // the custom ratio as frame lines too (1.3.1, #494), whatever the frame recorded
+            val g = Prefs.str(Prefs.T_GUIDE_RATIO)
+            val r = if (g == "custom") (app.reelmark.camera.AspectRules.parse(Prefs.str(Prefs.VIDEO_FRAME_CUSTOM)) ?: 2.39).toFloat()
+            else g.toFloatOrNull() ?: 2.39f
+            fit(w, h, r, frame)
             shade.alpha = opacity * 255 / 100
             c.drawRect(0f, 0f, w.toFloat(), frame.top, shade)
             c.drawRect(0f, frame.bottom, w.toFloat(), h.toFloat(), shade)

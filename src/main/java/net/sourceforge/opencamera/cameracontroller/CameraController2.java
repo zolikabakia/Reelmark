@@ -4579,6 +4579,16 @@ public class CameraController2 extends CameraController {
         setZoom(zoom_value_1x);
     }
 
+    /** Reelmark (1.3.1, #495): whether the preview is stopped before a still: as upstream (not in video mode, not in an
+     *  extension session), and only when the flash may fire ([flashValue] neither off nor a torch); upstream stopped it
+     *  for a flash bug it notes may have been device specific. Pure; unit-tested. */
+    public static boolean reelmarkStopPreviewForStill(boolean videoMode, boolean extension, String flashValue) {
+        if( videoMode || extension )
+            return false;
+        return !( flashValue == null || flashValue.isEmpty() || flashValue.equals("flash_off") || flashValue.equals("flash_torch")
+                || flashValue.equals("flash_frontscreen_torch") );
+    }
+
     /** Reelmark (1.3.0, #498): why a physical lens can't zoom by its crop region, or null when it can: the logical
      *  camera must list SCALER_CROP_REGION among a physical lens's request keys ([cropKeyListed]) and the lens a
      *  digital zoom above 1x ([maxDigitalZoom]). Pure; unit-tested. */
@@ -6689,12 +6699,14 @@ public class CameraController2 extends CameraController {
                 n_burst_total = n_burst;
                 n_burst_raw = raw_todo ? n_burst : 0;
                 burst_single_request = false;
-                if( !previewIsVideoMode ) {
+                // Reelmark (1.3.1, #495): the preview is stopped before a still only when the flash may fire; with the flash
+                // off (Reelmark's stills) it keeps running, so the still isn't queued behind a stopped, draining preview and
+                // the preview doesn't freeze and restart around every picture
+                if( reelmarkStopPreviewForStill(previewIsVideoMode, sessionType == SessionType.SESSIONTYPE_EXTENSION, camera_settings.flash_value) ) {
                     // need to stop preview before capture (as done in Camera2Basic; otherwise we get bugs such as flash remaining on after taking a photo with flash)
                     // but don't do this in video mode - if we're taking photo snapshots while video recording, we don't want to pause video!
                     // update: bug with flash may have been device specific (things are fine with Nokia 8)
-                    if( sessionType != SessionType.SESSIONTYPE_EXTENSION )
-                        captureSession.stopRepeating();
+                    captureSession.stopRepeating();
                 }
             }
             catch(CameraAccessException e) {

@@ -25,8 +25,11 @@ and `ControlRules` and are unit-tested (`Release140Test`).
    shadow.
 4. **Popovers beside their control.** A readout or tool opens a popover next to it: right of the
    readouts' column, left of the tools' rail, under the readouts upright, over the tools. Each popover
-   is sized to what it holds (its ruler, its chips, AUTO and lock), kept inside the safe area, and moves
-   nothing else. The readouts it belongs to stay in view. (`LayoutRules.popover`, `popoverSize`)
+   is sized to what it holds (its ruler, as long as its steps need, its chips, AUTO and lock), kept
+   inside the safe area and clear of the clock pill, and moves nothing else. It sits on a nearly opaque
+   backing with an edge, so it shows over the black margin too. The readouts it belongs to stay in view.
+   Its form (a column or a strip) is decided before the layout. (`LayoutRules.popover`, `popoverSize`,
+   `clearOf`, `popoverColumn`)
 5. **Only the controls turn.** With the system's auto-rotate off (or the screen kept still), Reelmark
    turns its controls to face the person. The picture keeps the box the screen's own layout gives a
    picture of its shape on the screen, so it neither shrinks nor moves through the turn. The clip's
@@ -55,8 +58,10 @@ and `ControlRules` and are unit-tested (`Release140Test`).
   bar, with the readouts under it. Then the picture, then the tools, the histogram, the record button
   and the meters, and the modes at the foot.
 - **The shutter:** a white disc in Photo. While a still is taken or saved, a ring runs around the
-  dimmed disc. The stop square is only for what a press ends: a take, a held burst, interval pictures
-  or a long exposure.
+  dimmed disc, however long its shutter speed. The stop square is only for what a press ends: a take,
+  a held burst, interval pictures or the Long exposure drive's stack.
+- **The clock and battery** (1.4.1): a pill at the top centre of the picture, upright and sideways, as
+  wide as its words; where one line doesn't fit, the battery goes under the clock.
 
 ## Checking it
 

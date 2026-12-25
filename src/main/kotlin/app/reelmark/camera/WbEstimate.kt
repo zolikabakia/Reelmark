@@ -198,7 +198,31 @@ object WbEstimate {
             shownK = -1
             shownTint = 0
         }
+
+        private var lens: String? = null
+        private var wasAuto = false
+
+        /** The lens in use ([lensKey]) and whether white balance is on auto ([auto]), each tick (1.4.1, #540): a new lens,
+         *  or auto turned on again, starts afresh, its first reading shown as it is; 1.4.0 slid from the old value over
+         *  about a second. */
+        fun track(lensKey: String?, auto: Boolean) {
+            if (lensKey != lens || (auto && !wasAuto)) reset()
+            lens = lensKey
+            wasAuto = auto
+        }
     }
+
+    /** The white balance and tint readouts (1.4.1, #541): on auto, the camera's estimate, or a dash until its gains have
+     *  come (1.4.0 showed the manual value under the A badge); manual, the values set. */
+    fun readout(auto: Boolean, s: Smoother, manualK: Int, manualTint: Int): Pair<String, String> {
+        if (!auto) return "${manualK}K" to signed(manualTint)
+        if (s.shownK <= 0) return DASH to DASH
+        return "${s.shownK}K" to signed(s.shownTint)
+    }
+
+    const val DASH = "\u2013"
+
+    private fun signed(t: Int) = (if (t > 0) "+" else "") + t
 
     /** [m] (3 x 3, row by row) solved for [b]: m x = b; null when singular. */
     fun solve3(m: DoubleArray, b: DoubleArray): DoubleArray? {

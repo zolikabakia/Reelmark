@@ -68,7 +68,7 @@ class Release140Test {
 
     @Test
     fun theClockAndBatteryPillSaysTimeBatteryAndCharging() {
-        assertEquals("15:21  82% \u26A1\uFE0E", LayoutRules.statusLine("15:21", 82, true))
+        assertEquals("15:21  82%\u00A0\u26A1\uFE0E", LayoutRules.statusLine("15:21", 82, true))
         assertEquals("15:21  82%", LayoutRules.statusLine("15:21", 82, false))
         assertEquals("15:21", LayoutRules.statusLine("15:21", -1, false))
     }

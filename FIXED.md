@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(79).md](ISSUES(79).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(76).md](ISSUES(76).md); the rules for
 both lists are there.
 
 
@@ -473,3 +473,11 @@ both lists are there.
 | 534 | Photo | While a photo is taken the shutter shows the stop square (Low) | 2026-12-25 | 2026-12-25 | Cycle 22 (1.4.0 validation): photo shutter shows a dimmed disc with a running arc; stop stays for held burst, interval and stacking. |
 | 536 | Recording | A lock for the recording direction, the labels still turning (Medium, request) | 2026-12-25 | 2026-12-25 | Cycle 22 (1.4.0 validation): lock feeds the record rotation and clip/photo shape while the controls follow the phone; arrow and LOCKED mark; a real take still to see on the test phone. |
 | 537 | Layout | With auto-rotate off the picture shrinks and grows back when Reelmark turns its controls (Medium) | 2026-12-25 | 2026-12-25 | Cycle 22 (1.4.0 validation): the picture keeps its box when only the controls turn (same box in upright, side a and side b on the emulator). |
+| 527 | Screen | The phone's status and gesture bars crowd Reelmark's controls (Medium) | 2026-12-25 | 2026-12-25 | Cycle 23 (1.4.1 validation): completed by #538 (verified in cycle 23). |
+| 535 | Layout | Sub-menus take too much room and push the layout around (Medium) | 2026-12-25 | 2026-12-25 | Cycle 23 (1.4.1 validation): completed by #539 (verified in cycle 23). |
+| 538 | Screen | Upright, the clock and battery pill cuts off the battery percentage (part of #527) (Medium) | 2026-12-25 | 2026-12-25 | Cycle 23 (1.4.1 validation): pillFit sizes the pill to its text; every upright screen at 1080x2400 shows clock and battery whole; reverts fail. |
+| 539 | Layout | Sub-menus: the backing is invisible over the margin, the clock overlaps FPS, and FPS is still large (part of #535) (Medium) | 2026-12-25 | 2026-12-25 | Cycle 23 (1.4.1 validation): opaque backing with an edge, clearOf keeps popovers off the pill, FPS popover one column (about 433x668 px). |
+| 540 | Readouts | After a lens change or going from manual back to auto, the WB estimate slides from the old value (Low) | 2026-12-25 | 2026-12-25 | Cycle 23 (1.4.1 validation): Smoother.track resets on a new lens or auto turned on again; test uses the real Smoother. |
+| 541 | Readouts | Auto WB with no gains reported shows the manual value under the A badge (Low) | 2026-12-25 | 2026-12-25 | Cycle 23 (1.4.1 validation): WbEstimate.readout shows a dash until gains arrive; test calls it directly. |
+| 544 | Layout | The stabiliser popover's 'On' chip looks clipped (Low) | 2026-12-25 | 2026-12-25 | Cycle 23 (1.4.1 validation): the stabiliser chips sit on the solid backing and the popover says why On is off (seen in both 12_stab shots). |
+| 545 | Docs | 1.4.0 notes that don't match the code (Low) | 2026-12-25 | 2026-12-25 | Cycle 23 (1.4.1 validation): notes corrected, nextRotate doc back in place, upright rows from the UP_* constants shared with screenPicture. |

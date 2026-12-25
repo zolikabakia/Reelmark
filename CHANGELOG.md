@@ -9,6 +9,24 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.4.1 (2026-12-25)
+
+Fixes from the check of 1.4.0:
+
+- **The clock and battery are never cut off** (`#538`). Upright, the pill lost the battery level; it now
+  sits at the top centre of the picture as it does sideways, as wide as its words, and puts the battery
+  under the clock if one line doesn't fit.
+- **Menus stand out and stay compact** (`#539`). Popovers now have a solid backing with an edge, so they
+  show over the black margins, and they keep clear of the clock. The frame rate menu is about half its
+  old size: one column, with the timelapse as a single chip you tap to step through its choices.
+- **White balance on A** starts fresh when you change lens or switch back to auto (`#540`), and shows a
+  dash until the camera reports its estimate, instead of the manual value (`#541`).
+- **The recording direction lock was checked against real takes** on the emulator: its arrow matches the
+  clip's up in every hold (`#542`). The final look is for the test phone.
+- **The stabilisation menu says why On is off** when the lens can't stabilise video (`#544`).
+- Smaller internal fixes: menus decide their shape before the screen is laid out (`#543`), and the notes
+  and layout figures now match the code (`#545`).
+
 ## 1.4.0 (2026-12-25)
 
 **A calmer camera screen.** After the last phone test, the layout was the main thing to fix. It now

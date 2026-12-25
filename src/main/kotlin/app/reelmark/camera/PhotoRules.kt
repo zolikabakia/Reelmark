@@ -108,10 +108,18 @@ object PhotoRules {
     /** How long the shutter is held before a press becomes a hold (ms). */
     const val HOLD_AFTER_MS = 350L
 
-    /** What the shutter shows in Photo (1.4.0, #534): ready (a white disc), busy (a still being taken or saved: a ring
-     *  that runs), counting (the self-timer's count), or stop (what a press ends: a held burst, interval pictures, a long
-     *  exposure; the count or time when there is one, else the square). 1.3.x showed the stop square while a still was
-     *  taken. */
+    /** The timelapse choice after [now] in [choices] (1.4.1, #539: the frame-rate popover's one timelapse chip steps
+     *  through them, back to off after the last). Pure; unit-tested. */
+    fun nextLapse(now: Double, choices: List<Double>): Double {
+        val i = choices.indexOfFirst { kotlin.math.abs(it - now) < 0.01 }
+        return choices[(i + 1).mod(choices.size)]
+    }
+
+    /** What the shutter shows in Photo (1.4.0, #534): ready (a white disc), busy (a still being taken or saved, however
+     *  long its shutter speed: a ring that runs), counting (the self-timer's count), or stop (what a press ends: a held
+     *  burst, interval pictures, the Long exposure drive's stack; the count or time when there is one, else the square).
+     *  1.3.x showed the stop square while a still was taken. (1.4.1, #545: a single picture with a long shutter speed is
+     *  busy, not stop.) */
     enum class ShutterLook { READY, BUSY, COUNTING, STOP }
 
     internal fun shutterLook(state: PhotoMode.State, holdActive: Boolean): ShutterLook = when {

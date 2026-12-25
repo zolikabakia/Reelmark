@@ -96,8 +96,6 @@ object ClipShape {
         else -> sensorDeg
     }
 
-    /** The rotate button's next choice: follow the phone (-1), upright (0), landscape (1),
-     *  landscape the other way (3), and back to following the phone. */
     /** How the phone counts as held for the clip with the recording direction lock [lock] (1.4.0, #536: display rotation
      *  0 upright, 1 sideways with the phone's top to the left, 3 with its top to the right; -1 off): the locked
      *  direction, whatever the phone does, else [effective] (how it is held). The controls still turn with the phone. */
@@ -116,6 +114,8 @@ object ClipShape {
         else -> ""
     }
 
+    /** The rotate button's next choice: follow the phone (-1), upright (0), landscape (1),
+     *  landscape the other way (3), and back to following the phone. */
     fun nextRotate(now: Int): Int = when (now) {
         -1 -> 0
         0 -> 1

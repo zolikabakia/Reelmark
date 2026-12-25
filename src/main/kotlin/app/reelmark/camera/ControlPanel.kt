@@ -77,14 +77,22 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
      *  (as the original does); portrait: a strip under the tool row with a horizontal ruler. */
     private var formSet = false
 
+    /** The popover is a column now (else a strip). */
+    val isColumn get() = landscape
+
     fun setLandscape(l: Boolean) {
         if (formSet && l == landscape) return   // called at every layout sideways (#481)
+        // a change of form asks for a layout: never from inside one (1.4.1, #543)
+        if (net.sourceforge.opencamera.BuildConfig.DEBUG && a.layingOut)
+            android.util.Log.w("Reelmark", "popover (#543): the panel's form changed inside a layout pass")
         formSet = true
         landscape = l
-        // a popover on its own rounded backing, sideways and upright (1.4.0, #535)
+        // a popover on its own rounded backing, sideways and upright (1.4.0, #535), nearly opaque with an edge so it shows
+        // over the black margin too (1.4.1, #539: the translucent scrim vanished there and its chips seemed to float)
         box.background = android.graphics.drawable.GradientDrawable().apply {
-            setColor(Theme.SCRIM)
+            setColor(POPOVER_ALPHA or (Theme.PANEL and 0xFFFFFF))
             cornerRadius = Theme.dp(12f)
+            setStroke(maxOf(1, (Theme.dp(1f) * Theme.strokeScale).roundToInt()), Theme.TEXT_OFF)
         }
         ruler.setVertical(l)
         chips.setVertical(l)
@@ -100,7 +108,7 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         val rows = listOf(chips, sub).count { it.visibility == View.VISIBLE }
         val n = maxOf(if (chips.visibility == View.VISIBLE) chips.count else 0, if (sub.visibility == View.VISIBLE) sub.count else 0)
         val keys = lock.visibility == View.VISIBLE || auto.visibility == View.VISIBLE
-        val s = LayoutRules.popoverSize(column, ruler.visibility == View.VISIBLE, rows, n, keys, avail / d)
+        val s = LayoutRules.popoverSize(column, ruler.visibility == View.VISIBLE, rows, n, keys, avail / d, rulerValues)
         return floatArrayOf(s[0] * d, s[1] * d)
     }
 
@@ -120,14 +128,19 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
 
     fun close() = open(Mode.NONE)
 
+    /** Whether the stabiliser popover has said why it is off since it opened (1.4.1, #544). */
+    private var stabWhySaid = false
+
     private fun open(m: Mode) {
         val was = mode
         mode = m
+        stabWhySaid = false
         subTool = -1
         refresh()
         // the pause button moves beside an open panel sideways (#339); the storage card steps aside
         // under an open panel (#432): any change of panel, opened, closed or another one, lays the
         // screen out again, turned or not (1.1.6, #449)
+        a.applyPanelForm()   // its form before the layout (1.4.1, #543)
         if (was != m) a.relayout()
         a.refreshReadouts()
         a.refreshTools()
@@ -333,7 +346,11 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         a.refreshShutter()
     }
 
+    /** How many steps the ruler shown has (1.4.1, #539: a short ruler makes a short popover). */
+    private var rulerValues = 100
+
     private fun showRuler(labels: Array<String>, major: BooleanArray, lo: Int, hi: Int, index: Int, enabled: Boolean = true) {
+        rulerValues = maxOf(1, hi - lo + 1)
         ruler.accessibilityName = rulerName(mode)   // read by TalkBack with the value (#242)
         ruler.setItems(labels, major, lo, hi, index)
         ruler.setRulerEnabled(enabled)
@@ -471,28 +488,45 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         } catch (_: Exception) {
             emptyList()
         }
+        // the timelapse as one chip that steps through its choices (1.4.1, #539: a second column of seven chips made the
+        // popover ~650 x 830 px over the picture); the size line only in the upright strip, where it has room
+        val lapse: List<Double> = if (!a.preview.isVideoHighSpeed) TakeKind.LAPSE_S.toList() else emptyList()
+        val nowLapse = Prefs.str(Prefs.LAPSE_S).toDoubleOrNull() ?: 0.0
+        lapseChip = -1
         if (resIds.isNotEmpty()) {
             // the clip's size line at the end (0.5.0): Mb/s, MB a minute, GB an hour
-            val line = a.sizeLine()
+            val line = if (landscape) null else a.sizeLine()
             // the chip shows MB a minute (readable at its width); TalkBack reads the whole line
-            chips.setChips(Array(resIds.size) { resolutionLabel(resIds[it]) } + listOfNotNull(line?.split(" · ")?.getOrNull(1)).toTypedArray(), null)
-            if (line != null) chips.setDescriptions(Array(resIds.size) { "Resolution " + resolutionLabel(resIds[it]) } + arrayOf("The clip takes $line"))
+            val sizeChip = listOfNotNull(line?.split(" · ")?.getOrNull(1))
+            val lapseLabel = if (lapse.isEmpty()) emptyList() else listOf(lapseLabel(nowLapse))
+            chips.setChips(Array(resIds.size) { resolutionLabel(resIds[it]) } + sizeChip + lapseLabel, null)
+            chips.setDescriptions((Array(resIds.size) { "Resolution " + resolutionLabel(resIds[it]) } +
+                    sizeChip.map { "The clip takes $line" } + lapseLabel.map { "Timelapse: ${lapseSpoken(nowLapse)}. Tap for the next" }))
             val now = a.preview.videoQualityHander?.getCurrentVideoQuality() ?: Prefs.str(Prefs.QUALITY)
             chips.setOnlyOn(resIds.indexOf(now))
             for (i in resIds.indices) chips.setChipEnabled(i, !rec)
-            if (line != null) chips.setChipEnabled(resIds.size, false)
+            if (sizeChip.isNotEmpty()) chips.setChipEnabled(resIds.size, false)
+            if (lapse.isNotEmpty()) {
+                lapseChip = resIds.size + sizeChip.size
+                chips.setOn(lapseChip, nowLapse > 0)
+                chips.setChipEnabled(lapseChip, !rec)
+            }
+            chips.visibility = View.VISIBLE
+        } else if (lapse.isNotEmpty()) {
+            chips.setChips(arrayOf(lapseLabel(nowLapse)), null)
+            lapseChip = 0
+            chips.setOn(0, nowLapse > 0)
+            chips.setChipEnabled(0, !rec)
             chips.visibility = View.VISIBLE
         }
-        // timelapse: a frame every so many seconds, played at the frame rate (not with slow motion)
-        if (!a.preview.isVideoHighSpeed) {
-            val lapse = TakeKind.LAPSE_S
-            sub.setChips(lapse.map { if (it == 0.0) "Lapse off" else if (it < 1) "${it}s" else "${it.toInt()}s" }.toTypedArray(), null)
-            sub.setDescriptions(lapse.map { if (it == 0.0) "Timelapse off" else "Timelapse, a frame every ${if (it < 1) it.toString() else it.toInt().toString()} seconds" }.toTypedArray())
-            val nowLapse = Prefs.str(Prefs.LAPSE_S).toDoubleOrNull() ?: 0.0
-            lapse.forEachIndexed { i, v -> sub.setOn(i, kotlin.math.abs(v - nowLapse) < 0.01); sub.setChipEnabled(i, !rec) }
-            sub.visibility = View.VISIBLE
-        }
     }
+
+    /** The frame-rate popover's timelapse chip (-1: none), which steps through TakeKind.LAPSE_S (1.4.1, #539). */
+    private var lapseChip = -1
+
+    private fun lapseLabel(v: Double) = if (v <= 0.0) "Lapse off" else "Lapse " + (if (v < 1) "${v}s" else "${v.toInt()}s")
+
+    private fun lapseSpoken(v: Double) = if (v <= 0.0) "off" else "a frame every ${if (v < 1) v.toString() else v.toInt().toString()} seconds"
 
     /** The resolutions offered in the frame-rate panel (engine quality ids). */
     private var resIds: List<String> = emptyList()
@@ -663,6 +697,11 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         // Off / On, plus Android's preview stabilisation and the lens's optical stabilisation
         // where this lens lists them
         stabChips = listOfNotNull("off", "on", if (2 in caps.videoStabModes) "preview" else null, if (1 in caps.oisModes) "ois" else null)
+        // a dim On says why (1.4.1, #544), once when the popover opens
+        if (!can && !stabWhySaid) {
+            stabWhySaid = true
+            a.showToast(STAB_NONE)
+        }
         chips.setChips(stabChips.map {
             when (it) {
                 "off" -> "Off"
@@ -787,7 +826,15 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         }
         when (mode) {
             Mode.LENS -> a.selectLens(lensChips[i])
-            Mode.FPS -> resIds.getOrNull(i)?.let { id ->
+            Mode.FPS -> if (i == lapseChip) {
+                // the timelapse chip steps to the next choice (1.4.1, #539)
+                if (!a.isRecording) {
+                    val v = PhotoRules.nextLapse(Prefs.str(Prefs.LAPSE_S).toDoubleOrNull() ?: 0.0, TakeKind.LAPSE_S.toList())
+                    Prefs.put(Prefs.LAPSE_S, if (v == 0.0) "0" else v.toString())
+                    a.prepareRecorder()
+                    a.showToast(if (v > 0) "Timelapse: a frame every ${if (v < 1) v.toString() else v.toInt().toString()} s, no sound" else "Timelapse off")
+                }
+            } else resIds.getOrNull(i)?.let { id ->
                 if (a.isRecording || id == Prefs.str(Prefs.QUALITY)) return@let
                 Prefs.put(Prefs.QUALITY, id)
                 a.preview.reopenCamera()   // the stream follows the new size; the next clip is prepared then
@@ -1222,6 +1269,12 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
     }
 
     companion object {
+        /** What the stabiliser popover says when the lens can't stabilise video (1.4.1, #544). */
+        const val STAB_NONE = "This lens has no video stabilisation: On is off"
+
+        /** The popover's backing: nearly opaque (1.4.1, #539). */
+        const val POPOVER_ALPHA = 0xF2 shl 24
+
         const val LUT_PAGE = 4
         const val LUT_PREV = "<prev>"
         const val LUT_NEXT = "<next>"

@@ -939,7 +939,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             cornerRadius = Theme.dp(11f)
         }
         battery.setPadding(Theme.dpi(9f), Theme.dpi(2f), Theme.dpi(9f), Theme.dpi(2f))
-        battery.isSingleLine = true
+        // the clock over the battery when there is no room for one line (1.4.1, #538: one line in a fixed box lost the
+        // battery); the clock itself never breaks (LayoutRules.statusLine)
+        battery.isSingleLine = false
+        battery.maxLines = 2
+        battery.ellipsize = android.text.TextUtils.TruncateAt.END
         root.addView(battery)
         resBadge = label(11f).apply { gravity = android.view.Gravity.CENTER }
         resBadge.setBackgroundColor(0xCC000000.toInt())
@@ -1047,7 +1051,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         timecode.setTextScale(if (l) 0.82f else 1f)
         tabs.setVertical(l)
         resBadge.visibility = if (l) View.VISIBLE else View.GONE
-        panel.setLandscape(l)
+        applyPanelForm()   // the popover's form before the layout (1.4.1, #543)
         refreshTools()
         refreshReadouts()
     }
@@ -1281,6 +1285,17 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** The camera screen is laid out sideways: as the person holds the phone (1.2.2), the screen's
      *  own shape or, with the controls turned a quarter from it, the other one. */
     private val layLand: Boolean get() = ControlRules.personLandscape(landscape, Math.round(glyphTarget))
+
+    /** Whether the last sideways layout had the left column (else the strips), and whether a layout pass is running now
+     *  (1.4.1, #543). */
+    private var lastLandSide = true
+    internal var layingOut = false
+
+    /** The open popover's form, a column or a strip, set before the layout (1.4.1, #543: 1.4.0 set it inside the layout
+     *  pass, which could ask for another layout from inside one). */
+    internal fun applyPanelForm() {
+        if (::panel.isInitialized) panel.setLandscape(LayoutRules.popoverColumn(layLand, lastLandSide, panel.openCell() >= 0))
+    }
 
     /** The controls are turned from the screen now (1.4.0, #537): they lie over the picture's edges, on translucent backings. */
     private fun turnedNow(): Boolean = Math.round(glyphTarget) != 0
@@ -1982,13 +1997,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         val wbAuto = Prefs.bool(Prefs.WB_AUTO)
         val wbLock = Prefs.bool(Prefs.WB_LOCK)
         // on A, what the camera's auto white balance is using, smoothed (1.4.0, #526: the engine's conversion read every
-        // camera's gains as 15000 K, and the tint showed the manual setting)
-        val k = if (wbAuto) liveWbK() else Prefs.integer(Prefs.WB_K)
-        cells[C_WB].value = if (k > 0) "${k}K" else "AWB"
+        // camera's gains as 15000 K, and the tint showed the manual setting), a dash until its gains come (1.4.1, #541:
+        // the manual value showed under the A badge)
+        val (wbText, tintText) = WbEstimate.readout(wbAuto, wbSmooth, Prefs.integer(Prefs.WB_K), Prefs.integer(Prefs.TINT))
+        cells[C_WB].value = wbText
         cells[C_WB].auto = wbAuto
         cells[C_WB].locked = wbLock
-        val tint = if (wbAuto && wbSmooth.shownK > 0) wbSmooth.shownTint else Prefs.integer(Prefs.TINT)
-        cells[C_TINT].value = (if (tint > 0) "+" else "") + tint
+        cells[C_TINT].value = tintText
         cells[C_TINT].auto = wbAuto
         cells[C_TINT].locked = wbLock
 
@@ -2232,6 +2247,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         val lock = Prefs.integer(Prefs.REC_LOCK)
         overlay.recLockUp = if (lock in 0..3) GlyphTurn.target(ClipShape.deviceDegFor(lock), 90 * (display?.rotation ?: 0)) else null
         overlay.recLockTitle = ClipShape.lockShort(lock)
+        // debug (1.4.1, #542): where the arrow points, for the emulator's check against the clip
+        if (BuildConfig.DEBUG && lock in 0..3)
+            Log.i(TAG, "lock mark (#542): lock $lock, the clip's up ${overlay.recLockUp?.toInt()} degrees clockwise on the screen (display ${90 * (display?.rotation ?: 0)})")
     }
 
     /** Debug test hook (test_orientation): the phone taken to be held this way (90: sideways), so a
@@ -3073,6 +3091,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         if (now - lastLive < 200) return
         lastLive = now
         val cc = cameraControllerOrNull() ?: return
+        // a new lens, or auto white balance turned on again, starts the estimate afresh (1.4.1, #540)
+        wbSmooth.track(currentLens?.let { "${it.cameraIndex}/${it.physicalId ?: ""}" }, Prefs.bool(Prefs.WB_AUTO))
         if (Prefs.bool(Prefs.WB_AUTO)) {
             val caps = currentLens?.caps
             val gains = (cc as? CameraController2)?.reelmarkWhiteBalanceGains()
@@ -4226,11 +4246,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             place(rotateBtn, right - 16 * d - 2 * bs, by - bs / 2, right - 16 * d - bs, by + bs / 2, m)
             val chipW = minOf(116 * d, (right - left) * 0.28f)
             place(storage, left + 8 * d, by - 13 * d, left + 8 * d + chipW, by + 13 * d, m)
-            var tl = left + 16 * d + chipW
-            if (battery.visibility == View.VISIBLE) {
-                place(battery, tl, by - 11 * d, tl + 64 * d, by + 11 * d, m)
-                tl += 70 * d
-            } else place(battery, 0f, 0f, 0f, 0f, m)
+            val tl = left + 16 * d + chipW
+            // the clock and battery pill over the picture's top edge, sized to its words (1.4.1, #538: in the top bar it had
+            // a fixed 64 dp box and lost the battery); in fill under the readouts
+            placePill((p[0] + p[2]) / 2, maxOf(p[1], u.read[3]) + 6 * d, p[2] - p[0] - 24 * d, m)
             place(timecode, tl, u.top[1] + 4 * d, right - 24 * d - 2 * bs, u.top[3] - 4 * d, m)
             place(resBadge, 0f, 0f, 0f, 0f, m)
             place(readouts, left + 4 * d, u.read[1], right - 4 * d, u.read[3], m)
@@ -4255,6 +4274,37 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }
 
         private fun layoutChildren(sw: Int, sh: Int, m: Boolean) {
+            layingOut = true
+            try {
+                layoutAll(sw, sh, m)
+            } finally {
+                layingOut = false
+            }
+        }
+
+        /** Where the clock and battery pill is in the person's frame (null: not shown), for the popovers to keep clear of. */
+        private var pillRect: FloatArray? = null
+
+        /** The clock and battery pill centred on [cx] from [top], sized to its words within [room] (1.4.1, #538): on one line
+         *  when it fits, else the battery under the clock (LayoutRules.pillFit). */
+        private fun placePill(cx: Float, top: Float, room: Float, m: Boolean) {
+            if (battery.visibility != View.VISIBLE || room <= 0f) {
+                pillRect = null
+                place(battery, 0f, 0f, 0f, 0f, m)
+                return
+            }
+            val t = battery.text.toString()
+            val parts = t.split("  ", limit = 2)
+            val p = battery.paint
+            val pad = (battery.paddingLeft + battery.paddingRight).toFloat() + 2f
+            val (w, lines) = LayoutRules.pillFit(p.measureText(t), p.measureText(parts[0]), p.measureText(parts.getOrElse(1) { "" }), pad, room)
+            val h = battery.lineHeight * lines + battery.paddingTop + battery.paddingBottom.toFloat()
+            val r = floatArrayOf(cx - w / 2, top, cx + w / 2, top + h)
+            pillRect = r
+            place(battery, r[0], r[1], r[2], r[3], m)
+        }
+
+        private fun layoutAll(sw: Int, sh: Int, m: Boolean) {
             // the person's frame (1.2.2): with the controls turned a quarter the screen is laid out for
             // the other shape, and each view turned onto the screen as it is placed (put)
             turnNow = Math.round(glyphTarget)
@@ -4279,7 +4329,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             val bottom = h - ins[3]
             if (!layLand) {
                 readouts.setColumns(0)
-                val tabH = 64 * d
+                val tabH = LayoutRules.UP_TABS_DP * d
                 // above the navigation bar, now that it stays shown (0.5.1): the gesture handle
                 // would otherwise lie over the tabs' labels
                 place(tabs, 0f, bottom - tabH, w, bottom, m)
@@ -4289,14 +4339,15 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 for (v in screens())
                     place(v, 0f, top, w, contentBottom, m)
 
+                // the rows' sizes from LayoutRules, which also keeps the picture there while the controls turn (1.4.1, #545)
                 var y = top
-                val tcH = 60 * d
+                val tcH = LayoutRules.UP_TC_DP * d
                 y += tcH
-                val statusH = 84 * d
-                val readH = 58 * d
-                val toolH = 52 * d
-                val panelH = 124 * d
-                val storH = 58 * d
+                val statusH = LayoutRules.UP_STATUS_DP * d
+                val readH = LayoutRules.UP_READ_ROW_DP * d
+                val toolH = LayoutRules.UP_TOOL_ROW_DP * d
+                val panelH = LayoutRules.UP_PANEL_ROOM_DP * d
+                val storH = LayoutRules.UP_STORAGE_DP * d
                 val avail = contentBottom - y - (statusH + readH + toolH + panelH + 12 * d)
                 if (frameVertical()) {
                     layoutUprightVertical(left, top, right, contentBottom, d, m)
@@ -4314,7 +4365,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 // was an accessibility change (#275)
                 place(timecode, left + 104 * d, top, right - 104 * d, top + tcH, m)
                 // the clock and battery pill under the timecode, centred, clear of its digits (1.4.0, #527)
-                placeWrap(battery, (left + right) / 2, top + tcH + 2 * d, m)
+                placePill((left + right) / 2, top + tcH + 2 * d, right - left - 32 * d, m)
                 // the preview layout (#300, #387): full screen fills the whole area behind the controls
                 // with what lies outside the frame dimmed; the other two keep the picture in its own
                 // row, nothing over it
@@ -4324,9 +4375,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 // instead of one blank band under the tools (#412)
                 // the rows stay where they are whether a panel is open or not (#432); the spare height
                 // in at most 48 dp gaps, the rest centring the block on a tall screen (#425)
-                val controlsH = statusH + readH + toolH
-                val rows = ControlRules.uprightRows(y, contentBottom, (right - left) / frameRatio(), controlsH, storH + 12 * d,
-                        panelH, panel.isOpen, 48 * d, 120 * d, d)
+                val rows = LayoutRules.uprightLandscapeRows(top, contentBottom, left, right, frameRatio(), panel.isOpen, d)
                 val pvH = rows[1]
                 run {
                     y = rows[0]
@@ -4410,9 +4459,15 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 place(readoutsRight, 0f, 0f, 0f, 0f, m)
                 val toolR = floatArrayOf(col[0], top + 8 * d, col[2], bottom - 8 * d)
                 val safe = floatArrayOf(left, top, right, bottom)
+                if (land.side != lastLandSide) {
+                    lastLandSide = land.side
+                    ui.post { applyPanelForm() }   // after this pass, never inside it (1.4.1, #543)
+                }
+                // the clock and battery: a slim pill at the top centre of the picture (1.4.0, #527), placed first so the
+                // popovers keep clear of it (1.4.1, #539); under the top strip in fill
+                placePill((land.pic[0] + land.pic[2]) / 2, (if (land.side) land.pic[1] else maxOf(land.pic[1], land.info[3])) + 6 * d,
+                        land.pic[2] - land.pic[0] - 24 * d, m)
                 if (land.side) layoutLandSide(land, backC, d, m, toolR, safe) else layoutLandStrips(land, backC, d, m, toolR, safe)
-                // the clock and battery: a slim pill at the top centre of the picture (1.4.0, #527)
-                placeWrap(battery, (land.pic[0] + land.pic[2]) / 2, land.pic[1] + 6 * d, m)
             }
             // only the controls turn (1.4.0, #537): with them turned, the picture keeps the box the screen's own layout
             // gives a picture of its shape on the screen, so it neither shrinks nor moves through the turn
@@ -4466,9 +4521,15 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 place(panel.view(), 0f, 0f, 0f, 0f, m)
                 return
             }
-            panel.setLandscape(column)
-            val size = panel.popoverSize(column, if (column) safe[3] - safe[1] else safe[2] - safe[0])
-            val r = LayoutRules.popover(opener ?: fallback, size[0], size[1], safe, side, 6 * d)
+            // the form was set before this pass (1.4.1, #543); one that doesn't match is set after it
+            if (panel.isColumn != column) {
+                Log.w(TAG, "popover (#543): the panel's form is set after this layout (wanted ${if (column) "a column" else "a strip"})")
+                ui.post { applyPanelForm() }
+            }
+            val size = panel.popoverSize(panel.isColumn, if (panel.isColumn) safe[3] - safe[1] else safe[2] - safe[0])
+            val r0 = LayoutRules.popover(opener ?: fallback, size[0], size[1], safe, side, 6 * d)
+            // clear of the clock and battery pill (1.4.1, #539); where it can't be, the pill steps aside meanwhile
+            val r = LayoutRules.clearOf(r0, pillRect, safe, 6 * d) ?: r0.also { place(battery, 0f, 0f, 0f, 0f, m) }
             if (BuildConfig.DEBUG && !m && r.contentEquals(lastPopover).not()) {
                 lastPopover = r
                 Log.i(TAG, String.format(Locale.US, "popover (#535): %.0f x %.0f at %.0f,%.0f, %s of %s", r[2] - r[0], r[3] - r[1], r[0], r[1],

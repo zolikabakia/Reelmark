@@ -49,17 +49,83 @@ object LayoutRules {
         }
         val contentBottom = bottom - UP_TABS_DP * d
         if (upright) return ControlRules.uprightLayout(layout, left, top, right, contentBottom, 1f / ratio, false, d).pic
-        // upright with a landscape picture: as the camera screen's own rows place it
-        val y = top + 60 * d
-        val rows = ControlRules.uprightRows(y, contentBottom, (right - left) / ratio, (84f + 58f + 52f) * d, (58f + 12f) * d,
-                124 * d, false, 48 * d, 120 * d, d)
+        return uprightLandscapePicture(layout, left, top, right, contentBottom, ratio, d)
+    }
+
+    // ---- upright with a landscape picture: one source for the camera screen and screenPicture (1.4.1, #545) ----
+
+    /** The upright camera screen's tab bar, dp. */
+    const val UP_TABS_DP = 64f
+    /** Its timecode row, the record row (histogram, record, meters), the readouts, the tools, the room kept for an open
+     *  panel and the storage card, dp. */
+    const val UP_TC_DP = 60f
+    const val UP_STATUS_DP = 84f
+    const val UP_READ_ROW_DP = 58f
+    const val UP_TOOL_ROW_DP = 52f
+    const val UP_PANEL_ROOM_DP = 124f
+    const val UP_STORAGE_DP = 58f
+
+    /** The rows of the upright screen with a landscape picture under the timecode row from [top] down to [contentBottom]
+     *  (above the tabs), [left]..[right] wide, for a picture [ratio] long over short: picture top, its height, the
+     *  controls' top, the storage card's top, the panel's top (ControlRules.uprightRows). The camera screen lays itself
+     *  out from these, and screenPicture keeps the picture there while the controls turn. */
+    fun uprightLandscapeRows(top: Float, contentBottom: Float, left: Float, right: Float, ratio: Float, panelOpen: Boolean, d: Float): FloatArray =
+            ControlRules.uprightRows(top + UP_TC_DP * d, contentBottom, (right - left) / ratio,
+                    (UP_STATUS_DP + UP_READ_ROW_DP + UP_TOOL_ROW_DP) * d, (UP_STORAGE_DP + 12f) * d, UP_PANEL_ROOM_DP * d, panelOpen,
+                    48 * d, 120 * d, d)
+
+    /** The picture's box upright with a landscape picture, from [uprightLandscapeRows]. */
+    fun uprightLandscapePicture(layout: ControlRules.PreviewLayout, left: Float, top: Float, right: Float, contentBottom: Float,
+                                ratio: Float, d: Float): FloatArray {
+        val rows = uprightLandscapeRows(top, contentBottom, left, right, ratio, false, d)
         val fill = layout == ControlRules.PreviewLayout.FILL
         return ControlRules.previewBox(layout, left, if (fill) top else rows[0], right, if (fill) contentBottom else rows[0] + rows[1],
                 ratio, rows[0], rows[0] + rows[1], topAligned = true)
     }
 
-    /** The upright camera screen's tab bar, dp. */
-    const val UP_TABS_DP = 64f
+    // ---- the clock and battery pill (1.4.1, #538) ----
+
+    /** The pill's width and lines for its text ([oneLine] wide on one line, the clock [clockW] and the battery [battW]
+     *  wide when stacked) with [pad] of padding in [room] (1.4.1, #538: upright it sat in a fixed 64 dp box on one line
+     *  and lost the battery): one line when it fits, else the battery under the clock, else stacked in all the room
+     *  there is (the words then made smaller to fit, never cut silently). Returns width, lines. */
+    fun pillFit(oneLine: Float, clockW: Float, battW: Float, pad: Float, room: Float): Pair<Float, Int> {
+        if (oneLine + pad <= room) return (oneLine + pad) to 1
+        val stacked = maxOf(clockW, battW) + pad
+        return minOf(stacked, room) to 2
+    }
+
+    // ---- popovers (1.4.1, #539, #543) ----
+
+    /** [r] moved clear of [obstacle] (left, top, right, bottom; null: none) inside [safe], [gap] from it (1.4.1, #539: the
+     *  clock pill lay over the frame-rate popover's corner): below it or above it, whichever moves it less and fits;
+     *  null when they overlap and neither fits (the obstacle then steps aside). */
+    fun clearOf(r: FloatArray, obstacle: FloatArray?, safe: FloatArray, gap: Float): FloatArray? {
+        val o = obstacle ?: return r
+        val overlap = r[0] < o[2] && r[2] > o[0] && r[1] < o[3] && r[3] > o[1]
+        if (!overlap) return r
+        val h = r[3] - r[1]
+        val below = o[3] + gap
+        val above = o[1] - gap - h
+        val canBelow = below + h <= safe[3]
+        val canAbove = above >= safe[1]
+        val t = when {
+            canBelow && canAbove -> if (below - r[1] <= r[1] - above) below else above
+            canBelow -> below
+            canAbove -> above
+            else -> return null
+        }
+        return floatArrayOf(r[0], t, r[2], t + h)
+    }
+
+    /** Whether the open popover is a column (1.4.1, #543: worked out before the layout, not inside it): sideways in the
+     *  left column's layout always ([side]), in the strips' layout when a tool opened it (beside the tools' rail); upright
+     *  a strip. */
+    fun popoverColumn(personLandscape: Boolean, side: Boolean, fromCell: Boolean): Boolean = personLandscape && (side || !fromCell)
+
+    /** A column popover's ruler length (dp) for [values] steps (1.4.1, #539): 40 dp a step, at least 160 and at most
+     *  [RULER_LEN_DP], so a ruler of a few frame rates is short. */
+    fun rulerLength(values: Int): Float = (values * 40f).coerceIn(160f, RULER_LEN_DP)
 
     /** Where a popover [w] x [h] goes (1.4.0, #535): beside the control that opened it ([anchor]: left, top, right,
      *  bottom), on its [side] (RIGHT of it, LEFT of it, ABOVE it, BELOW it), [gap] from it, centred on it along that
@@ -91,11 +157,11 @@ object LayoutRules {
      *  there is one, then a column of chips [chipColDp] wide for each row of chips, the AUTO and lock keys on top);
      *  upright a strip (the ruler [rulerDp] tall across at least [rulerLenDp], each row of chips [chipRowDp] tall and as
      *  wide as its [chips], the keys at the right). Returns width, height. */
-    fun popoverSize(column: Boolean, hasRuler: Boolean, rows: Int, chips: Int, keys: Boolean, avail: Float): FloatArray {
+    fun popoverSize(column: Boolean, hasRuler: Boolean, rows: Int, chips: Int, keys: Boolean, avail: Float, rulerValues: Int = 100): FloatArray {
         val pad = 8f
         return if (column) {
             val w = (if (hasRuler) RULER_DP else 0f) + rows * CHIP_COL_DP + 2 * pad
-            val h = (if (keys) KEYS_DP else 0f) + maxOf(if (hasRuler) RULER_LEN_DP else 0f, chips * CHIP_ROW_DP) + 2 * pad
+            val h = (if (keys) KEYS_DP else 0f) + maxOf(if (hasRuler) rulerLength(rulerValues) else 0f, chips * CHIP_ROW_DP) + 2 * pad
             floatArrayOf(maxOf(w, if (keys) KEYS_W_DP else 0f), minOf(h, avail))
         } else {
             val w = maxOf(if (hasRuler) RULER_LEN_DP else 0f, chips * CHIP_W_DP) + (if (keys) KEYS_W_DP else 0f) + 2 * pad
@@ -107,7 +173,7 @@ object LayoutRules {
     const val RULER_DP = 66f
     const val RULER_LEN_DP = 300f
     const val CHIP_COL_DP = 84f
-    const val CHIP_ROW_DP = 44f
+    const val CHIP_ROW_DP = 40f   // 44 in 1.4.0; 40 keeps the frame-rate popover compact (1.4.1, #539)
     const val CHIP_W_DP = 78f
     const val KEYS_DP = 44f
     const val KEYS_W_DP = 62f
@@ -115,7 +181,7 @@ object LayoutRules {
     /** The clock and battery pill (1.4.0, #527): "15:21  82%", with a bolt while charging; the battery left out when it
      *  can't be read. */
     fun statusLine(clock: String, pct: Int, charging: Boolean): String =
-            clock + (if (pct >= 0) "  $pct%" else "") + (if (charging) " \u26A1\uFE0E" else "")
+            clock.replace(' ', '\u00A0') + (if (pct >= 0) "  $pct%" else "") + (if (charging) "\u00A0\u26A1\uFE0E" else "")
 
     // ---- the level line (1.4.0, #532) ----
 

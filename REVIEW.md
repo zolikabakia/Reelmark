@@ -118,3 +118,5 @@ Validation of 1.2.0 (2026-12-24): #473, #474 (completing #469, #465) verified; t
 Validation of 1.2.1 (2026-12-24): #481-#485 verified, completing the landscape redesign #479 and the level #480; #486, #487 (Low, toasts) filed for cycle 20.
 
 Requests and heavy test (2026-12-24 evening): #494-#500 filed (custom aspect ratios, slow photos, hold-to-burst, monitoring panel menus, zoom not working (High), the take meter still ~0.5 s late (High), AE-lock badge and histogram not turning). Validation of 1.2.2: 11 verified; #487 in part (#501); #502-#504 new.
+
+Validation of 1.3.0/1.3.1 (2026-12-25): 9 verified; zoom #498 in part (#505 volume key, #506 HDR); #507-#512 new (tap focus when zoomed, slow motion framing, held burst last picture, WebM stop drops sound, two small ones).

@@ -109,7 +109,7 @@ class Release133Test {
     fun aQueuedSaveKeepsThePressTimeZoom() {
         try {
             DigitalZoom.set(2f)
-            val shape = PhotoRules.PressShape.now(PhotoRules.Aspect.A4_3)
+            val shape = PhotoRules.PressShape.now(PhotoRules.Aspect.A4_3, PhotoRules.Format.JPEG, PhotoRules.Drive.SINGLE)
             // the save runs later on the photo thread
             val queued = { PhotoSaver.zoomFor(PhotoSaver.Kind.FUSED, shape.zoom) }
             DigitalZoom.set(1f)

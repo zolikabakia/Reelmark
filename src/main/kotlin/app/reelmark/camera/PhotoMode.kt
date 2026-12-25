@@ -234,19 +234,20 @@ internal class PhotoMode(private val a: CineActivity) {
             formatNote = eff.note
             eff.note?.let { a.showToast(it); Log.i(TAG, "photo: $it") }
         }
-        // the zoom and aspect of this press, for its saves (1.3.3, #515: they were read when each save ran)
-        val sh = PhotoRules.PressShape.now(aspect())
-        pressShape = sh
-        Log.i(TAG, "photo: ${drive().title}, ${eff.format.title}" + (if (eff.format != chosenFormat()) " (${chosenFormat().title} chosen)" else "") +
+        // the zoom and aspect of this press, for its saves (1.3.3, #515: they were read when each save ran), and its
+        // format and drive (1.3.4, #520: read when its pictures came)
+        val sh = PhotoRules.PressShape.now(aspect(), eff.format, drive())
+        presses.press(sh)
+        Log.i(TAG, "photo: ${sh.drive.title}, ${eff.format.title}" + (if (eff.format != chosenFormat()) " (${chosenFormat().title} chosen)" else "") +
                 ", ${sh.aspect.title}" + (if (sh.zoom > 1.001f) String.format(java.util.Locale.US, ", zoom %.1fx", sh.zoom) else ""))
         a.preview.takePicturePressed(false, false)
     }
 
-    /** The last press's zoom and aspect (1.3.3, #515). */
-    @Volatile private var pressShape: PhotoRules.PressShape? = null
+    /** The press whose pictures are coming: its zoom, aspect, format and drive (1.3.3, #515; 1.3.4, #520). */
+    private val presses = PhotoRules.PressMemory()
 
     /** The shape of the press whose pictures are coming: taken at the press (now only for a picture with no press). */
-    private fun shapeNow(): PhotoRules.PressShape = pressShape ?: PhotoRules.PressShape.now(aspect())
+    private fun shapeNow(): PhotoRules.PressShape = presses.current { PhotoRules.PressShape.now(aspect(), format(), drive()) }
 
     private val nextInterval = Runnable {
         if (state == State.INTERVAL) takeOne()
@@ -269,21 +270,21 @@ internal class PhotoMode(private val a: CineActivity) {
     /** One JPEG from the camera. */
     fun onJpeg(data: ByteArray) {
         gotPicture()
-        val f = if (hold.burstPicture) holdFormat() else format()
+        val sh = shapeNow()
+        val f = PhotoRules.jpegFormat(sh, hold.burstPicture, holdFmt)
         if (!f.processed) return   // RAW only: the engine's JPEG is not kept
         val n = nameNow()
-        val sh = shapeNow()
         save("${f.title}") { PhotoSaver.saveProcessed(a, data, n, f, sh.aspect, quality(), sh.zoom) }
     }
 
     /** A burst or bracket of JPEGs. */
     fun onBurst(images: List<ByteArray>) {
         gotPicture()
-        val f = format()
-        val n = nameNow()
         val sh = shapeNow()
+        val f = sh.format
+        val n = nameNow()
         val asp = sh.aspect
-        if (drive() == PhotoRules.Drive.HDR) {
+        if (sh.drive == PhotoRules.Drive.HDR) {
             val keep = Prefs.bool(Prefs.HDR_KEEP)
             save("HDR") {
                 if (keep) images.forEachIndexed { i, j -> PhotoSaver.saveProcessed(a, j, "${n}_EV${i + 1}", PhotoRules.Format.JPEG, asp, quality(), sh.zoom) }
@@ -295,7 +296,7 @@ internal class PhotoMode(private val a: CineActivity) {
         }
         if (!f.processed) return
         images.forEachIndexed { i, j ->
-            save("${f.title} ${i + 1}/${images.size}") { PhotoSaver.saveProcessed(a, j, frameName(n, i + 1), f, asp, quality(), sh.zoom) }
+            save("${f.title} ${i + 1}/${images.size}") { PhotoSaver.saveProcessed(a, j, frameName(n, i + 1, sh.drive), f, asp, quality(), sh.zoom) }
         }
     }
 
@@ -335,8 +336,9 @@ internal class PhotoMode(private val a: CineActivity) {
     /** A burst or bracket of RAW frames. */
     fun onRawBurst(raws: List<RawImage>) {
         val n = nameNow()
-        val asp = shapeNow().aspect
-        if (drive() == PhotoRules.Drive.HDR && format().processed) {
+        val sh = shapeNow()
+        val asp = sh.aspect
+        if (sh.drive == PhotoRules.Drive.HDR && sh.format.processed) {
             raws.forEach { it.close() }   // the HDR is made from the JPEGs; no RAW is kept
             return
         }
@@ -345,7 +347,7 @@ internal class PhotoMode(private val a: CineActivity) {
         val frames = RawRules.copyEach(raws, { PhotoSaver.RawFrame.of(it) }, { it.close() }, ::copyFailed)
         rawHeld.addAndGet(frames.size)
         frames.forEachIndexed { i, f ->
-            save("DNG ${i + 1}/${frames.size}") { try { PhotoSaver.saveDng(a, f, frameName(n, i + 1), asp) } finally { rawHeld.decrementAndGet() } }
+            save("DNG ${i + 1}/${frames.size}") { try { PhotoSaver.saveDng(a, f, frameName(n, i + 1, sh.drive), asp) } finally { rawHeld.decrementAndGet() } }
         }
     }
 
@@ -366,11 +368,12 @@ internal class PhotoMode(private val a: CineActivity) {
             noteReady()
         }
         hold.pictureDone()   // a released burst's last picture is in (#509)
+        presses.done()   // the press's pictures are all in (1.3.4, #520)
         a.refreshShutter()
     }
 
     /** A drive's picture [i] of the press named [n]: a burst's as one tile in Media (#496), a bracket's as before. */
-    private fun frameName(n: String, i: Int): String = if (drive() == PhotoRules.Drive.BURST) PhotoRules.burstName(n, i) else "${n}_$i"
+    private fun frameName(n: String, i: Int, drive: PhotoRules.Drive): String = if (drive == PhotoRules.Drive.BURST) PhotoRules.burstName(n, i) else "${n}_$i"
 
     // ---- holding the shutter (1.3.1, #496) ----
 
@@ -382,6 +385,9 @@ internal class PhotoMode(private val a: CineActivity) {
     private var holdBase = ""
     private var holdStartMs = 0L
     private var holdLastMs = 0L
+
+    /** The held burst's format, taken when it began (1.3.4, #520). */
+    @Volatile private var holdFmt = PhotoRules.Format.JPEG
 
     /** Debug (1.3.1, #496): the photo test holds the shutter this long (0: a press). */
     var testHoldBurstMs = 0L
@@ -406,12 +412,13 @@ internal class PhotoMode(private val a: CineActivity) {
         }
         if (drive() != PhotoRules.Drive.SINGLE || holdActive) return   // the other drives take their own pictures
         holdBase = name.ifEmpty { CineAppInterface.clipName() }
+        holdFmt = holdFormat()   // chosen when the hold begins, as a press's format is (1.3.4, #520)
         hold.start()
         holdTaken = 1   // the press's own picture is the burst's first
         holdStartMs = pressUptime
         holdLastMs = pressUptime
         Log.i(TAG, "burst held: up to ${Prefs.integer(Prefs.HOLD_MAX)} pictures at up to ${Prefs.integer(Prefs.HOLD_RATE)} a second, " +
-                "${holdFormat().title} (#496)")
+                "${holdFmt.title} (#496)")
         a.refreshShutter()
         a.ui.post(holdTick)
     }
@@ -465,6 +472,7 @@ internal class PhotoMode(private val a: CineActivity) {
      *  saved. Without it the shutter stayed dead until the app was killed. */
     fun onCameraClosed() = a.ui.post {
         endHold("the camera closed")
+        presses.done()   // no picture of the press comes now (1.3.4, #520)
         val before = state
         val pl = a.pipelineOrNull()
         val plan = closePlan(before, if (pl != null) pl.stackFrames else 0, Prefs.bool(Prefs.AE_LOCK), aeLockBefore, intervalTaken)
@@ -498,13 +506,14 @@ internal class PhotoMode(private val a: CineActivity) {
         a.showToast("The picture wasn't taken")
         if (state == State.CAPTURING || state == State.INTERVAL) state = State.IDLE
         endHold("a picture failed")
-        a.refreshShutter()
+        presses.done()   // (1.3.4, #520)
     }
 
-    /** A held burst ends on an error or the camera closing (1.3.3, #514): the next press is an ordinary one. */
+    /** A held burst ends on an error or the camera closing (1.3.3, #514): the next press is an ordinary one, and the
+     *  shutter is redrawn on every path (1.3.4, #519). */
     private fun endHold(why: String) {
-        a.ui.removeCallbacks(holdTick)
-        if (hold.clear()) Log.i(TAG, "burst held: ended after $holdTaken pictures: $why (#514)")
+        if (PhotoRules.endHold(hold, { a.ui.removeCallbacks(holdTick) }, { a.refreshShutter() }))
+            Log.i(TAG, "burst held: ended after $holdTaken pictures: $why (#514)")
     }
 
     private fun nameNow() = name.ifEmpty { CineAppInterface.clipName() }

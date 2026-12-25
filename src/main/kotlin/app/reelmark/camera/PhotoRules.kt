@@ -167,11 +167,43 @@ object PhotoRules {
 
     /** A press's shape (1.3.3, #515): Reelmark's zoom and the aspect as they were at the press, kept for its saves,
      *  which run later on the photo thread (an HDR fusion takes seconds) and so read neither then. Unit-tested. */
-    data class PressShape(val zoom: Float, val aspect: Aspect) {
+    data class PressShape(val zoom: Float, val aspect: Aspect, val format: Format, val drive: Drive) {
         companion object {
-            /** The zoom now and [aspect], taken at once. */
-            fun now(aspect: Aspect): PressShape = PressShape(DigitalZoom.factor, aspect)
+            /** The zoom now, [aspect], and the [format] and [drive] (1.3.4, #520), taken at once. */
+            fun now(aspect: Aspect, format: Format, drive: Drive): PressShape = PressShape(DigitalZoom.factor, aspect, format, drive)
         }
+    }
+
+    /** The press whose pictures are coming (1.3.4, #520): its shape from the press until all its pictures are in (or
+     *  it failed, or the camera closed), then none, so a picture with no press of its own takes what is set when it
+     *  comes, not the last press's. Unit-tested. */
+    class PressMemory {
+        @Volatile private var shape: PressShape? = null
+
+        fun press(s: PressShape) {
+            shape = s
+        }
+
+        /** The press's shape, or [now] when no press is waiting for pictures. */
+        fun current(now: () -> PressShape): PressShape = shape ?: now()
+
+        fun done() {
+            shape = null
+        }
+    }
+
+    /** The format a JPEG arriving is saved in (1.3.4, #520): a held burst's own (chosen when the hold began), else its
+     *  press's. Pure; unit-tested. */
+    fun jpegFormat(press: PressShape, burstPicture: Boolean, burstFormat: Format): Format = if (burstPicture) burstFormat else press.format
+
+    /** A held burst ends on an error or the camera closing (1.3.3, #514): its timer stopped, its names cleared and the
+     *  shutter redrawn every time (1.3.4, #519: a close between shots returned before the redraw, so the shutter kept
+     *  showing the burst). Whether a burst was running. Unit-tested. */
+    fun endHold(hold: HoldNames, stopTimer: () -> Unit, refreshShutter: () -> Unit): Boolean {
+        stopTimer()
+        val was = hold.clear()
+        refreshShutter()
+        return was
     }
 
     /** A burst's picture [i] (1-based) of the burst named [base]: one tile in Media (MediaItems.groupBase). Pure. */

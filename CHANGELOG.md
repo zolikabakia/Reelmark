@@ -9,6 +9,20 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.3.4 (2026-12-25)
+
+Fixes from the check of 1.3.3:
+
+- **A VP9 take's sound stays in step even when its encoder lags** (`#517`, which finishes `#513`).
+  Every moment of sound the microphone gave goes in, in its place: when the encoder turns some of it
+  away, or the reader had to drop some, silence takes its place before the sound that follows, so
+  nothing after it comes early.
+- **Stopping waits for the sound still to go in** (`#518`): the stop now waits as long as the sound
+  left needs, up to 30 seconds, instead of a fixed 3 seconds that could cut off its end.
+- **The shutter stops showing a burst** when the camera closes between a held burst's pictures (`#519`).
+- **A photo keeps its format and drive from the press too** (`#520`), not only its zoom and shape,
+  and a picture that doesn't come from a press no longer takes the last press's settings.
+
 ## 1.3.3 (2026-12-25)
 
 Fixes from the check of 1.3.2:
@@ -17,11 +31,15 @@ Fixes from the check of 1.3.2:
   finishes `#510`). The microphone is read on time whatever the encoder does: if it falls more than a
   second behind, the oldest sound waiting is dropped and its time kept as silence, so the sound after
   it stays in step with the picture. At the stop, the reader is stopped first and only then is
-  everything it read put in, so nothing is left out after the end.
+  everything it read put in, so nothing is left out after the end. (Corrected in 1.3.4: in 1.3.3 the
+  silence, or a block the encoder turned away, could still be lost while it lagged, so the sound after
+  it came early, and the stop waited at most 3 seconds for the rest.)
 - **A held burst ends if a picture fails or the camera closes** (`#514`); the next press is an
-  ordinary picture with its own name and format, not the burst's.
+  ordinary picture with its own name and format, not the burst's. (Corrected in 1.3.4: in 1.3.3 the
+  shutter could go on showing the burst if the camera closed between its pictures.)
 - **A photo keeps the zoom and shape it had when you pressed the shutter** (`#515`), even if you
-  change them while a slow save (an HDR picture) is still running.
+  change them while a slow save (an HDR picture) is still running. (Corrected in 1.3.4: in 1.3.3 its
+  format and drive were still read when the picture came.)
 - **A swipe on a zoomed picture is no longer taken for a tap** (`#516`): a tap is told from a swipe on
   the screen, as when unzoomed, and only where the tap ended is moved onto the whole frame for the
   focus.

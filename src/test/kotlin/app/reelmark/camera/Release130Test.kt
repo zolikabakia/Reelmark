@@ -175,8 +175,11 @@ class Release130Test {
 
     @Test
     fun theHistogramIsSlimmerInTheSidewaysColumn() {
+        // 1.4.0 (#531): the person asked for the room back; it grows with the column, at most 110 dp
         val d = 2.625f
         val r = ControlRules.landscapeInfoRows(0f, 1000f * d, d)
-        assertTrue("at most 32 dp (44 before)", (r[5] - r[4]) / d <= 32f)
+        assertTrue("at most its maximum", (r[5] - r[4]) / d <= LayoutRules.LAND_HIST_MAX_DP + 0.01f)
+        val short = ControlRules.landscapeInfoRows(0f, 310f * d, d)
+        assertTrue("its least on a column with no room to spare", (short[5] - short[4]) / d <= 32f)
     }
 }

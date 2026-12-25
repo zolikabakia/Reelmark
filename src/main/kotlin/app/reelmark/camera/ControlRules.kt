@@ -469,18 +469,24 @@ object ControlRules {
      *  (with the battery) and the rotate / hide buttons, each of a fixed height, the height left over
      *  in equal gaps of at most 14 dp (what is still left stays at the bottom). Returns top and bottom
      *  of each row in turn (12 numbers). Pure; unit-tested. */
-    /** The histogram's height in the left column sideways (1.3.0, #500). */
-    const val LAND_HIST_DP = 30f
+    /** The histogram's least height in the left column sideways (1.3.0, #500; it grows with the room, 1.4.0, #531). */
+    const val LAND_HIST_DP = LayoutRules.LAND_HIST_MIN_DP
 
     fun landscapeInfoRows(top: Float, bottom: Float, d: Float): FloatArray {
         // on a short column (split screen) every row shrinks alike, so none runs off the bottom
         // (1.2.1, #484)
-        // the histogram slimmer sideways (1.3.0, #500: 44 dp before)
         val full = floatArrayOf(28f, 152f, LAND_HIST_DP, 38f, 26f, 36f).map { it * d }
-        val k = minOf(1f, maxOf(0f, bottom - top - (full.size - 1) * 2 * d) / full.sum())
-        val heights = full.map { it * k }
+        val n = full.size
+        val k = minOf(1f, maxOf(0f, bottom - top - (n - 1) * 2 * d) / full.sum())
+        val heights = full.map { it * k }.toMutableList()
+        // 1.4.0 (#531): the gaps take up to 6 dp each, then the histogram grows with the height left, up to
+        // LayoutRules.LAND_HIST_MAX_DP, then the gaps share the rest (at most 14 dp). 1.3.0 (#500) kept it 30 dp in a
+        // column with plenty of room, about 50 px on the test phone
+        val spare = bottom - top - heights.sum()
+        val gap0 = (spare / (n - 1)).coerceIn(2 * d, 6 * d)
+        heights[2] += (spare - gap0 * (n - 1)).coerceIn(0f, (LayoutRules.LAND_HIST_MAX_DP - LAND_HIST_DP) * d)
         val used = heights.sum()
-        val gap = ((bottom - top - used) / (heights.size - 1)).coerceIn(2 * d, 14 * d)
+        val gap = ((bottom - top - used) / (n - 1)).coerceIn(2 * d, 14 * d)
         val out = FloatArray(heights.size * 2)
         var y = top
         for ((i, h) in heights.withIndex()) {

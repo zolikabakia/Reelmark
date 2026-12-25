@@ -1,0 +1,66 @@
+# The camera screen's layout (1.4.0)
+
+How Reelmark lays out its camera screen, after the person's verdict on the 1.3.5 phone test ("the UI layout
+is the main issue"). The flow follows what makes modern camera apps easy: thin bars, the picture first,
+few taps and nothing in the way. Reelmark keeps its own look, icons, wording and amber on graphite (or
+another theme from Settings); no other app's look or layout is copied. The rules live in `LayoutRules`
+and `ControlRules` and are unit-tested (`Release140Test`).
+
+![Sideways](images/layout-sideways.png)
+
+## Principles
+
+1. **The picture first.** The picture's box depends only on the screen, the safe area and the frame's
+   shape. Panels, popovers and the controls' turn never move or resize it.
+2. **One even safe area.** The camera screen hides the phone's bars; a swipe from an edge brings them
+   back for a moment. Reelmark shows the clock, battery and charging itself, in a slim pill that turns
+   with the controls. One margin is kept on each side, clear of the display cutout and of the rounded
+   corners: a box's corner sits 0.3 of the corner's radius in along both edges, so it stays inside the
+   arc. The margins are then made even, the left the same as the right and the top the same as the
+   bottom, in every orientation. Nothing is placed outside the safe area. (`LayoutRules.safeMargins`)
+3. **Thin edges.** The controls sit in slim rails at the person's edges: the readouts and monitors in a
+   column (or a strip on a tablet), the tools and the record button in a rail, the modes in a narrow
+   strip. Where a rail fits beside the picture it sits there. Where it doesn't (Fill, or the controls
+   turned by Reelmark), it lies over the picture's edge on a translucent backing, and its words get a
+   shadow.
+4. **Popovers beside their control.** A readout or tool opens a popover next to it: right of the
+   readouts' column, left of the tools' rail, under the readouts upright, over the tools. Each popover
+   is sized to what it holds (its ruler, its chips, AUTO and lock), kept inside the safe area, and moves
+   nothing else. The readouts it belongs to stay in view. (`LayoutRules.popover`, `popoverSize`)
+5. **Only the controls turn.** With the system's auto-rotate off (or the screen kept still), Reelmark
+   turns its controls to face the person. The picture keeps the box the screen's own layout gives a
+   picture of its shape on the screen, so it neither shrinks nor moves through the turn. The clip's
+   shape and the controls' turn change in one step. (`LayoutRules.screenPicture`)
+6. **Live values.** On A, every readout shows what the camera is using now, five times a second:
+   shutter, ISO and the auto white balance as kelvin and tint, read from each frame's white balance
+   gains and the lens's colour matrices, smoothed so it doesn't flicker. (`WbEstimate`)
+7. **Calm and even.** Margins match on opposite sides, the gaps between rows are equal, and the room left
+   over goes to what uses it (the histogram grows with the column, up to 110 dp) rather than into one empty band.
+8. **Readable over any picture.** The level line has a dark outline and a colour and strength chosen in
+   Settings. The recording direction lock shows as an arrow at the picture's edge, pointing to the
+   clip's up, with its words on a dark pill. The high-contrast theme is pure black and white with one
+   bright accent and heavier strokes, and passes WCAG AA (its text AAA).
+
+| Upright | Controls turned by Reelmark | A popover sideways |
+|---|---|---|
+| ![Upright](images/layout-upright.png) | ![Turned](images/layout-turned.png) | ![Popover](images/layout-popover.png) |
+
+## Where things go
+
+- **Sideways:** the timecode, the readouts' grid, the histogram, the meters and the storage chip in the
+  left column, with the rotate and hide buttons at its foot. The tools and the record button are in the
+  right rail, with the modes at the far edge. The clock and battery pill sits at the top centre of the
+  picture.
+- **Upright:** the storage chip, the clock and battery, the timecode and the round buttons in the top
+  bar, with the readouts under it. Then the picture, then the tools, the histogram, the record button
+  and the meters, and the modes at the foot.
+- **The shutter:** a white disc in Photo. While a still is taken or saved, a ring runs around the
+  dimmed disc. The stop square is only for what a press ends: a take, a held burst, interval pictures
+  or a long exposure.
+
+## Checking it
+
+`build/r42_look2.py` (every pose, system-turned and turned by Reelmark, in Video and Photo, at any screen
+size), `build/r42_panels.py` (every popover upright and sideways) and `build/r42_look3.py` (themes, the
+level line, the lock's mark, the busy shutter and rounded corners via the debug extra `test_corner_px`)
+take full-resolution screenshots for checking clipping, uneven margins and overlap.

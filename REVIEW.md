@@ -128,3 +128,5 @@ Validation of 1.3.3 (2026-12-25): #514-#516 and #510 verified; #513 in part (#51
 Validation of 1.3.4 (2026-12-25): #513, #517-#520 verified; #521-#523 (Low, VP9 sound under a lagging encoder) filed.
 
 Validation of 1.3.5 (2026-12-25): #521-#523 verified; #524, #525 (Low) filed. Open now: #25 and #502 (test phone), #524, #525 (Low).
+
+**Validation of 1.4.0 (2026-12-25).** Two read-only checkers went through #524-#537 against the code, the revert log (all 14 reverted tests fail as they should) and the emulator screenshots. Verified and moved to FIXED.md: #524, #525, #526, #528, #529, #530, #531, #532, #533, #534, #536, #537. Fixed in part: #527 (upright, the clock pill's fixed 64 dp box cuts off the battery percent: #538) and #535 (the popover backing is nearly invisible over the margin, the clock overlaps FPS, FPS is still large: #539). New Low rows from the checkers: #540-#545. Still for the test phone: real-light white balance (#526), the real corners and cutout (#529), a take with the direction lock (#536, #542), a slow turn (#537), #25 and #502.

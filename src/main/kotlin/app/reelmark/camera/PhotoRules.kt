@@ -108,6 +108,20 @@ object PhotoRules {
     /** How long the shutter is held before a press becomes a hold (ms). */
     const val HOLD_AFTER_MS = 350L
 
+    /** What the shutter shows in Photo (1.4.0, #534): ready (a white disc), busy (a still being taken or saved: a ring
+     *  that runs), counting (the self-timer's count), or stop (what a press ends: a held burst, interval pictures, a long
+     *  exposure; the count or time when there is one, else the square). 1.3.x showed the stop square while a still was
+     *  taken. */
+    enum class ShutterLook { READY, BUSY, COUNTING, STOP }
+
+    internal fun shutterLook(state: PhotoMode.State, holdActive: Boolean): ShutterLook = when {
+        holdActive -> ShutterLook.STOP
+        state == PhotoMode.State.IDLE -> ShutterLook.READY
+        state == PhotoMode.State.CAPTURING || state == PhotoMode.State.SAVING -> ShutterLook.BUSY
+        state == PhotoMode.State.COUNTDOWN -> ShutterLook.COUNTING
+        else -> ShutterLook.STOP
+    }
+
     /** Whether a held burst takes its next picture now: still held, under its most ([taken] of [max]), the shutter
      *  free, the RAW rules letting one more in ([rawFits]), and at least 1/[rate] s since the last. Pure; unit-tested. */
     fun holdShotDue(held: Boolean, taken: Int, max: Int, shutterFree: Boolean, rawFits: Boolean, sinceLastMs: Long, rate: Int): Boolean =

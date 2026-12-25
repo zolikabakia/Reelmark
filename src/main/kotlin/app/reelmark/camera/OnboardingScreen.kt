@@ -152,7 +152,7 @@ internal class OnboardingScreen(private val a: CineActivity, done: () -> Unit) {
                         // no settings app: nothing else to offer
                     }
                 }
-                .setNegativeButton("Not now", null).show()
+                .setNegativeButton("Not now", null).showThemed()
     }
 
     fun refresh() {

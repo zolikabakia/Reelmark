@@ -101,6 +101,10 @@ object Prefs {
     const val VERTICAL = "vertical"             // before 0.4.0: always vertical clips (now CLIP_SHAPE)
     const val CLIP_SHAPE = "clip_shape"          // auto | landscape | vertical (ClipShape.Mode)
     const val LEVEL_STYLE = "level_style"        // Level.Style (B12)
+    const val LEVEL_COLOUR = "level_colour"      // LayoutRules.LEVEL_COLOURS key (1.4.0, #532)
+    const val LEVEL_WEIGHT = "level_weight"      // thin | normal | bold (1.4.0, #532)
+    const val THEME = "theme"                    // Look.PALETTES key (1.4.0, #533)
+    const val REC_LOCK = "rec_lock"              // int: the recording direction lock, display rotation 0/1/3, -1 = follow the phone (1.4.0, #536)
     // the look of the screen (B13)
     const val ACCENT_COLOR = "accent_color"      // Theme.ACCENTS key
     const val OVERLAY_OPACITY = "overlay_opacity" // percent
@@ -231,7 +235,8 @@ object Prefs {
 
     fun boolDefault(k: String): Boolean = when (k) {
         SHUTTER_AUTO, ISO_AUTO, WB_AUTO, FOCUS_AUTO, LOCK_WB_REC, MIRROR_FRONT, LENS_CORR,
-        SHOW_METERS, SHOW_HISTOGRAM, SHOW_STORAGE, SAVE_LOCATION, S_INTERIOR, S_DAY, LOOK_IN_PROXY, TOUCH_ON, DIRECT_OK, HIDE_WHILE_REC, LEVEL_ON -> true
+        SHOW_METERS, SHOW_HISTOGRAM, SHOW_STORAGE, SAVE_LOCATION, S_INTERIOR, S_DAY, LOOK_IN_PROXY, TOUCH_ON, DIRECT_OK, HIDE_WHILE_REC, LEVEL_ON,
+        SHOW_BATTERY -> true   // the clock and battery, now the camera screen hides the phone's bars (1.4.0, #527)
         else -> false
     }
 
@@ -256,6 +261,9 @@ object Prefs {
         CLIP_SHAPE -> "auto"
         TAP_ACTION -> "focus_exposure"
         LEVEL_STYLE -> "horizon"
+        LEVEL_COLOUR -> "white"
+        LEVEL_WEIGHT -> "normal"
+        THEME -> "graphite"
         ACCENT_COLOR -> "amber"
         OVERLAY_OPACITY -> "70"
         HISTO_STYLE -> "colour"
@@ -295,7 +303,7 @@ object Prefs {
     fun integer(k: String): Int = sp.getInt(k, intDefault(k))
 
     fun intDefault(k: String): Int = when (k) {
-        CAMERA_ID, ZOOM, ROTATE_TO -> -1
+        CAMERA_ID, ZOOM, ROTATE_TO, REC_LOCK -> -1
         FPS -> 24
         ISO -> 400
         WB_K -> 5600

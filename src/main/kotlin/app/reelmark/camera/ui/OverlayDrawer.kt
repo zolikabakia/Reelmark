@@ -64,7 +64,59 @@ class OverlayDrawer {
 
     fun tilt(): Float = app.reelmark.camera.Level.tilt(gravity.x, gravity.y, gravity.z)
     private val levelLine = Theme.stroke(Color.WHITE, 2f)
+    /** The level line's dark outline (1.4.0, #532): drawn under it, so it shows over a bright picture too. */
+    private val levelOutline = Theme.stroke(0xB0000000.toInt(), 4f)
     private val levelDim = Theme.stroke(0x99FFFFFF.toInt(), 1.4f)
+
+    /** The recording direction lock's mark (1.4.0, #536): the clip's up on the screen as degrees clockwise from the
+     *  screen's up (null: not locked), and its words. */
+    @Volatile var recLockUp: Float? = null
+    @Volatile var recLockTitle = ""
+    private val recLockFill = Theme.fill(Theme.ACCENT)
+    private val recLockEdge = Theme.stroke(0xC0000000.toInt(), 2.5f)
+    private val recLockText = Theme.text(12f, Theme.ACCENT, Theme.BOLD).apply {
+        textAlign = android.graphics.Paint.Align.CENTER
+        setShadowLayer(Theme.dp(3f), 0f, 0f, 0xE0000000.toInt())
+    }
+    private val recLockPath = android.graphics.Path()
+    private val recLockBox = android.graphics.RectF()
+    private val recLockBack = Theme.fill(0xC8000000.toInt())
+
+    /** The lock's mark: an arrow at the picture's edge in the clip's up direction, the words under it, both turned to
+     *  read the clip's way up (1.4.0, #536). */
+    private fun drawRecLock(c: Canvas, w: Int, h: Int) {
+        val up = recLockUp ?: return
+        val rad = Math.toRadians(up.toDouble())
+        val ux = kotlin.math.sin(rad).toFloat()
+        val uy = -kotlin.math.cos(rad).toFloat()
+        val reach = (kotlin.math.abs(ux) * w + kotlin.math.abs(uy) * h) / 2f - Theme.dp(46f)
+        val px = w / 2f + ux * reach
+        val py = h / 2f + uy * reach
+        c.save()
+        c.rotate(up, px, py)
+        val s = Theme.dp(11f)
+        recLockPath.reset()
+        recLockPath.moveTo(px, py - s)
+        recLockPath.lineTo(px + s, py + s * 0.6f)
+        recLockPath.lineTo(px - s, py + s * 0.6f)
+        recLockPath.close()
+        recLockFill.color = Theme.ACCENT
+        c.drawPath(recLockPath, recLockEdge)
+        c.drawPath(recLockPath, recLockFill)
+        // the words on a dark pill, readable over any picture
+        val ty = py + s * 0.6f + Theme.dp(17f)
+        val tw = recLockText.measureText(recLockTitle)
+        recLockBox.set(px - tw / 2 - Theme.dp(7f), ty - recLockText.textSize - Theme.dp(2f), px + tw / 2 + Theme.dp(7f), ty + Theme.dp(5f))
+        c.drawRoundRect(recLockBox, Theme.dp(9f), Theme.dp(9f), recLockBack)
+        c.drawText(recLockTitle, px, ty, recLockText)
+        c.restore()
+    }
+
+    /** A level line [x0], [y0] to [x1], [y1] with its outline under it (1.4.0, #532). */
+    private fun levelSeg(c: Canvas, x0: Float, y0: Float, x1: Float, y1: Float) {
+        c.drawLine(x0, y0, x1, y1, levelOutline)
+        c.drawLine(x0, y0, x1, y1, levelLine)
+    }
     private val levelFill = Theme.fill(Theme.ACCENT)
 
     /** Full screen with the surroundings dimmed (1.1.0, #300): the recorded frame's shape (width /
@@ -135,9 +187,13 @@ class OverlayDrawer {
                         g, turnTarget, displayRot, host180, hostMirror, level))
             }
         }
-        val col = if (level) Theme.ACCENT else Color.WHITE
-        levelLine.color = col
-        levelLine.setShadowLayer(Theme.dp(2f), 0f, 0f, 0xAA000000.toInt())
+        // the colour and strength chosen, with a dark outline (1.4.0, #532: a 2 dp white or amber line was lost over the
+        // picture)
+        val look = app.reelmark.camera.LayoutRules.levelLook(Prefs.str(Prefs.LEVEL_COLOUR), Prefs.str(Prefs.LEVEL_WEIGHT), level, Theme.ACCENT)
+        levelLine.color = look.first
+        levelLine.strokeWidth = Theme.dp(look.second) * Theme.strokeScale
+        levelOutline.strokeWidth = levelLine.strokeWidth + 2 * Theme.dp(look.third)
+        levelLine.clearShadowLayer()
         when (style) {
             app.reelmark.camera.Level.Style.HORIZON, app.reelmark.camera.Level.Style.HORIZON_TILT -> {
                 if (!flat) {
@@ -146,8 +202,8 @@ class OverlayDrawer {
                     val half = minOf(w, h) * 0.28f
                     val dx = ln[0] * half
                     val dy = ln[1] * half
-                    c.drawLine(cx - dx, cy - dy, cx - dx * 0.15f, cy - dy * 0.15f, levelLine)
-                    c.drawLine(cx + dx * 0.15f, cy + dy * 0.15f, cx + dx, cy + dy, levelLine)
+                    levelSeg(c, cx - dx, cy - dy, cx - dx * 0.15f, cy - dy * 0.15f)
+                    levelSeg(c, cx + dx * 0.15f, cy + dy * 0.15f, cx + dx, cy + dy)
                     val m0 = half - Theme.dp(4f)
                     val m1 = half + Theme.dp(10f)
                     c.drawLine(cx - u[0] * m1, cy - u[1] * m1, cx - u[0] * m0, cy - u[1] * m0, levelDim)
@@ -159,8 +215,9 @@ class OverlayDrawer {
                     val bx = cx + v[0] * off
                     val by = cy + v[1] * off
                     val k = Theme.dp(14f)
-                    levelLine.color = if (app.reelmark.camera.Level.isLevel(tilt)) Theme.ACCENT else Color.WHITE
-                    c.drawLine(bx - u[0] * k, by - u[1] * k, bx + u[0] * k, by + u[1] * k, levelLine)
+                    levelLine.color = app.reelmark.camera.LayoutRules.levelLook(Prefs.str(Prefs.LEVEL_COLOUR), Prefs.str(Prefs.LEVEL_WEIGHT),
+                            app.reelmark.camera.Level.isLevel(tilt), Theme.ACCENT).first
+                    levelSeg(c, bx - u[0] * k, by - u[1] * k, bx + u[0] * k, by + u[1] * k)
                     c.drawCircle(cx, cy, Theme.dp(3f), levelDim)
                 }
             }
@@ -192,7 +249,7 @@ class OverlayDrawer {
                     val cl = across.coerceIn(-lim, lim) - across
                     val qx = px + v[0] * cl
                     val qy = py + v[1] * cl
-                    c.drawLine(qx - u[0] * len * 0.5f, qy - u[1] * len * 0.5f, qx + u[0] * len * 0.5f, qy + u[1] * len * 0.5f, levelLine)
+                    levelSeg(c, qx - u[0] * len * 0.5f, qy - u[1] * len * 0.5f, qx + u[0] * len * 0.5f, qy + u[1] * len * 0.5f)
                     val ex = cx + u[0] * (reach + len * 0.75f) * sgn
                     val ey = cy + u[1] * (reach + len * 0.75f) * sgn
                     c.drawLine(ex - u[0] * len * 0.25f, ey - u[1] * len * 0.25f, ex + u[0] * len * 0.25f, ey + u[1] * len * 0.25f, levelDim)
@@ -400,6 +457,7 @@ class OverlayDrawer {
             }
         }
         drawLevel(c, w, h)
+        drawRecLock(c, w, h)
         drawBanner(c, w, h)
         // the tap marker (B11): drawn where the finger touched, for a moment, or held with its label
         // while focus and exposure are locked; its colour follows the focus (waiting, failed, found)

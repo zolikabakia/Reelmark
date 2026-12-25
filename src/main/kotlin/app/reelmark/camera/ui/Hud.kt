@@ -498,17 +498,22 @@ object Hud {
         }
 
         // the Photo mode's shutter (#273): a white disc; while a timer, interval or long exposure
-        // runs, an amber ring with its countdown or progress, or a stop square
+        // runs, an amber ring with its countdown or progress, or a stop square; while a still is
+        // taken or saved, a ring that runs round the disc (1.4.0, #534: it showed the stop square)
         private var photo = false
-        private var running = false
+        private var look = app.reelmark.camera.PhotoRules.ShutterLook.READY
+        private val running get() = look != app.reelmark.camera.PhotoRules.ShutterLook.READY
         private var label: String? = null
         private val white = Theme.fill(Theme.TEXT)
         private val labelP = Theme.text(20f, Theme.TEXT, Theme.BOLD).apply { textAlign = Paint.Align.CENTER }
+        private val busyArc = Theme.stroke(Theme.ACCENT, 3.5f)
+        private val busyDisc = Theme.fill((0x99 shl 24) or (Theme.TEXT and 0xFFFFFF))
+        private val arcBox = RectF()
 
-        fun setPhoto(isPhoto: Boolean, isRunning: Boolean, text: String?) {
-            if (photo == isPhoto && running == isRunning && label == text) return
+        fun setPhoto(isPhoto: Boolean, newLook: app.reelmark.camera.PhotoRules.ShutterLook, text: String?) {
+            if (photo == isPhoto && look == newLook && label == text) return
             photo = isPhoto
-            running = isRunning
+            look = newLook
             label = text
             if (!isPhoto) contentDescription = if (rec) "Stop recording" else "Record"
             invalidate()
@@ -525,6 +530,14 @@ object Hud {
                 c.drawCircle(cx, cy, rad, ring)
                 val t = label
                 when {
+                    look == app.reelmark.camera.PhotoRules.ShutterLook.BUSY -> {
+                        // a still being taken: the disc dimmed and a quarter ring running round it
+                        c.drawCircle(cx, cy, rad * 0.70f, busyDisc)
+                        arcBox.set(cx - rad, cy - rad, cx + rad, cy + rad)
+                        val a0 = (android.os.SystemClock.uptimeMillis() % 900L) * 360f / 900f
+                        c.drawArc(arcBox, a0, 90f, false, busyArc)
+                        postInvalidateOnAnimation()
+                    }
                     running && t != null -> {
                         labelP.textSize = minOf(Theme.dp(20f), rad * 0.62f)
                         labelP.color = Theme.ACCENT
@@ -681,6 +694,27 @@ object Hud {
                 invalidate()
                 nodes.changed()
             }
+        }
+
+        /** Cell [i]'s box in a strip [w] x [h] laid out as now (1.4.0, #535: where a popover it opens is anchored); null
+         *  when it is hidden. */
+        fun cellRectIn(i: Int, w: Float, h: Float): FloatArray? {
+            if (columns <= 0) {
+                var total = 0f
+                var before = 0f
+                for (k in cells.indices) {
+                    val wk = weights?.getOrNull(k) ?: 1f
+                    if (k < i) before += wk
+                    total += wk
+                }
+                val wi = weights?.getOrNull(i) ?: 1f
+                if (total <= 0f || wi <= 0f) return null
+                return floatArrayOf(w * before / total, 0f, w * (before + wi) / total, h)
+            }
+            val shown = cells.indices.filter { (weights?.getOrNull(it) ?: 1f) > 0f }
+            val k = shown.indexOf(i)
+            if (k < 0) return null
+            return app.reelmark.camera.ControlRules.gridCell(k, shown.size, columns, w, h)
         }
 
         /** Cell [i]'s box; false when it is hidden (Settings > Readouts shown). */
@@ -862,6 +896,13 @@ object Hud {
         private var enabled = BooleanArray(0)
         private var descriptions = emptyArray<String>()
         private var vertical = false
+
+        /** Icon [i]'s slot (left, top, right, bottom) in a bar [w] x [h]: where a popover it opens is anchored (1.4.0, #535). */
+        fun slotRect(i: Int, w: Float, h: Float): FloatArray {
+            val s = (if (vertical) h else w) / maxOf(1, icons.size)
+            return if (vertical) floatArrayOf(0f, s * i, w, s * (i + 1)) else floatArrayOf(s * i, 0f, s * (i + 1), h)
+        }
+
         private var onItem: OnItem? = null
         private val icon = Theme.stroke(Theme.TEXT, 1.6f)
         private val sel = Theme.fill(Theme.ACCENT)
@@ -1010,6 +1051,9 @@ object Hud {
         private val sel = Theme.fill(Theme.ACCENT)
         private val icon = Theme.stroke(Theme.TEXT, 1.5f)
         private val r = RectF()
+
+        /** How many chips it holds (1.4.0, #535: a popover is sized to them). */
+        val count: Int get() = labels.size
 
         fun setChips(labels: Array<String>, icons: IntArray?) {
             this.labels = labels
@@ -1213,7 +1257,7 @@ object Hud {
         private var current = 0
         private var vertical = false
         private var onItem: OnItem? = null
-        private val bg = Theme.fill(0xFF0E0D0C.toInt())
+        private val bg = Theme.fill(Theme.DEEP)
         private val icon = Theme.stroke(Theme.TEXT_DIM, 1.6f)
         private val txt = Theme.text(11.5f, Theme.TEXT_DIM, Theme.BOLD).apply { textAlign = Paint.Align.CENTER }
         private val sel = Theme.fill((0x33 shl 24) or (Theme.ACCENT and 0xFFFFFF))   // the accent, faint (B13)

@@ -341,7 +341,7 @@ internal class SlateScreen(private val a: CineActivity) {
                         invalidate()
                         changedNodes()
                     }
-                    .setNegativeButton("Cancel", null).show()
+                    .setNegativeButton("Cancel", null).showThemed()
         }
     }
 

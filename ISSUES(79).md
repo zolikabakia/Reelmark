@@ -11,10 +11,10 @@ themselves; a separate review or the person checks the proof and moves it.
 
 | | Count |
 |---|---|
-| Open | 4 |
-| Fixed in part | 2 |
+| Open | 10 |
+| Fixed in part | 4 |
 | Fixed, not yet verified by a separate check | 65 |
-| Total here | 71 |
+| Total here | 79 |
 
 Review cycle 1 (2026-12-22, four medium-depth reviews of Reelmark's own code, its engine changes, tools and build; see [REVIEW.md](REVIEW.md)) added #27-#74: 4 High, 19 Medium, 25 Low.
 
@@ -243,6 +243,12 @@ Review cycle 20 (1.3.4 validation) (2026-12-24) verified 5 fixes (moved to FIXED
 
 Review cycle 20 (1.3.5 validation) (2026-12-24) verified 3 fixes (moved to FIXED.md), found 0 fixed only in part, and added #524-#525: 0 High, 0 Medium, 2 Low.
 
+Review cycle 21 (1.3.5 phone test and the person's feedback) (2026-12-25) added #526-#537 from the phone screenshots and the person's verdict ('basically the UI layout is the main issue'): 0 High, 6 Medium, 6 Low (two of them requests).
+
+1.4.0 (2026-12-25, the layout overhaul and the 1.3.5 phone test): the whole list: #526 (auto white balance as the camera's kelvin and tint, live), #527 (the phone's bars hidden, Reelmark's own clock and battery), #528-#530 (one even safe area clear of the cutout and rounded corners, nothing cut), #531 (the histogram's room), #532 (the level line), #533 (themes), #534 (the busy shutter), #535 (popovers beside their control), #536 (the recording direction lock), #537 (the picture kept still when only the controls turn), and the low #524 and #525; the principles are in docs/LAYOUT.md. #25 and #502 need the test phone (no black screen in steps 10-14 and 24-25, but the lock was set at launch, not changed live). Unit tests: Release140Test, 13 tests, each failing with its fix reverted (14 reverts, build/r42_revert.txt); layout sheets: build/r42_look2.py, build/r42_panels.py, build/r42_look3.py at 1080x2400 / 420 dpi and on the 4K screen. Counted by each row's latest status: 2 open (#25, #502), 3 fixed in part (#151, #157, #365), 78 fixed but not verified. Version 1.4.0 (code 34). **Test phone only:** white balance in real light, the corners and cutout, the lock in a take, #502.
+
+Review cycle 22 (1.4.0 validation) (2026-12-25) verified 12 fixes (moved to FIXED.md), found 2 fixed only in part, and added #538-#545: 0 High, 2 Medium, 6 Low.
+
 ## Work list
 
 | # | Area | Finding | Status |
@@ -316,8 +322,16 @@ Review cycle 20 (1.3.5 validation) (2026-12-24) verified 3 fixes (moved to FIXED
 | 467 | Release | CHANGELOG has a 1.1.3 section that was never published, and 1.1.4's release notes don't carry its changes (Low). Found 2026-12-24, review cycle 19. | Fixed 2026-12-24 (by Claude): CHANGELOG notes under 1.1.3 that it shipped in 1.1.4, and the v1.1.4 release notes now include 1.1.3's changes. To verify: gh release view v1.1.4 lists #415-#418. |
 | 487 | Layout | In the column layout a toast lies over an open panel's top chips (Low). Found 2026-12-24, review cycle 20 (1.2.1 validation). | Fixed 2026-12-24 (1.2.2): in the column layout a message lies over the timecode while a panel is open (one line, cut short), above the panel, and under the timecode otherwise. To verify: Release122Test aMessageClearsAnOpenPanelInTheColumn (fails with the message under the timecode again, build/r35_revert.py, output in build/r35_revert.txt); emulator 2026-12-24 (build/r35_toast.py at 1080x2400 / 420 dpi turned once): over the timecode, clear of each open panel's chips, the app logging 378x91 px, one line (local sheet shots/r35/toast/). **Fixed in part, see #501** (cycle 20 (1.2.2 validation)). Fixed again 2026-12-25 by #501 (1.3.0; not yet verified). |
 | 502 | Layout | The camera screen can go black with the rotate button locked sideways the other way and the level on (Medium). Found 2026-12-24, review cycle 20 (1.2.2 validation). | Open (2026-12-25, needs the test phone): not reproduced on the emulator in 60 frames with the 1.3.0 build: rotate_to 3 with the level on, the phone in its four poses five times (build/r36_black.py, build/r36_black_before.txt: 0 black of 20) and the whole 1.2.2 Video orientation sheet again (build/r36_orient_check.txt: 0 black of 40), so the logs show no race to fix. The 1.2.2 frames were black over the whole display, the status-bar strip included (0.0), which an app's own window can't do: that points to the emulator's display or capture, and the same emulator session later lost its whole display (the home screen too). Left open until the test phone shows it or shows it doesn't. |
-| 524 | WebM | The slow-encoder silence notes have no rate limit (Low). Found 2026-12-24, review cycle 20 (1.3.5 validation). | Open |
-| 525 | WebM | A sound thread stuck at end-of-stream keeps spinning until release (Low). Found 2026-12-24, review cycle 20 (1.3.5 validation). | Open |
+| 527 | Screen | The phone's status and gesture bars crowd Reelmark's controls (Medium). Found 2026-12-25, review cycle 21 (1.3.5 phone test and the person's feedback). | Fixed 2026-12-25 (1.4.0): the camera screen hides the status and navigation bars (a swipe from an edge shows them for a moment; Media and Settings keep them, the navigation bar unless Settings hides it), and Reelmark shows the clock, battery and a charging bolt in a slim pill (LayoutRules.statusLine) placed with the controls, so it turns with them: at the top centre of the picture sideways, in the top bar upright (under the timecode with a landscape clip). Settings > Show the clock and battery (on by default). No signal or network: they would need more than the camera's permissions. To verify: Release140Test theClockAndBatteryPillSaysTimeBatteryAndCharging (fails reverted, build/r42_revert.py, output in build/r42_revert.txt); the layout sheets 2026-12-25 on the emulator at 1080x2400 / 420 dpi and on its 4K screen (build/r42_look2.py: every pose, system-turned and turned by Reelmark, Video and Photo; local shots/r42): no system bar in any pose. **Fixed in part, see #538** (cycle 22 (1.4.0 validation)). |
+| 535 | Layout | Sub-menus take too much room and push the layout around (Medium). Found 2026-12-25, review cycle 21 (1.3.5 phone test and the person's feedback). | Fixed 2026-12-25 (1.4.0): an open panel is a popover beside the control that opened it (LayoutRules.popover): sideways right of the readouts' column at the readout's height or left of the tools' rail at the tool's, upright under the readouts or over the tools; sized to what it holds (LayoutRules.popoverSize: the ruler, the rows of chips, AUTO and lock), kept inside the safe area, on a rounded translucent backing; nothing steps aside or moves (1.3.x hid the column's readouts under a column-wide panel), and an open panel no longer moves the upright picture. To verify: Release140Test aPopoverSitsBesideItsControlInsideTheSafeArea (fails reverted, build/r42_revert.py, output in build/r42_revert.txt); the popover sheets (build/r42_panels.py: every readout's and tool's panel upright and sideways; local shots/r42/panels) (the app's log 'popover (#535)' gives each one's size and place). **Fixed in part, see #539** (cycle 22 (1.4.0 validation)). |
+| 538 | Screen | Upright, the clock and battery pill cuts off the battery percentage (part of #527) (Medium). Found 2026-12-25, review cycle 22 (1.4.0 validation). | Open |
+| 539 | Layout | Sub-menus: the backing is invisible over the margin, the clock overlaps FPS, and FPS is still large (part of #535) (Medium). Found 2026-12-25, review cycle 22 (1.4.0 validation). | Open |
+| 540 | Readouts | After a lens change or going from manual back to auto, the WB estimate slides from the old value (Low). Found 2026-12-25, review cycle 22 (1.4.0 validation). | Open |
+| 541 | Readouts | Auto WB with no gains reported shows the manual value under the A badge (Low). Found 2026-12-25, review cycle 22 (1.4.0 validation). | Open |
+| 542 | Recording | Check the direction lock's arrow against what the clip holds (Low). Found 2026-12-25, review cycle 22 (1.4.0 validation). | Open |
+| 543 | Layout | Popover placement flips a panel's orientation inside a layout pass (Low). Found 2026-12-25, review cycle 22 (1.4.0 validation). | Open |
+| 544 | Layout | The stabiliser popover's 'On' chip looks clipped (Low). Found 2026-12-25, review cycle 22 (1.4.0 validation). | Open |
+| 545 | Docs | 1.4.0 notes that don't match the code (Low). Found 2026-12-25, review cycle 22 (1.4.0 validation). | Open |
 
 ## Reference folder
 
@@ -884,20 +898,98 @@ Run 3 tested 0.5.0 on the test phone (docs/phone-runs/2026-12-23-phone-run3, git
 
 ## Review cycle 20 (1.3.5 validation) findings in full
 
-### - [ ] 524. The slow-encoder silence notes have no rate limit (Low)
+## Review cycle 21 (1.3.5 phone test and the person's feedback) findings in full
+
+The 1.3.5 phone test's screenshots (local phone-results/orient-20261225-151823, not in the repo) and the person's verdict, 'basically the UI layout is the main issue'.
+
+### - [x] 527. The phone's status and gesture bars crowd Reelmark's controls (Medium)
+
+- **Status:** Fixed 2026-12-25 (1.4.0): the camera screen hides the status and navigation bars (a swipe from an edge shows them for a moment; Media and Settings keep them, the navigation bar unless Settings hides it), and Reelmark shows the clock, battery and a charging bolt in a slim pill (LayoutRules.statusLine) placed with the controls, so it turns with them: at the top centre of the picture sideways, in the top bar upright (under the timecode with a landscape clip). Settings > Show the clock and battery (on by default). No signal or network: they would need more than the camera's permissions. To verify: Release140Test theClockAndBatteryPillSaysTimeBatteryAndCharging (fails reverted, build/r42_revert.py, output in build/r42_revert.txt); the layout sheets 2026-12-25 on the emulator at 1080x2400 / 420 dpi and on its 4K screen (build/r42_look2.py: every pose, system-turned and turned by Reelmark, Video and Photo; local shots/r42): no system bar in any pose.
+- **Found:** 2026-12-25, review cycle 21 (1.3.5 phone test and the person's feedback)
+
+10.png: the status bar runs over the TINT label; 07.png: an empty band at the top.
+
+**Fix:** Hide the system bars on the camera screen (immersive, swipe to show) and show the clock, battery and charging in Reelmark's own UI, turning with the controls. **Test:** Screenshots in every pose.
+
+### - [x] 535. Sub-menus take too much room and push the layout around (Medium)
+
+- **Status:** Fixed 2026-12-25 (1.4.0): an open panel is a popover beside the control that opened it (LayoutRules.popover): sideways right of the readouts' column at the readout's height or left of the tools' rail at the tool's, upright under the readouts or over the tools; sized to what it holds (LayoutRules.popoverSize: the ruler, the rows of chips, AUTO and lock), kept inside the safe area, on a rounded translucent backing; nothing steps aside or moves (1.3.x hid the column's readouts under a column-wide panel), and an open panel no longer moves the upright picture. To verify: Release140Test aPopoverSitsBesideItsControlInsideTheSafeArea (fails reverted, build/r42_revert.py, output in build/r42_revert.txt); the popover sheets (build/r42_panels.py: every readout's and tool's panel upright and sideways; local shots/r42/panels) (the app's log 'popover (#535)' gives each one's size and place).
+- **Found:** 2026-12-25, review cycle 21 (1.3.5 phone test and the person's feedback)
+
+Panels the width of the column or the screen, hiding the readouts they belong to.
+
+**Fix:** Compact popovers anchored to their button, sized to their content, covering as little of the picture as possible, never moving anything. **Test:** Unit test of the popover's place and size; screenshots of every panel.
+
+## Review cycle 22 (1.4.0 validation) findings in full
+
+### - [ ] 538. Upright, the clock and battery pill cuts off the battery percentage (part of #527) (Medium)
 
 - **Status:** Open
-- **Found:** 2026-12-24, review cycle 20 (1.3.5 validation)
+- **Found:** 2026-12-25, review cycle 22 (1.4.0 validation)
 
-`rec/WebmWriter.kt:855-878`: An encoder that keeps falling behind and catching up logs a start/caught-up pair each time, possibly many lines a second.
+`CineActivity.kt:4231`: the pill is laid out in a fixed 64 dp box and its text is single-line without an ellipsis, so upright (Video with a 9:16 clip and all of Photo) it shows only the time, e.g. '4:05 PM', and the battery percent is lost.
 
-**Fix:** Rate-limit the notes (e.g. one summary per second with counts). **Test:** Unit test: 100 short stretches in a second give at most a few lines.
+**Fix:** size the pill to its text (or wrap it: battery under the clock) within the top bar, never cut silently. **Test:** screenshots of every upright screen at 1080x2400 show clock and battery whole; a unit test of the pill's width rule.
 
-### - [ ] 525. A sound thread stuck at end-of-stream keeps spinning until release (Low)
+### - [ ] 539. Sub-menus: the backing is invisible over the margin, the clock overlaps FPS, and FPS is still large (part of #535) (Medium)
 
 - **Status:** Open
-- **Found:** 2026-12-24, review cycle 20 (1.3.5 validation)
+- **Found:** 2026-12-25, review cycle 22 (1.4.0 validation)
 
-`rec/WebmWriter.kt:436-440, 248-257`: If the encoder never gives an input buffer at the stop, while (!ended && soundOn) spins after joinSound gives up, until release() interrupts it (nothing is written after the close).
+`ControlPanel.kt:85-88, CineActivity.kt:4575`: the translucent SCRIM backing is nearly invisible over the black margin, so chips such as '67mm', '30s', '16 MB/min' seem to float outside the panel; the clock pill overlaps the FPS popover's corner; the FPS popover is about 650x830 px over the picture.
 
-**Fix:** Give the end-of-stream loop its own deadline and exit. **Test:** Unit test with an encoder that never accepts the end-of-stream: the loop ends within its deadline.
+**Fix:** give popovers a visible backing (opaque enough, with an edge), keep them clear of the clock pill and other overlays, and make FPS compact (fewer columns or a scrolling strip). **Test:** screenshots of each popover sideways and upright at 1080x2400: backing visible, no overlap, FPS well under the current size.
+
+### - [ ] 540. After a lens change or going from manual back to auto, the WB estimate slides from the old value (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-25, review cycle 22 (1.4.0 validation)
+
+`WbEstimate.kt Smoother, CineActivity.kt`: wbSmooth is never reset, so the old estimate shows and slides over about a second.
+
+**Fix:** reset the smoother on a lens change and when WB returns to auto. **Test:** unit test: after reset the first reading is shown as is.
+
+### - [ ] 541. Auto WB with no gains reported shows the manual value under the A badge (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-25, review cycle 22 (1.4.0 validation)
+
+`CineActivity.kt liveWbK()`: with auto on but no gains from the camera, the manual WB_K is shown labelled A, a stale value shown as auto.
+
+**Fix:** show a dash (or the last real estimate, marked) until gains arrive. **Test:** unit test of the readout with auto on and no gains.
+
+### - [ ] 542. Check the direction lock's arrow against what the clip holds (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-25, review cycle 22 (1.4.0 validation)
+
+`OverlayDrawer.kt:88-110`: locked sideways with the phone upright, the preview shows the scene upright in a landscape box while the arrow says the clip's up is screen-right; the saved clip's direction must match the arrow.
+
+**Fix:** confirm on the test phone; fix the arrow or the rotation if they disagree. **Test:** a take with the lock on and the phone held each way, checked in Media and with ffprobe's rotation.
+
+### - [ ] 543. Popover placement flips a panel's orientation inside a layout pass (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-25, review cycle 22 (1.4.0 validation)
+
+`CineActivity.kt:4575`: placePopover calls panel.setLandscape during layout (column = !fromCell), which can ask for another layout from inside one.
+
+**Fix:** set the panel's orientation before layout (when the popover opens or the turn changes). **Test:** no requestLayout during layout (a debug check), popovers unchanged in screenshots.
+
+### - [ ] 544. The stabiliser popover's 'On' chip looks clipped (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-25, review cycle 22 (1.4.0 validation)
+
+`ControlPanel.kt`: in the sideways stabiliser popover the 'On' chip is dim and its backing ends about 100 px short of the popover's edge.
+
+**Fix:** make the chip's backing span its cell; if it is disabled, say why. **Test:** screenshot of the popover.
+
+### - [ ] 545. 1.4.0 notes that don't match the code (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-25, review cycle 22 (1.4.0 validation)
+
+`ISSUES/CHANGELOG, ClipShape.kt ~99`: #531's write-up says about 160 px but about 133 px is drawn; #534's says a long exposure shows stop, but a long single shutter shows the busy ring; nextRotate's doc comment was left above lockedDeg's; #537's test compares screenPicture with itself rather than with the upright layout code, which repeats its constants.
+
+**Fix:** correct the notes, move the doc comment, and make the upright layout use LayoutRules.screenPicture's constants (one source) or test them against each other. **Test:** read-through; a test that fails if the two layouts' constants differ.

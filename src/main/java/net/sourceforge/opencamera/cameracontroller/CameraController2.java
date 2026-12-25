@@ -8018,6 +8018,16 @@ public class CameraController2 extends CameraController {
                 ( camera_settings.flash_value.equals("flash_frontscreen_auto") && fireAutoFlashFrontScreen() );
     }
 
+    /** Reelmark addition (1.4.0, #526): the white balance gains of the last capture result (red, green even, green odd,
+     *  blue), for Reelmark's own kelvin and tint estimate (the engine's convertRggbVectorToTemperature reads a camera's
+     *  gains, green near 1, as 15000 K); null before a result has given them. */
+    public float [] reelmarkWhiteBalanceGains() {
+        RggbChannelVector v = capture_result_white_balance_rggb;
+        if( !capture_result_has_white_balance_rggb || v == null )
+            return null;
+        return new float[]{v.getRed(), v.getGreenEven(), v.getGreenOdd(), v.getBlue()};
+    }
+
     @Override
     public boolean captureResultHasWhiteBalanceTemperature() {
         return capture_result_has_white_balance_rggb;

@@ -163,7 +163,10 @@ internal class SettingsScreen(private val a: CineActivity) {
         choice("CAMERA", "Long press takes", Prefs.HOLD_MS, TouchRules.HOLD_MS.map { "$it ms" }.toTypedArray(),
                 TouchRules.HOLD_MS.map { it.toString() }.toTypedArray(), intValue = true)
         toggle("CAMERA", "Back twice to leave Reelmark", Prefs.BACK_TWICE)
-        toggle("SCREEN", "Hide the phone's navigation bar (back then takes two swipes)", Prefs.HIDE_NAV)
+        // 1.4.0 (#527): the camera screen always hides the phone's bars; this is for Media and Settings
+        toggle("SCREEN", "Hide the phone's navigation bar in Media and Settings (back then takes two swipes)", Prefs.HIDE_NAV)
+        // 1.4.0 (#533): the themes, everywhere (the camera screen, Media, Settings and the dialogs)
+        choice("SCREEN", "Theme", Prefs.THEME, Look.PALETTES.map { it.title }.toTypedArray(), Look.PALETTES.map { it.key }.toTypedArray())
         choice("SCREEN", "Accent colour", Prefs.ACCENT_COLOR, Theme.ACCENTS.values.map { it.first }.toTypedArray(),
                 Theme.ACCENTS.keys.toTypedArray())
         // 1.1.0 (#300): where the picture sits, and the controls' style
@@ -178,6 +181,14 @@ internal class SettingsScreen(private val a: CineActivity) {
         toggle("SCREEN", "Left-handed (controls on the left when sideways)", Prefs.LEFT_HANDED)
         choice("CAMERA", "Level", Prefs.LEVEL_STYLE, Level.Style.entries.map { it.title }.toTypedArray(),
                 Level.Style.entries.map { it.key }.toTypedArray())
+        // 1.4.0 (#532): the level line's colour and strength, always with a dark outline
+        choice("CAMERA", "Level line colour", Prefs.LEVEL_COLOUR, LayoutRules.LEVEL_COLOURS.values.map { it.first }.toTypedArray(),
+                LayoutRules.LEVEL_COLOURS.keys.toTypedArray())
+        choice("CAMERA", "Level line strength", Prefs.LEVEL_WEIGHT, LayoutRules.LEVEL_WEIGHTS.map { it.second }.toTypedArray(),
+                LayoutRules.LEVEL_WEIGHTS.map { it.first }.toTypedArray())
+        // 1.4.0 (#536): the clip's (and photo's) direction fixed, the controls still turning with the phone
+        choice("CAMERA", "Recording direction", Prefs.REC_LOCK, ClipShape.LOCKS.map { it.second }.toTypedArray(),
+                ClipShape.LOCKS.map { it.first.toString() }.toTypedArray(), intValue = true)
         toggle("CAMERA", "Touch on the picture", Prefs.TOUCH_ON)
         choice("CAMERA", "A tap on the picture", Prefs.TAP_ACTION, TouchRules.Tap.entries.map { it.title }.toTypedArray(),
                 TouchRules.Tap.entries.map { it.key }.toTypedArray())
@@ -217,7 +228,7 @@ internal class SettingsScreen(private val a: CineActivity) {
         toggle("MONITORING", "Show audio meters", Prefs.SHOW_METERS)
         toggle("MONITORING", "Show histogram", Prefs.SHOW_HISTOGRAM)
         toggle("MONITORING", "Show storage", Prefs.SHOW_STORAGE)
-        toggle("MONITORING", "Show battery level", Prefs.SHOW_BATTERY)
+        toggle("MONITORING", "Show the clock and battery", Prefs.SHOW_BATTERY)
 
         choice("COLOUR", "LUT use", Prefs.COLOUR_MODE, arrayOf("No LUT", "Look recorded", "Log recorded, look on screen"), arrayOf("none", "look", "log"))
         // the proxy's own look: with "Log recorded" the clip keeps RM Log, the proxy the look (#212)
@@ -325,11 +336,11 @@ internal class SettingsScreen(private val a: CineActivity) {
                     then()
                     refresh()
                 }
-                .setNegativeButton("Cancel") { _, _ -> then() }.show()
+                .setNegativeButton("Cancel") { _, _ -> then() }.showThemed()
     }
 
     private fun info(title: String, text: String) {
-        dialog().setTitle(title).setMessage(text).setPositiveButton("OK", null).show()
+        dialog().setTitle(title).setMessage(text).setPositiveButton("OK", null).showThemed()
     }
 
     private fun versionName(): String = try {
@@ -668,7 +679,12 @@ internal class SettingsScreen(private val a: CineActivity) {
                 a.applyRequestKeys()
                 if (Prefs.str(Prefs.CODEC) != codecBefore) a.codecChanged() else a.preview.reopenCamera()
             }
-            Prefs.ACCENT_COLOR, Prefs.OVERLAY_OPACITY, Prefs.UI_STYLE -> a.recreate()   // every view takes the new look
+            Prefs.ACCENT_COLOR, Prefs.OVERLAY_OPACITY, Prefs.UI_STYLE, Prefs.THEME -> a.recreate()   // every view takes the new look
+            Prefs.REC_LOCK -> a.recLockChanged()   // 1.4.0 (#536)
+            Prefs.SHOW_BATTERY -> {
+                a.refreshAll()
+                a.relayout()
+            }
             Prefs.PREVIEW_LAYOUT -> a.relayout()   // the picture box moves (#300)
             Prefs.HIDE_NAV -> a.applySystemBars()
             Prefs.HISTO_STYLE, Prefs.READOUTS, Prefs.LEFT_HANDED -> {
@@ -814,7 +830,7 @@ internal class SettingsScreen(private val a: CineActivity) {
                     dialog().setTitle("Delete ${e.title}?").setMessage("The LUT file is removed from Reelmark. Clips keep its name in their notes.")
                             .setPositiveButton("Delete") { _, _ ->
                                 if (a.deleteLut(e.id)) openLuts()   // not the one in use during a take (#470)
-                            }.setNegativeButton("Cancel", null).show()
+                            }.setNegativeButton("Cancel", null).showThemed()
                 }
             }
         }
@@ -882,7 +898,7 @@ internal class SettingsScreen(private val a: CineActivity) {
                         a.showToast("Could not save the preset")
                     }
                 }
-                .setNegativeButton("Cancel", null).show()
+                .setNegativeButton("Cancel", null).showThemed()
     }
 
     private fun deletePreset() {
@@ -899,7 +915,7 @@ internal class SettingsScreen(private val a: CineActivity) {
                         Prefs.put(Prefs.PRESETS, all.toString())
                         a.showToast("Preset deleted: " + names[which])
                     }
-                    .setNegativeButton("Cancel", null).show()
+                    .setNegativeButton("Cancel", null).showThemed()
         } catch (_: Exception) {
             a.showToast("Could not read presets")
         }
@@ -929,7 +945,7 @@ internal class SettingsScreen(private val a: CineActivity) {
             }
             dialog().setTitle("Load preset")
                     .setItems(names.toTypedArray()) { _, which -> apply(all.optJSONObject(names[which])) }
-                    .setNegativeButton("Cancel", null).show()
+                    .setNegativeButton("Cancel", null).showThemed()
         } catch (_: Exception) {
             a.showToast("Could not read presets")
         }
@@ -975,7 +991,7 @@ internal class SettingsScreen(private val a: CineActivity) {
                     Prefs.reset()
                     reapply()
                 }
-                .setNegativeButton("Cancel", null).show()
+                .setNegativeButton("Cancel", null).showThemed()
     }
 
     // ------------------------------------------------------------------------------------------

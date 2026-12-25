@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(71).md](ISSUES(71).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(79).md](ISSUES(79).md); the rules for
 both lists are there.
 
 
@@ -461,3 +461,15 @@ both lists are there.
 | 521 | WebM | Feeding gap silence doesn't drain the encoder's output, so silence can block later sound or cut the end (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.5 validation): SoundFeed.put drains the Opus output after each refusal and each silence chunk, including the final settle, on the encoder thread only, giving up after 3 refusals; verified by a separate check; the cited unit tests run the real code and fail with the fix reverted (build/r41_revert.txt) (a lagging encoder is phone-only). |
 | 522 | WebM | A long silent stretch when the encoder runs slower than real time isn't logged (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.5 validation): start, catch-up and still-behind notes logged, phone-test webm-silence check (dry run FAIL/PASS in build/r41_dry.txt), docs; verified by a separate check; the cited unit tests run the real code and fail with the fix reverted (build/r41_revert.txt) (#524). |
 | 523 | WebM | A stuck sound thread with a stale backlog makes the stop wait the full 30 s (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.5 validation): joinSound extends only while the work left shrinks, ends after 3 s without progress, never past 30 s; verified by a separate check; the cited unit tests run the real code and fail with the fix reverted (build/r41_revert.txt). |
+| 524 | WebM | The slow-encoder silence notes have no rate limit (Low) | 2026-12-25 | 2026-12-25 | Cycle 22 (1.4.0 validation): note limiter at one a second with the held-back count, flushed at the end; reverted test fails. |
+| 525 | WebM | A sound thread stuck at end-of-stream keeps spinning until release (Low) | 2026-12-25 | 2026-12-25 | Cycle 22 (1.4.0 validation): queueEnd gives up after 2 s and drains between tries; reverted test fails. |
+| 526 | Readouts | On A, white balance reads 15000K and tint 0 whatever the light (Medium) | 2026-12-25 | 2026-12-25 | Cycle 22 (1.4.0 validation): WB gains read from capture results, DNG-style kelvin and Duv with smoothing, polled 5x a second; manual WB shows the manual value; real light still to see on the test phone. |
+| 528 | Layout | Uneven margins sideways: about 10 px above the left panel, about 75 px below it (Low) | 2026-12-25 | 2026-12-25 | Cycle 22 (1.4.0 validation): one safe area: margins equal left/right and top/bottom (about 32 px each sideways on the emulator). |
+| 529 | Layout | The rounded corners and the cutout cut into the UI (Medium) | 2026-12-25 | 2026-12-25 | Cycle 22 (1.4.0 validation): rounded-corner radii and cutout feed the safe area; no clipping with a 120 px simulated radius; real phone corners still to see. |
+| 530 | Layout | The TINT label's A badge is cut off at the screen's edge (Low) | 2026-12-25 | 2026-12-25 | Cycle 22 (1.4.0 validation): TINT label and A badge inside the screen in the turned and upright layouts (emulator). |
+| 531 | Layout | The histogram is about 50 px tall sideways in a column with room to spare (Low) | 2026-12-25 | 2026-12-25 | Cycle 22 (1.4.0 validation): histogram slot sized by the column; about 133 px drawn sideways, up from about 50. |
+| 532 | Level | The level line is thin and gets lost over the picture (Low) | 2026-12-25 | 2026-12-25 | Cycle 22 (1.4.0 validation): thicker line with a dark outline, colour and weight settings. |
+| 533 | Look | Themes: purple, pink and high contrast beside amber on graphite (Low, request) | 2026-12-25 | 2026-12-25 | Cycle 22 (1.4.0 validation): purple, pink and high-contrast palettes applied before any view, dialogs themed; contrast at least 5:1, high contrast 12:1. |
+| 534 | Photo | While a photo is taken the shutter shows the stop square (Low) | 2026-12-25 | 2026-12-25 | Cycle 22 (1.4.0 validation): photo shutter shows a dimmed disc with a running arc; stop stays for held burst, interval and stacking. |
+| 536 | Recording | A lock for the recording direction, the labels still turning (Medium, request) | 2026-12-25 | 2026-12-25 | Cycle 22 (1.4.0 validation): lock feeds the record rotation and clip/photo shape while the controls follow the phone; arrow and LOCKED mark; a real take still to see on the test phone. |
+| 537 | Layout | With auto-rotate off the picture shrinks and grows back when Reelmark turns its controls (Medium) | 2026-12-25 | 2026-12-25 | Cycle 22 (1.4.0 validation): the picture keeps its box when only the controls turn (same box in upright, side a and side b on the emulator). |

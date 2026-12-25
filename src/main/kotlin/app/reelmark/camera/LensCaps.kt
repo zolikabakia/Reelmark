@@ -39,6 +39,12 @@ class LensCaps(
         val focalLengths: FloatArray = FloatArray(0),
         val apertures: FloatArray = FloatArray(0),
         val minFocusDioptres: Float = 0f,
+        /** The colour matrices (CIE XYZ to the camera's RGB, row by row) and their reference lights' EXIF codes, for the
+         *  live white balance estimate (1.4.0, #526); null when the camera lists none. */
+        val colorMatrix1: DoubleArray? = null,
+        val colorMatrix2: DoubleArray? = null,
+        val illuminant1: Int = 21,
+        val illuminant2: Int = 0,
 ) {
     /** RAW capture (DNG) is offered. */
     val raw get() = CAP_RAW in capabilities && rawSizes.isNotEmpty()
@@ -207,6 +213,10 @@ class LensCaps(
                     focalLengths = physical.focalLengths,
                     apertures = physical.apertures,
                     minFocusDioptres = physical.minFocusDioptres,
+                    colorMatrix1 = physical.colorMatrix1 ?: logical.colorMatrix1,
+                    colorMatrix2 = if (physical.colorMatrix1 != null) physical.colorMatrix2 else logical.colorMatrix2,
+                    illuminant1 = if (physical.colorMatrix1 != null) physical.illuminant1 else logical.illuminant1,
+                    illuminant2 = if (physical.colorMatrix1 != null) physical.illuminant2 else logical.illuminant2,
             )
         }
 
@@ -270,7 +280,18 @@ class LensCaps(
                     focalLengths = get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS) ?: FloatArray(0),
                     apertures = get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES) ?: FloatArray(0),
                     minFocusDioptres = get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f,
+                    colorMatrix1 = matrix(get(CameraCharacteristics.SENSOR_COLOR_TRANSFORM1)),
+                    colorMatrix2 = matrix(get(CameraCharacteristics.SENSOR_COLOR_TRANSFORM2)),
+                    illuminant1 = get(CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT1) ?: 21,
+                    illuminant2 = get(CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT2)?.toInt() ?: 0,
             )
+        }
+
+        /** A colour transform as nine doubles, row by row. */
+        private fun matrix(t: android.hardware.camera2.params.ColorSpaceTransform?): DoubleArray? = try {
+            t?.let { m -> DoubleArray(9) { i -> m.getElement(i % 3, i / 3).toDouble() } }
+        } catch (_: RuntimeException) {
+            null
         }
     }
 }

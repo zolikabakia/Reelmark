@@ -434,11 +434,15 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
                         Log.w(TAG, "WebM sound: ${path.feed.filledFrames * 1000 / RATE} ms dropped or refused went in as silence in place" +
                                 (if (path.feed.owedFrames > 0) ", ${path.feed.owedFrames * 1000 / RATE} ms couldn't go in at the end" else "") + " (#517)")
                 }
-                val ii = s.dequeueInputBuffer(10_000)
-                if (ii >= 0) {
-                    s.queueInputBuffer(ii, 0, 0, System.nanoTime() / 1000, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                    ended = true
-                }
+                // the end of stream, given its own deadline (1.4.0, #525: an encoder that never gave an input buffer
+                // kept this loop spinning after the stop's wait had given up, until release() interrupted it)
+                val queued = WebmTiming.queueEnd({
+                    val ii = s.dequeueInputBuffer(10_000)
+                    if (ii >= 0) s.queueInputBuffer(ii, 0, 0, System.nanoTime() / 1000, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                    ii >= 0
+                }, { drainSound(s, info) }, { SystemClock.uptimeMillis() })
+                if (!queued) Log.w(TAG, "WebM sound: the encoder took no end of stream in ${WebmTiming.END_LIMIT_MS} ms; the sound ends where it is (#525)")
+                ended = true
             }
             drainSound(s, info)
         }
@@ -911,7 +915,9 @@ object WebmTiming {
                     private val paused: (Long) -> Boolean) {
         private val chunk = rate / 50
         val gaps = SoundGaps()
-        val feed = SoundFeed(channels, chunk, 3, drain, note)
+        /** The silence notes, at most one a second (1.4.0, #524). */
+        val notes = NoteLimiter(out = note)
+        val feed = SoundFeed(channels, chunk, 3, drain) { notes.note(it) }
 
         fun block(data: ShortArray, n: Int, firstFrame: Long, monoUs: Long, enc: (ShortArray, Int, Int) -> Int) {
             val frames = n / channels
@@ -921,7 +927,10 @@ object WebmTiming {
         }
 
         /** At the stop, after the last block: the silence still owed. */
-        fun end(enc: (ShortArray, Int, Int) -> Int) = feed.finish(enc)
+        fun end(enc: (ShortArray, Int, Int) -> Int) {
+            feed.finish(enc)
+            notes.flush()
+        }
 
         /** 20 ms chunks still to go in now, read as a settle goes (1.3.5, #523). */
         fun owedChunks(): Int = ((feed.pendingFrames + chunk - 1) / chunk).toInt()
@@ -965,6 +974,53 @@ object WebmTiming {
             t.join((deadline - now).coerceIn(1L, 50L))
         }
         return true
+    }
+
+    /** Lets at most one note through a [gapMs] (1.4.0, #524: an encoder that kept falling behind and catching up logged
+     *  a start and an end for each stretch, possibly many lines a second): the next one let through says how many were
+     *  held back meanwhile, and [flush] says the last one held back, with the count. [nowMs] is the clock. Unit-tested. */
+    class NoteLimiter(private val gapMs: Long = 1000, private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
+                      private val out: (String) -> Unit) {
+        private var last = Long.MIN_VALUE / 2
+        private var held = 0
+        private var lastHeld: String? = null
+
+        fun note(s: String) {
+            val t = nowMs()
+            if (t - last >= gapMs) {
+                out(if (held > 0) "$s (and $held more held back since the last, #524)" else s)
+                held = 0
+                lastHeld = null
+                last = t
+            } else {
+                held++
+                lastHeld = s
+            }
+        }
+
+        /** The last note held back, with how many there were (at a take's end). */
+        fun flush() {
+            val s = lastHeld ?: return
+            out(if (held > 1) "$s (the last of $held held back, #524)" else s)
+            held = 0
+            lastHeld = null
+            last = nowMs()
+        }
+    }
+
+    /** How long the end of stream waits for an input buffer (1.4.0, #525). */
+    const val END_LIMIT_MS = 2000L
+
+    /** Queues the end of stream: [tryQueue] until it takes it, [drain] between tries, at most [limitMs] by [nowMs];
+     *  false when it gave up (1.4.0, #525: 1.3.x tried until release() interrupted it). Unit-tested with an encoder
+     *  that never takes it. */
+    fun queueEnd(tryQueue: () -> Boolean, drain: () -> Unit, nowMs: () -> Long, limitMs: Long = END_LIMIT_MS): Boolean {
+        val t0 = nowMs()
+        while (true) {
+            if (tryQueue()) return true
+            drain()
+            if (nowMs() - t0 >= limitMs) return false
+        }
     }
 
     /** The longest one item of the sound's work takes when the encoder lags: three refusals of 10 ms each and a buffer. */

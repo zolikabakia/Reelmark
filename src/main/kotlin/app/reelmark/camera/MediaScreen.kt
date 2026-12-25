@@ -305,7 +305,7 @@ internal class MediaScreen(private val a: CineActivity) {
                         if (photos < s.size) "A clip's proxy copy is deleted too." else null,   // #239
                         if (photos > 0) "A photo's files go together (a RAW and its JPEG)." else null).joinToString(" "))   // #302
                 .setPositiveButton("Delete") { _, _ -> doDelete(s) }
-                .setNegativeButton("Cancel", null).show()
+                .setNegativeButton("Cancel", null).showThemed()
     }
 
     /** Deletes on the background thread (#42); clips Android wants confirmed (made by another

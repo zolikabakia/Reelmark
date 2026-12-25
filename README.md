@@ -19,7 +19,7 @@ logic of a well-known cinema camera app, with its own name, icon, look and wordi
 > emulator (Android 15, 4K and 1080p screens, a back camera and a three-lens front camera) and on a
 > real phone through `tools/phone-test.sh` (see [docs/PHONE-TESTING.md](docs/PHONE-TESTING.md); each
 > run's files are kept locally, and its results are summarised in the issue list and CHANGELOG.md).
-> What is still open, and what only a phone can show, is in [ISSUES(71).md](ISSUES(71).md).
+> What is still open, and what only a phone can show, is in [ISSUES(79).md](ISSUES(79).md).
 
 ## Download
 
@@ -32,6 +32,10 @@ To test on your own phone from Linux, see [docs/PHONE-TESTING.md](docs/PHONE-TES
 
 ## Features
 
+- **Layout (1.4.0)**: the picture first, thin edges, popovers beside the control that opened them, the
+  phone's bars hidden with Reelmark's own clock and battery, even margins clear of the cutout and the
+  rounded corners, and themes (amber on graphite, purple, pink, high contrast). See
+  [docs/LAYOUT.md](docs/LAYOUT.md).
 - **Camera screen** in portrait and both landscape directions, the picture always upright and the
   camera kept running through a turn of the phone. Held sideways (1.2.0) it is laid out like a
   monitor: the picture as large as it fits and centred, nothing over it but the guides; one control
@@ -161,6 +165,7 @@ See [BUILDING.md](BUILDING.md). In short: `gradlew assembleDebug` in this folder
 
 - [docs/ORIGINAL-NOTES.md](docs/ORIGINAL-NOTES.md): how the original behaves, screen by screen.
 - [docs/DESIGN.md](docs/DESIGN.md): how Reelmark is put together and where Open Camera ends.
+- [docs/LAYOUT.md](docs/LAYOUT.md): the camera screen's layout rules (1.4.0).
 - [docs/PERFORMANCE.md](docs/PERFORMANCE.md): start-up, smoothness and record-start measurements.
 - [docs/COLOUR.md](docs/COLOUR.md): RM Log, the LUT modes, the built-in looks and the GPU pipeline.
 - [docs/EMULATOR.md](docs/EMULATOR.md): the test phone, its cameras and how to drive it.

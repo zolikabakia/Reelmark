@@ -9,6 +9,40 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.4.0 (2026-12-25)
+
+**A calmer camera screen.** After the last phone test, the layout was the main thing to fix. It now
+follows a few simple rules (see docs/LAYOUT.md): the picture first, thin edges, few taps and nothing in
+the way.
+
+- **The phone's bars are gone from the camera screen** (`#527`). Swipe from an edge to see them for a
+  moment. Reelmark shows the clock, the battery and whether it is charging in a small pill that turns
+  with the controls (Settings > Show the clock and battery).
+- **Even margins, nothing cut off** (`#528`, `#529`, `#530`). The edges keep the same space on opposite
+  sides in every direction, clear of the camera cutout and the phone's rounded corners, so no panel,
+  label or A badge is clipped.
+- **Menus open beside what you tapped** (`#535`). A readout or tool opens a small panel next to it,
+  only as big as its contents. The readouts stay in view and nothing moves.
+- **The picture holds still when only the controls turn** (`#537`). With auto-rotate off, turning the
+  phone turns Reelmark's controls; the picture keeps its size and place instead of shrinking and
+  growing back.
+- **Auto shows what the camera is using** (`#526`). On A, the white balance now shows the camera's real
+  estimate in kelvin with its tint (it said 15000K and 0), smoothed so it doesn't flicker; shutter and
+  ISO update five times a second.
+- **A taller histogram** sideways, using the room the column has (`#531`).
+- **A level you can see** (`#532`): a thicker line with a dark outline, in white, amber, green, red, cyan
+  or magenta, thin, normal or bold (Settings > Level line colour and strength).
+- **Themes** (`#533`): purple, pink and high contrast (pure black and white with one bright accent and
+  heavier lines) beside amber on graphite, everywhere including Settings and the dialogs (Settings >
+  Theme).
+- **The shutter no longer shows a stop square while taking a photo** (`#534`): a ring runs round it
+  instead. The stop square is only for things a press ends, such as a take or a held burst.
+- **Recording direction lock** (`#536`): Settings > Recording direction keeps clips and photos upright
+  or sideways (either way) however you hold the phone. The controls still turn to face you, and an
+  arrow at the picture's edge shows which way is up in the clip.
+- Two small fixes for VP9 sound when the encoder is slow: its notes are limited to one a second
+  (`#524`), and the end of a take gives up after 2 seconds if the encoder takes nothing more (`#525`).
+
 ## 1.3.5 (2026-12-25)
 
 The last small fixes from the check of 1.3.4, all for a VP9 take's sound when its encoder is slow:

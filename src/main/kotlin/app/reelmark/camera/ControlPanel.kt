@@ -81,7 +81,11 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         if (formSet && l == landscape) return   // called at every layout sideways (#481)
         formSet = true
         landscape = l
-        box.setBackgroundColor(if (l) Theme.SCRIM else 0)
+        // a popover on its own rounded backing, sideways and upright (1.4.0, #535)
+        box.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(Theme.SCRIM)
+            cornerRadius = Theme.dp(12f)
+        }
         ruler.setVertical(l)
         chips.setVertical(l)
         sub.setVertical(l)
@@ -89,6 +93,16 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
     }
 
     val isOpen get() = mode != Mode.NONE
+
+    /** The popover's size for what it holds now, px (1.4.0, #535): a column ([column]) or a strip, at most [avail] long. */
+    fun popoverSize(column: Boolean, avail: Float): FloatArray {
+        val d = Theme.dp(1f)
+        val rows = listOf(chips, sub).count { it.visibility == View.VISIBLE }
+        val n = maxOf(if (chips.visibility == View.VISIBLE) chips.count else 0, if (sub.visibility == View.VISIBLE) sub.count else 0)
+        val keys = lock.visibility == View.VISIBLE || auto.visibility == View.VISIBLE
+        val s = LayoutRules.popoverSize(column, ruler.visibility == View.VISIBLE, rows, n, keys, avail / d)
+        return floatArrayOf(s[0] * d, s[1] * d)
+    }
 
     fun openCell() = mode.cell
 
@@ -576,8 +590,7 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
             }
             val n = (10000 - 2000) / 50 + 1
             rulerInts = IntArray(n) { 2000 + it * 50 }
-            val now = if (wbAuto && cc != null && cc.captureResultHasWhiteBalanceTemperature())
-                cc.captureResultWhiteBalanceTemperature() else k
+            val now = if (wbAuto) a.liveWbK() else k   // what the auto white balance uses (1.4.0, #526)
             var lo = 0
             var hi = n - 1
             var cur = 0
@@ -960,11 +973,8 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
             Mode.WB, Mode.TINT -> {
                 val on = !Prefs.bool(Prefs.WB_AUTO)
                 Prefs.edit().putBoolean(Prefs.WB_AUTO, on).putBoolean(Prefs.WB_LOCK, false).apply()
-                if (!on) {
-                    val cc = a.preview.cameraController
-                    if (cc != null && cc.captureResultHasWhiteBalanceTemperature())
-                        Prefs.put(Prefs.WB_K, (cc.captureResultWhiteBalanceTemperature() / 50f).roundToInt() * 50)
-                }
+                // auto off: the manual white balance starts from what auto was using (1.4.0, #526)
+                if (!on) Prefs.put(Prefs.WB_K, (a.liveWbK() / 50f).roundToInt() * 50)
                 applyWb()
             }
             Mode.EV -> {

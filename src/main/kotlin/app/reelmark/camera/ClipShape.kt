@@ -98,6 +98,24 @@ object ClipShape {
 
     /** The rotate button's next choice: follow the phone (-1), upright (0), landscape (1),
      *  landscape the other way (3), and back to following the phone. */
+    /** How the phone counts as held for the clip with the recording direction lock [lock] (1.4.0, #536: display rotation
+     *  0 upright, 1 sideways with the phone's top to the left, 3 with its top to the right; -1 off): the locked
+     *  direction, whatever the phone does, else [effective] (how it is held). The controls still turn with the phone. */
+    fun lockedDeg(lock: Int, effective: Int): Int = if (lock == 0 || lock == 1 || lock == 3) deviceDegFor(lock) else effective
+
+    /** The lock's choices for Settings: value, title. */
+    val LOCKS = listOf(-1 to "Follow the phone", 0 to "Always upright (vertical clip)", 1 to "Always sideways, top to the left",
+            3 to "Always sideways, top to the right")
+
+    fun lockTitle(lock: Int): String = LOCKS.firstOrNull { it.first == lock }?.second ?: LOCKS[0].second
+
+    /** The lock's mark on the picture: empty when off. */
+    fun lockShort(lock: Int): String = when (lock) {
+        0 -> "LOCKED UPRIGHT"
+        1, 3 -> "LOCKED SIDEWAYS"
+        else -> ""
+    }
+
     fun nextRotate(now: Int): Int = when (now) {
         -1 -> 0
         0 -> 1

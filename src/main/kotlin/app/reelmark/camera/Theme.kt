@@ -9,14 +9,34 @@ import kotlin.math.roundToInt
  *  Every size is in dp (scaled by the screen density), so the same layout fits a 4K 640 dpi phone
  *  and an ordinary 420 dpi phone.
  */
+/** Shows the dialog in the theme's colours (1.4.0, #533). */
+fun android.app.AlertDialog.Builder.showThemed(): android.app.AlertDialog = show().also { Theme.styleDialog(it) }
+
 object Theme {
-    const val BG = 0xFF141312.toInt()          // window
-    const val PANEL = 0xFF1E1C1A.toInt()       // cards, bars
-    const val PANEL_HI = 0xFF2A2724.toInt()    // pressed / raised
-    const val LINE = 0xFF3A3632.toInt()        // dividers, ticks
-    const val TEXT = 0xFFF4F1EC.toInt()
-    const val TEXT_DIM = 0xFF9C958C.toInt()
-    const val TEXT_OFF = 0xFF5C5650.toInt()    // unavailable controls
+    // the theme's surfaces and text (1.4.0, #533: Settings > Theme; Reelmark's graphite by default), set before any
+    // view is made
+    var BG = 0xFF141312.toInt()          // window
+        private set
+    var PANEL = 0xFF1E1C1A.toInt()       // cards, bars
+        private set
+    var PANEL_HI = 0xFF2A2724.toInt()    // pressed / raised
+        private set
+    var LINE = 0xFF3A3632.toInt()        // dividers, ticks
+        private set
+    var TEXT = 0xFFF4F1EC.toInt()
+        private set
+    var TEXT_DIM = 0xFF9C958C.toInt()
+        private set
+    var TEXT_OFF = 0xFF5C5650.toInt()    // unavailable controls
+        private set
+    /** Strokes this much heavier (the high-contrast theme's 1.5). */
+    var strokeScale = 1f
+        private set
+    /** The theme in use. */
+    var palette: Look.Palette = Look.PALETTES[0]
+        private set
+    /** Panels over the picture's edges (1.4.0): the theme's window colour, translucent. */
+    val EDGE_SCRIM get() = (0xC0 shl 24) or (BG and 0xFFFFFF)
     /** The accent (selection, auto badges, the level when level): amber unless chosen in
      *  Settings > Accent colour (0.4.0); set before the screen is built. */
     var ACCENT = 0xFFFFB43A.toInt()
@@ -64,10 +84,21 @@ object Theme {
 
     /** Applies the chosen accent, overlay opacity (percent) and style ([retro], 1.1.0, #300); before
      *  any view is made. */
-    fun applyLook(accentKey: String, opacityPct: Int, retro: Boolean = false) {
-        ACCENT = if (accentKey == "system") systemAccent else ACCENTS[accentKey]?.second ?: ACCENTS.getValue("amber").second
+    fun applyLook(accentKey: String, opacityPct: Int, retro: Boolean = false, themeKey: String = "graphite") {
+        val p = Look.palette(themeKey)
+        palette = p
+        BG = p.bg
+        PANEL = p.panel
+        PANEL_HI = p.panelHi
+        LINE = p.line
+        TEXT = p.text
+        TEXT_DIM = p.textDim
+        TEXT_OFF = p.textOff
+        strokeScale = p.strokeScale
+        val chosen = if (accentKey == "system") systemAccent else ACCENTS[accentKey]?.second ?: ACCENTS.getValue("amber").second
+        ACCENT = Look.accentFor(p, chosen, accentKey == "amber")
         ACCENT_INK = inkOn(ACCENT)
-        SCRIM = scrim(opacityPct)
+        SCRIM = Look.scrim(opacityPct, p.bg)
         // retro: the same controls, compact, in monospaced lettering like an old camera's display
         BOLD = if (retro) MONO else MODERN_BOLD
         REG = if (retro) MONO_REG else MODERN_REG
@@ -118,9 +149,26 @@ object Theme {
 
     fun fill(color: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
 
+    /** The darkest surface (the tab strip, the bands outside the safe area): the window colour a little darker. */
+    val DEEP: Int get() = Look.darker(BG)
+
+    /** A dialog in the theme's colours (1.4.0, #533): its panel, text and accent buttons. */
+    fun styleDialog(d: android.app.AlertDialog) {
+        d.window?.setBackgroundDrawable(android.graphics.drawable.GradientDrawable().apply {
+            setColor(PANEL)
+            cornerRadius = dp(16f)
+            setStroke(maxOf(1, (dp(1f) * strokeScale).roundToInt()), LINE)
+        })
+        for (b in intArrayOf(android.content.DialogInterface.BUTTON_POSITIVE, android.content.DialogInterface.BUTTON_NEGATIVE,
+                android.content.DialogInterface.BUTTON_NEUTRAL))
+            d.getButton(b)?.setTextColor(ACCENT)
+        d.findViewById<android.widget.TextView>(android.R.id.message)?.setTextColor(TEXT)
+        d.listView?.setBackgroundColor(PANEL)
+    }
+
     fun stroke(color: Int, widthDp: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = dp(widthDp)
+        strokeWidth = dp(widthDp) * strokeScale   // heavier in the high-contrast theme (1.4.0, #533)
         this.color = color
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND

@@ -3,6 +3,25 @@
 Measured on the project's 4K AVD (local name in $REELMARK_AVD; Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
 RAM), debug build, back camera unless noted.
 
+## 1.4.0 (2026-12-25): the layout overhaul (#526-#537)
+
+At 1080x2400 / 420 dpi, upright, preview layout fit (`build/r35_perf.py`), the emulator on software
+rendering (`-gpu swiftshader_indirect`; its host GPU path hung in 1.3.0), so the times are slower than the
+host-GPU figures below. Before: the committed 1.3.5 built in a scratch worktree; after: 1.4.0; the same
+emulator session, one after the other (outputs in `build/r42_perf_before.txt` and `build/r42_perf_after.txt`):
+
+| | 1.3.5 | 1.4.0 |
+|---|---|---|
+| cold start (am start -W TotalTime), median of 5 | 1291 ms | 1299 ms |
+| camera ready after onCreate, median of 5 | 1215 ms | 1224 ms |
+| idle camera screen, 10 s: janky frames / 90th percentile | 14.9 % / 17 ms | 20.5 % / 17 ms |
+
+No change beyond the emulator's own spread (its idle janky share has been 13-27 % since 1.2.0, the 90th
+percentile the same). The new per-frame work is small: the auto readouts are read five times a second
+and redrawn only when one changes, the white balance estimate is a few dozen arithmetic steps, and the
+popovers, safe area and turned picture are worked out at layout time only. The take's figures weren't
+measured: the script's UI dump found no Record node on either build in this session.
+
 ## 1.3.1 (2026-12-25): stills (#495)
 
 Single pictures, five presses each as soon as the shutter takes the next, three runs, the emulator's back

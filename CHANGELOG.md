@@ -9,6 +9,20 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.3.5 (2026-12-25)
+
+The last small fixes from the check of 1.3.4, all for a VP9 take's sound when its encoder is slow:
+
+- **A long silence no longer jams the sound** (`#521`). While a stretch of silence is put in, or when
+  the encoder turns sound away, Reelmark now takes what the encoder has finished first, so it has
+  room again. Before, a long silence could fill the encoder up, the sound after it went in as silence
+  too, and at the stop the end could be cut.
+- **When the encoder falls behind, it is logged** (`#522`): where the sound started to go in as
+  silence, where the encoder caught up and how long that lasted (or that it was still behind at the
+  end). The phone test reports it as `webm-silence`.
+- **A stuck stop gives up after 3 seconds without progress** (`#523`), instead of waiting up to 30
+  seconds for sound work that wasn't moving.
+
 ## 1.3.4 (2026-12-25)
 
 Fixes from the check of 1.3.3:
@@ -16,9 +30,11 @@ Fixes from the check of 1.3.3:
 - **A VP9 take's sound stays in step even when its encoder lags** (`#517`, which finishes `#513`).
   Every moment of sound the microphone gave goes in, in its place: when the encoder turns some of it
   away, or the reader had to drop some, silence takes its place before the sound that follows, so
-  nothing after it comes early.
+  nothing after it comes early. (Corrected in 1.3.5: in 1.3.4 a long silence could fill the encoder
+  up, so the sound after it, or the take's end, could still be lost, and nothing said so.)
 - **Stopping waits for the sound still to go in** (`#518`): the stop now waits as long as the sound
-  left needs, up to 30 seconds, instead of a fixed 3 seconds that could cut off its end.
+  left needs, up to 30 seconds, instead of a fixed 3 seconds that could cut off its end. (Corrected in
+  1.3.5: in 1.3.4 a stuck sound thread was waited on for the full 30 seconds.)
 - **The shutter stops showing a burst** when the camera closes between a held burst's pictures (`#519`).
 - **A photo keeps its format and drive from the press too** (`#520`), not only its zoom and shape,
   and a picture that doesn't come from a press no longer takes the last press's settings.

@@ -110,7 +110,9 @@ bash tools/phone-test.sh
 - Since 1.1.8 a 1.1.x step (about 3 minutes) also asks for you: it opens Media's viewer on a
   clip, a VP9 clip, a photo and a RAW + JPEG shot by itself (screenshots in `screens/viewer-*.png`);
   then two 12 s takes, MP4 and VP9: **clap twice** near the phone during each and say whether the
-  level meter jumped at once (the meter's own timing goes into `meter-log.txt` and `checks.txt`);
+  level meter jumped at once (the meter's own timing goes into `meter-log.txt` and `checks.txt`;
+  since 1.3.5 `webm-silence` fails if the VP9 take's encoder fell so far behind that some of its
+  sound went in as silence, with where that began, where it caught up and how long it lasted);
   then hold the phone **sideways** when asked, with Reelmark's rotate button keeping its screen
   upright, and say whether the labels turned to read level (`screens/turned-labels.png`).
   `bash tools/phone-test.sh --list-checks` lists every check a run writes, without a phone.

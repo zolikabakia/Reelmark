@@ -70,8 +70,11 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
     private var videoThread: Thread? = null
     private var soundThread: Thread? = null
 
-    /** The sound's work left (1.3.4, #518): blocks queued or being put in at the stop, and 20 ms chunks of silence owed. */
+    /** The sound's work left (1.3.4, #518): blocks queued or being put in at the stop; with [soundPath]'s silence owed. */
     @Volatile private var soundBacklog = 0
+
+    /** The take's sound path, for the stop's wait to read the silence still to go in (1.3.5, #523). */
+    @Volatile private var soundPath: WebmTiming.SoundPath? = null
     /** Whether the clip has its sound (an Opus encoder was found). */
     var withSound = false
         private set
@@ -206,8 +209,10 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
         videoThread?.join(8000)
         // as long as the sound's work left needs (1.3.4, #518: a fixed 3 s could end while a lagging encoder still put
         // in a full queue and the silence owed, which was then lost when the file closed)
-        if (!WebmTiming.joinSound(soundThread, { soundBacklog }))
-            Log.w(TAG, "WebM sound: still working at the stop's limit, $soundBacklog blocks left (#518)")
+        // the work left read as it goes, the silence owed included (1.3.5, #523: it wasn't updated during the last settle)
+        val left = { soundBacklog + (soundPath?.owedChunks() ?: 0) }
+        if (!WebmTiming.joinSound(soundThread, left))
+            Log.w(TAG, "WebM sound: no progress or still working at the stop's limit, ${left()} items left (#518, #523)")
         synchronized(lock) {
             // stopped before the sound's format came: the pictures are kept, without sound (#401)
             if (!started && !closed) startIf(WebmTiming.muxerStart(videoTrack, soundOn, soundTrack, 0L, stopping = true))
@@ -381,7 +386,11 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
         // reader dropped (1.3.3, #513) and any the encoder refused are owed and put in as silence before the next sound,
         // and only what really went in moves the timeline. 1.3.3 counted refused silence as done and lost a refused block
         // without counting it, so the sound after a lag landed early.
-        val path = WebmTiming.SoundPath(channels, RATE) { pauses.inside(it) }
+        // the encoder's output taken whenever it turns input away and between chunks of silence (1.3.5, #521: a full
+        // output holds a MediaCodec's input back, so three refusals ended a long silence and the sound after it went in
+        // as silence too, or the end was cut); a stretch of sound going in as silence is logged (1.3.5, #522)
+        val path = WebmTiming.SoundPath(channels, RATE, drain = { drainSound(s, info) }, note = { Log.w(TAG, it) }) { pauses.inside(it) }
+        soundPath = path
         val enc: (ShortArray, Int, Int) -> Int = { buf, off, n ->
             val q = queueSound(s, buf, off, n, timeline.nextPtsUs())
             timeline.queued(q)
@@ -398,7 +407,7 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
             path.block(b.data, b.n, b.firstFrame, b.monoUs, enc)
         }
         while (!ended && soundOn) {
-            soundBacklog = blocks.size + path.owedChunks()
+            soundBacklog = blocks.size
             if (running) {
                 val b = blocks.poll(20, java.util.concurrent.TimeUnit.MILLISECONDS)
                 if (b != null) handle(b)
@@ -414,7 +423,7 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
                     drained = true
                     val rest = WebmTiming.finishSound(stopReader, blocks)
                     rest.forEachIndexed { i, b ->
-                        soundBacklog = rest.size - i + path.owedChunks()
+                        soundBacklog = rest.size - i
                         handle(b)
                         drainSound(s, info)
                     }
@@ -793,8 +802,23 @@ object WebmTiming {
      *  and returns how many went in (whole frames; 0 when it had no room). What still doesn't go in after [tries]
      *  refusals in a row is owed, and owed frames go in as silence before anything after them, so a refused block or a
      *  refused stretch of silence never makes the sound after it land early. Unit-tested with a fake encoder. */
-    class SoundFeed(private val channels: Int, private val chunkFrames: Int, private val tries: Int = 3) {
+    class SoundFeed(private val channels: Int, private val chunkFrames: Int, private val tries: Int = 3,
+                    private val drain: () -> Unit = {}, private val note: (String) -> Unit = {}) {
         private val silence = ShortArray(chunkFrames * channels)
+
+        /** Frames still to go in (1.3.5, #523): what is owed and what the put under way hasn't put in yet, read by the
+         *  stop's wait from another thread. */
+        @Volatile var pendingFrames = 0L
+            private set
+
+        /** Frames that went in, sound and silence: where the sound is on its timeline. */
+        var fedFrames = 0L
+            private set
+
+        // a stretch of sound going in as silence (1.3.5, #522): where it began on the timeline (-1: none), and how
+        // much of the microphone's sound it has turned to silence
+        private var stretchFrom = -1L
+        private var stretchSound = 0L
 
         /** Frames that should be in the encoder by now and aren't. */
         var owedFrames = 0L
@@ -813,46 +837,81 @@ object WebmTiming {
         fun feed(data: ShortArray, frames: Int, enc: (ShortArray, Int, Int) -> Int) {
             settle(enc)
             if (owedFrames > 0) {
+                silenced(frames.toLong(), fedFrames + owedFrames)
                 owedFrames += frames
+                pendingFrames = owedFrames
                 return
             }
             put(data, frames.toLong(), enc)
         }
 
-        /** What is owed, as silence. */
+        /** What is owed, as silence; a stretch of sound gone in as silence ends when nothing is owed any more. */
         fun settle(enc: (ShortArray, Int, Int) -> Int) {
             if (owedFrames <= 0) return
             val o = owedFrames
             owedFrames = 0
             put(null, o, enc)
             filledFrames += o - owedFrames
+            if (owedFrames == 0L && stretchFrom >= 0) {
+                note("WebM sound: the encoder caught up at ${ms(fedFrames)} ms: from ${ms(stretchFrom)} ms, ${ms(fedFrames - stretchFrom)} ms " +
+                        "went in as silence, ${ms(stretchSound)} ms of it the microphone's sound (#522)")
+                stretchFrom = -1L
+                stretchSound = 0L
+            }
         }
+
+        /** At the stop: what is owed, and a stretch still under way said too (1.3.5, #522). */
+        fun finish(enc: (ShortArray, Int, Int) -> Int) {
+            settle(enc)
+            if (stretchFrom >= 0) note("WebM sound: the encoder was still behind at the end: from ${ms(stretchFrom)} ms, " +
+                    "${ms(stretchSound)} ms of the microphone's sound went in as silence, ${ms(owedFrames)} ms couldn't go in (#522)")
+        }
+
+        /** [frames] frames of the microphone's sound, from [at] on the timeline, are owed (so go in as silence). */
+        private fun silenced(frames: Long, at: Long) {
+            if (frames <= 0) return
+            if (stretchFrom < 0) {
+                stretchFrom = at
+                note("WebM sound: the encoder is behind: the sound goes in as silence from ${ms(at)} ms (#522)")
+            }
+            stretchSound += frames
+        }
+
+        private fun ms(frames: Long): Long = frames * 20 / chunkFrames
 
         private fun put(data: ShortArray?, frames: Long, enc: (ShortArray, Int, Int) -> Int) {
             var done = 0L
             var refused = 0
             while (done < frames && refused < tries) {
+                pendingFrames = owedFrames + frames - done
                 val left = frames - done
                 val shorts = if (data != null) enc(data, (done * channels).toInt(), (left * channels).toInt())
                 else enc(silence, 0, minOf(left, chunkFrames.toLong()).toInt() * channels)
                 val f = shorts / channels
-                if (f <= 0) refused++
-                else {
+                if (f <= 0) {
+                    refused++
+                    drain()   // a full output holds the input back: take it, then try again (1.3.5, #521)
+                } else {
                     refused = 0
                     done += f
+                    fedFrames += f
+                    if (data == null) drain()   // between chunks of silence, so a long one never fills the output (#521)
                 }
             }
             owedFrames += frames - done
+            if (data != null) silenced(frames - done, fedFrames)
+            pendingFrames = owedFrames
         }
     }
 
     /** One take's sound on its way to the encoder (1.3.4, #517), as the encoder thread runs it: the frames of blocks
      *  dropped before a block (outside pauses) owed as silence, then the block's own samples unless it falls in a
      *  pause. [paused] says whether a monotonic time (us) is inside a pause. Unit-tested with a fake encoder. */
-    class SoundPath(private val channels: Int, private val rate: Int, private val paused: (Long) -> Boolean) {
+    class SoundPath(private val channels: Int, private val rate: Int, drain: () -> Unit = {}, note: (String) -> Unit = {},
+                    private val paused: (Long) -> Boolean) {
         private val chunk = rate / 50
         val gaps = SoundGaps()
-        val feed = SoundFeed(channels, chunk)
+        val feed = SoundFeed(channels, chunk, 3, drain, note)
 
         fun block(data: ShortArray, n: Int, firstFrame: Long, monoUs: Long, enc: (ShortArray, Int, Int) -> Int) {
             val frames = n / channels
@@ -862,10 +921,10 @@ object WebmTiming {
         }
 
         /** At the stop, after the last block: the silence still owed. */
-        fun end(enc: (ShortArray, Int, Int) -> Int) = feed.settle(enc)
+        fun end(enc: (ShortArray, Int, Int) -> Int) = feed.finish(enc)
 
-        /** 20 ms chunks of silence owed now. */
-        fun owedChunks(): Int = ((feed.owedFrames + chunk - 1) / chunk).toInt()
+        /** 20 ms chunks still to go in now, read as a settle goes (1.3.5, #523). */
+        fun owedChunks(): Int = ((feed.pendingFrames + chunk - 1) / chunk).toInt()
 
         /** How many of the [frames] frames just before [beforeUs] fall outside a pause. */
         private fun unpaused(frames: Long, beforeUs: Long): Long {
@@ -883,15 +942,25 @@ object WebmTiming {
     }
 
     /** The stop's wait for the sound thread (1.3.4, #518): [baseMs] plus [STOP_ITEM_MS] for each item of work left
-     *  ([backlog]: blocks and 20 ms chunks of silence), lengthened while the work left needs more, at most [maxMs]
-     *  from the start. 1.3.3 waited 3 s whatever was left. True when the thread ended. Unit-tested. */
-    fun joinSound(t: Thread?, backlog: () -> Int, baseMs: Long = 3000, maxMs: Long = 30_000): Boolean {
+     *  ([backlog]: blocks and 20 ms chunks of silence), lengthened only as the work left shrinks, and ended by [stallMs]
+     *  with no progress (1.3.5, #523: 1.3.4 lengthened it for the work left alone, so a stuck thread with a stale
+     *  backlog was waited on the whole [maxMs]); at most [maxMs] from the start. 1.3.3 waited 3 s whatever was left.
+     *  True when the thread ended. Unit-tested. */
+    fun joinSound(t: Thread?, backlog: () -> Int, baseMs: Long = 3000, maxMs: Long = 30_000, stallMs: Long = 3000): Boolean {
         if (t == null) return true
         val start = System.nanoTime()
-        var deadline = (baseMs + backlog() * STOP_ITEM_MS).coerceAtMost(maxMs)
+        var left = backlog()
+        var deadline = (baseMs + left * STOP_ITEM_MS).coerceAtMost(maxMs)
+        var lastProgress = 0L
         while (t.isAlive) {
             val now = (System.nanoTime() - start) / 1_000_000
-            deadline = maxOf(deadline, now + backlog() * STOP_ITEM_MS).coerceAtMost(maxMs)
+            val b = backlog()
+            if (b < left) {
+                left = b
+                lastProgress = now
+                deadline = maxOf(deadline, now + b * STOP_ITEM_MS).coerceAtMost(maxMs)
+            }
+            if (now - lastProgress >= stallMs) return false
             if (now >= deadline) return false
             t.join((deadline - now).coerceIn(1L, 50L))
         }

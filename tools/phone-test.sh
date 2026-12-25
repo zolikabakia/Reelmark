@@ -30,7 +30,7 @@ check_viewer_log() {   # log, lines before
 }
 check_meter_log() {   # log, lines before, what the VP9 take recorded, where to keep the step's meter lines
   local ml longest lag lagmax
-  ml=$(log_from "$1" "$2" | grep -E "meter during the take|WebM sound read lag|take meter chain|meter during the MP4 take" || true)
+  ml=$(log_from "$1" "$2" | grep -E "meter during the take|WebM sound read lag|take meter chain|meter during the MP4 take|\(#522\)" || true)
   [ -n "${4:-}" ] && printf '%s\n' "$ml" > "$4"
   longest=$(printf '%s\n' "$ml" | grep -oE "the longest [0-9.]+ ms \([0-9]+ polls" | grep -oE "[0-9.]+ ms" | tr -d ' ms' | sort -n | tail -1)
   if [ -n "$longest" ]; then
@@ -46,6 +46,17 @@ check_meter_log() {   # log, lines before, what the VP9 take recorded, where to 
     check webm-read-lag 0 "the VP9 take logged no sound read lag"
   else
     check webm-read-lag skip "no VP9 encoder: the take was recorded as ${3:-nothing}"
+  fi
+  # 1.3.5 (#522): a stretch where the VP9 take's sound went in as silence because its encoder fell behind (its start,
+  # where it caught up and how long, or still behind at the end); none is wanted
+  local st
+  st=$(printf '%s\n' "$ml" | grep -F "(#522)" | sed 's/.*WebM sound: //' || true)
+  if [ -n "$st" ]; then
+    check webm-silence 0 "the VP9 encoder fell behind and sound went in as silence: $(printf '%s' "$st" | tr '\n' ';' | cut -c1-300)"
+  elif [ "${3:-}" = vp9 ]; then
+    check webm-silence 1 "no stretch of the VP9 take's sound went in as silence"
+  else
+    check webm-silence skip "no VP9 encoder: the take was recorded as ${3:-nothing}"
   fi
   # 1.3.0 (#499): the meter's whole chain, from the sound captured to the meter drawn, for each take
   local kind name ch avg src

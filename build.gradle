@@ -23,8 +23,8 @@ android {
         // throughout (#27); Android 8-10 would need a second code path for each.
         minSdk 30
         targetSdk 35
-        versionCode 32
-        versionName '1.3.4'   // the 1.3.3 validation: every WebM sound frame in its place (#517), the stop's wait, the shutter, the press's format
+        versionCode 33
+        versionName '1.3.5'   // the 1.3.4 validation: the WebM encoder's output taken while feeding (#521), silent stretches logged, the stop's stall
         // JPEG XL stills: libjxl (vendored in third_party/libjxl) built by ndk-build for phones
         // (arm64, 32-bit armeabi-v7a) and the emulator (x86_64); no CMake and no download needed
         externalNativeBuild {

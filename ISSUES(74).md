@@ -11,10 +11,10 @@ themselves; a separate review or the person checks the proof and moves it.
 
 | | Count |
 |---|---|
-| Open | 2 |
-| Fixed in part | 3 |
-| Fixed, not yet verified by a separate check | 73 |
-| Total here | 78 |
+| Open | 6 |
+| Fixed in part | 2 |
+| Fixed, not yet verified by a separate check | 66 |
+| Total here | 74 |
 
 Review cycle 1 (2026-12-22, four medium-depth reviews of Reelmark's own code, its engine changes, tools and build; see [REVIEW.md](REVIEW.md)) added #27-#74: 4 High, 19 Medium, 25 Low.
 
@@ -229,6 +229,8 @@ Review cycle 20 (1.3.x validation) (2026-12-24) verified 9 fixes (moved to FIXED
 
 1.3.2 (2026-12-25, the validation of 1.3.0 and 1.3.1): the Medium ones first: #505 (the volume key's zoom), #506 (the fused HDR zoomed; DNGs keep the whole frame), #507 (taps and faces through the zoom crop, Reelmark's and the physical one) and #510 (the VP9 sound drained before its end, a bounded queue), then #508, #509, #511 and #512 fixed, so #498 is fixed again; #25 and #502 need the test phone. Unit tests: Release132Test, 7 tests, each failing with its fix reverted (10 reverts, build/r38_revert.txt); emulator: build/r38_emu.txt. Counted by each row's latest status: 2 open (#25, #502), 3 fixed in part (#151, #157, #365), 73 fixed but not verified. Version 1.3.2 (code 30). **Test phone only:** the volume key and faces at 2x on the main lens, slow motion, #502.
 
+Review cycle 20 (1.3.2 validation) (2026-12-24) verified 8 fixes (moved to FIXED.md), found 1 fixed only in part, and added #513-#516: 0 High, 1 Medium, 3 Low.
+
 ## Work list
 
 | # | Area | Finding | Status |
@@ -301,16 +303,12 @@ Review cycle 20 (1.3.x validation) (2026-12-24) verified 9 fixes (moved to FIXED
 | 442 | Build | A version push can still be skipped or released from a later commit (Medium). Found 2026-12-24, review cycle 17. | Fixed 2026-12-24 (by Claude): each push to main gets its own concurrency group (run id), the release job too, and only the push that set versionName publishes it (compared with the branch before the push); a parallel create that loses is tolerated. To verify: push three commits within one build; none is cancelled and each version is released from its own commit. Completed 2026-12-24 after the 1.1.4 check: the release step compares versionName with the branch before the push (github.event.before, via the contents API), so a bump in any commit of a multi-commit push publishes; header comment updated. To verify: a two-commit push with the bump in the first releases it. |
 | 467 | Release | CHANGELOG has a 1.1.3 section that was never published, and 1.1.4's release notes don't carry its changes (Low). Found 2026-12-24, review cycle 19. | Fixed 2026-12-24 (by Claude): CHANGELOG notes under 1.1.3 that it shipped in 1.1.4, and the v1.1.4 release notes now include 1.1.3's changes. To verify: gh release view v1.1.4 lists #415-#418. |
 | 487 | Layout | In the column layout a toast lies over an open panel's top chips (Low). Found 2026-12-24, review cycle 20 (1.2.1 validation). | Fixed 2026-12-24 (1.2.2): in the column layout a message lies over the timecode while a panel is open (one line, cut short), above the panel, and under the timecode otherwise. To verify: Release122Test aMessageClearsAnOpenPanelInTheColumn (fails with the message under the timecode again, build/r35_revert.py, output in build/r35_revert.txt); emulator 2026-12-24 (build/r35_toast.py at 1080x2400 / 420 dpi turned once): over the timecode, clear of each open panel's chips, the app logging 378x91 px, one line (local sheet shots/r35/toast/). **Fixed in part, see #501** (cycle 20 (1.2.2 validation)). Fixed again 2026-12-25 by #501 (1.3.0; not yet verified). |
-| 498 | Camera | Zoom does nothing on the test phone (High). Found 2026-12-24, review cycle 20 (requests and heavy test). | Fixed 2026-12-25 (1.3.0): why: the engine (upstream) leaves every physical lens of a logical camera without zoom, and Reelmark lists a phone's lenses as those physical lenses, so the main lens offered no zoom; the emulator's back lens lists 1.0x to 1.0x, which showed a ruler of one step that did nothing. Now: a physical lens zooms by its own crop region, sent as a physical-camera key where the logical camera lists SCALER_CROP_REGION for physical lenses (engine change, ATTRIBUTION.md); where the lens can't zoom itself, Reelmark's own zoom crops the picture in its GPU pipeline and on saving (DigitalZoom, up to 4x): the preview (through the pipeline while zoomed), takes (also changed during a take), photos, stills and the long exposure's stack; no direct take is made while zoomed. Pinch (Reelmark's own on such a lens), the zoom panel (Reelmark's steps there) and a 'Zoom 2.0x' readout while pinching; the volume key says 'This lens can't zoom' where neither can. Every zoom logs the ratio in the request (CONTROL_ZOOM_RATIO, the physical crop region, or Reelmark's crop). To verify: Release130Test aPhysicalLensZoomsByItsCropRegionWhereTheCameraTakesOne, aLensWhoseZoomRunsFrom1xTo1xCantZoom, reelmarksOwnZoomCropsThePictureItTakes (six reverts fail, build/r36_revert.py, output in build/r36_revert.txt and build/r36_revert501.txt); emulator 2026-12-25 (build/r36_zoomtest.py, output in build/r36_zoom.txt; `--ei lens N --ef zoom_to 2`): on the back lens and the three front (physical) lenses, none of which can zoom itself on the emulator, the picture changed by 44-46 levels between 1x and 2x (local frames shots/r36/zoom/), and a 2x photo is 480x640, the upright half of the 1x photo's 960x1280; phone-test.sh's zoom step (the main lens at 2x, then pinch and the panel by hand). **Test phone only:** whether its main lens takes the physical crop region (the log says which zoom it uses), pinching by hand. **Fixed in part, see #505, #506** (cycle 20 (1.3.x validation)). Fixed again 2026-12-25 by #505 and #506 (1.3.2; not yet verified). |
 | 502 | Layout | The camera screen can go black with the rotate button locked sideways the other way and the level on (Medium). Found 2026-12-24, review cycle 20 (1.2.2 validation). | Open (2026-12-25, needs the test phone): not reproduced on the emulator in 60 frames with the 1.3.0 build: rotate_to 3 with the level on, the phone in its four poses five times (build/r36_black.py, build/r36_black_before.txt: 0 black of 20) and the whole 1.2.2 Video orientation sheet again (build/r36_orient_check.txt: 0 black of 40), so the logs show no race to fix. The 1.2.2 frames were black over the whole display, the status-bar strip included (0.0), which an app's own window can't do: that points to the emulator's display or capture, and the same emulator session later lost its whole display (the home screen too). Left open until the test phone shows it or shows it doesn't. |
-| 505 | Camera | The volume key doesn't use Reelmark's crop zoom and says the lens can't zoom (Medium). Found 2026-12-24, review cycle 20 (1.3.x validation). | Fixed 2026-12-25 (1.3.2): the volume key set to zoom drives the same zoom as a pinch and the panel (DigitalZoom.way: the lens's own zoom, else Reelmark's crop in 0.2x steps, none only in slow motion, where it says so). To verify: Release132Test theVolumeKeyZoomsByReelmarksCropWhereTheLensCant (fails reverted, build/r38_revert.py, output in build/r38_revert.txt); emulator 2026-12-25 (build/r38_emu.py, output in build/r38_emu.txt; the back lens, which can't zoom itself): two presses of volume up (`--es volume_action zoom`) gave Reelmark's crop at 1.2x and 1.4x (the app's log; local shots/r38/505_volume_up_twice.png). **Test phone only:** the volume key on the main lens. |
-| 506 | Photo | The fused HDR picture isn't zoomed by Reelmark's crop, while its kept frames are (Medium). Found 2026-12-24, review cycle 20 (1.3.x validation). | Fixed 2026-12-25 (1.3.2): the fused HDR picture is cropped by Reelmark's zoom like the frames kept beside it (PhotoSaver.zoomFor: processed and fused pictures as the preview showed them, a DNG not at all); README and CHANGELOG say DNGs keep the sensor's whole frame. To verify: Release132Test aFusedHdrIsCroppedByTheZoomAndADngIsNot (fails reverted, build/r38_revert.py, output in build/r38_revert.txt); emulator 2026-12-25 (build/r38_emu.py, output in build/r38_emu.txt; the back lens, which can't zoom itself): an HDR photo with its frames kept was 960x1200 at 1x and 480x600 at 2x, the fused picture and the three kept frames alike. |
-| 507 | Camera | Tap-to-focus/metering and face boxes are mapped to the full frame when zoomed (Medium). Found 2026-12-24, review cycle 20 (1.3.x validation). | Fixed 2026-12-25 (1.3.2): with Reelmark's crop a touch is mapped into the whole frame before the engine focuses and meters on it (DigitalZoom.toFrame: the centre plus the distance over the zoom; Reelmark's own tap actions keep the screen's point), and face boxes are drawn scaled about the centre as the picture is (FaceBoxes.onCanvas with the zoom); with a physical lens's crop region the engine's viewable rect is that region (engine change, ATTRIBUTION.md), so its tap and face conversions go through it. To verify: Release132Test aTapAndAFaceAreMappedThroughTheZoom (three reverts fail, build/r38_revert.py, output in build/r38_revert.txt); emulator 2026-12-25 (build/r38_emu.py, output in build/r38_emu.txt; the back lens, which can't zoom itself): at 2x a tap at 301,442 of the camera view went to 421,582 of the whole frame (the app's log). **Test phone only:** faces at 2x, and taps on a lens zoomed by its crop region. |
-| 508 | Recording | In slow motion the pinch zoom and the custom video frame change only the preview (Low). Found 2026-12-24, review cycle 20 (1.3.x validation). | Fixed 2026-12-25 (1.3.2): in slow motion (a take straight from the camera, uncropped) Reelmark's crop is off: a pinch crops nothing, the volume key and the panel say 'No zoom on this lens in slow motion', a crop set before goes back to 1x, and the picture box takes the take's real 16:9 whatever video frame is chosen (AspectRules.takeRatio); the lens's own zoom still works. To verify: Release132Test inSlowMotionThePreviewIsTheTakesShapeAndPinchCropsNothing (two reverts fail, build/r38_revert.py, output in build/r38_revert.txt). **Test phone only:** slow motion (the emulator's lenses list no high-speed rates). |
-| 509 | Photo | The last picture of a held burst gets the photo format and a loud save (Low). Found 2026-12-24, review cycle 20 (1.3.x validation). | Fixed 2026-12-25 (1.3.2): a released burst's picture still being taken keeps the burst's name, format and quiet save until it is in (PhotoRules.HoldNames; 1.3.1 cleared them at the release). To verify: Release132Test aReleasedBurstsLastPictureStaysTheBurstsUntilItIsIn (fails reverted, build/r38_revert.py, output in build/r38_revert.txt); emulator 2026-12-25 (build/r38_emu.py, output in build/r38_emu.txt; the back lens, which can't zoom itself): a 2 s hold with the photo format JPEG and the burst's HEIF saved RM_..._201.heic, _B02.heic, _B03.heic, every picture HEIF. |
-| 510 | WebM | Stopping a VP9 take can drop the last queued sound (Medium). Found 2026-12-24, review cycle 20 (1.3.x validation). | Fixed 2026-12-25 (1.3.2): the WebM sound queue is bounded (one second of 10 ms blocks; the reader waits for room) and, when the take stops, every block still queued goes into the encoder before the end of stream (WebmTiming.drainForEnd; 1.3.0 queued the end at once, dropping them). To verify: Release132Test theSoundStillQueuedAtTheStopGoesInBeforeTheEnd (fails reverted, build/r38_revert.py, output in build/r38_revert.txt); emulator 2026-12-25 (build/r38_emu.py, output in build/r38_emu.txt; the back lens, which can't zoom itself): a 4 s VP9 take's picture ends at 3812 ms and its sound at 3877 ms on the clip's timeline (the app's log at the muxer's end; there is no ffprobe on this computer). |
-| 511 | Recording | An unreadable custom ratio falls back to different shapes for the clip and the guide (Low). Found 2026-12-24, review cycle 20 (1.3.x validation). | Fixed 2026-12-25 (1.3.2): one fallback (16:9) for an unreadable custom ratio, for the clip and its frame-line guide alike (AspectRules.customRatio, guideRatio). To verify: Release132Test anUnreadableCustomRatioFallsBackAlikeForTheClipAndTheGuide (fails reverted, build/r38_revert.py, output in build/r38_revert.txt). |
-| 512 | Docs | CHANGELOG 1.3.1 lists 4:5 and 5:4 as different shapes (Low). Found 2026-12-24, review cycle 20 (1.3.x validation). | Fixed 2026-12-25 (1.3.2): CHANGELOG 1.3.1 now says a custom photo shape stands up or lies down as the phone is held (4:5 and 5:4 are the same shape turned); the 1.3.0 zoom wording is corrected too (the volume key, the HDR, taps and faces, slow motion, DNGs). To verify: read CHANGELOG.md's 1.3.0 and 1.3.1 sections. |
+| 510 | WebM | Stopping a VP9 take can drop the last queued sound (Medium). Found 2026-12-24, review cycle 20 (1.3.x validation). | Fixed 2026-12-25 (1.3.2): the WebM sound queue is bounded (one second of 10 ms blocks; the reader waits for room) and, when the take stops, every block still queued goes into the encoder before the end of stream (WebmTiming.drainForEnd; 1.3.0 queued the end at once, dropping them). To verify: Release132Test theSoundStillQueuedAtTheStopGoesInBeforeTheEnd (fails reverted, build/r38_revert.py, output in build/r38_revert.txt); emulator 2026-12-25 (build/r38_emu.py, output in build/r38_emu.txt; the back lens, which can't zoom itself): a 4 s VP9 take's picture ends at 3812 ms and its sound at 3877 ms on the clip's timeline (the app's log at the muxer's end; there is no ffprobe on this computer). **Fixed in part, see #513** (cycle 20 (1.3.2 validation)). |
+| 513 | WebM | When the encoder falls behind, the VP9 sound queue stalls the mic reader (meter freezes) and a block can still be lost at stop (Medium). Found 2026-12-24, review cycle 20 (1.3.2 validation). | Open |
+| 514 | Photo | After a failed last picture of a held burst, the next press takes the burst's name and format (Low). Found 2026-12-24, review cycle 20 (1.3.2 validation). | Open |
+| 515 | Photo | Photos take the zoom and aspect at save time, not at the press (Low). Found 2026-12-24, review cycle 20 (1.3.2 validation). | Open |
+| 516 | Touch | Swipes count as taps more easily when zoomed (Low). Found 2026-12-24, review cycle 20 (1.3.2 validation). | Open |
 
 ## Reference folder
 
@@ -856,15 +854,6 @@ Run 3 tested 0.5.0 on the test phone (docs/phone-runs/2026-12-23-phone-run3, git
 
 ## Review cycle 20 (requests and heavy test) findings in full
 
-### - [x] 498. Zoom does nothing on the test phone (High)
-
-- **Status:** Fixed 2026-12-25 (1.3.0): why: the engine (upstream) leaves every physical lens of a logical camera without zoom, and Reelmark lists a phone's lenses as those physical lenses, so the main lens offered no zoom; the emulator's back lens lists 1.0x to 1.0x, which showed a ruler of one step that did nothing. Now: a physical lens zooms by its own crop region, sent as a physical-camera key where the logical camera lists SCALER_CROP_REGION for physical lenses (engine change, ATTRIBUTION.md); where the lens can't zoom itself, Reelmark's own zoom crops the picture in its GPU pipeline and on saving (DigitalZoom, up to 4x): the preview (through the pipeline while zoomed), takes (also changed during a take), photos, stills and the long exposure's stack; no direct take is made while zoomed. Pinch (Reelmark's own on such a lens), the zoom panel (Reelmark's steps there) and a 'Zoom 2.0x' readout while pinching; the volume key says 'This lens can't zoom' where neither can. Every zoom logs the ratio in the request (CONTROL_ZOOM_RATIO, the physical crop region, or Reelmark's crop). To verify: Release130Test aPhysicalLensZoomsByItsCropRegionWhereTheCameraTakesOne, aLensWhoseZoomRunsFrom1xTo1xCantZoom, reelmarksOwnZoomCropsThePictureItTakes (six reverts fail, build/r36_revert.py, output in build/r36_revert.txt and build/r36_revert501.txt); emulator 2026-12-25 (build/r36_zoomtest.py, output in build/r36_zoom.txt; `--ei lens N --ef zoom_to 2`): on the back lens and the three front (physical) lenses, none of which can zoom itself on the emulator, the picture changed by 44-46 levels between 1x and 2x (local frames shots/r36/zoom/), and a 2x photo is 480x640, the upright half of the 1x photo's 960x1280; phone-test.sh's zoom step (the main lens at 2x, then pinch and the panel by hand). **Test phone only:** whether its main lens takes the physical crop region (the log says which zoom it uses), pinching by hand. Fixed again 2026-12-25 by #505 and #506 (1.3.2; not yet verified).
-- **Found:** 2026-12-24, review cycle 20 (requests and heavy test)
-
-`CineActivity zoom panel and pinch; engine CameraController2 (CONTROL_ZOOM_RATIO); LensCaps`: The person: the zoom has no purpose since it doesn't work.
-
-**Fix:** Find why: the zoom value not reaching the request (CONTROL_ZOOM_RATIO), the ratio range not read from the lens, the direct route ignoring it, or the pinch not wired; make pinch, the zoom panel and the readout work on every lens that can zoom, and say clearly when a lens can't. **Test:** Emulator: zoom 2x changes the picture and the request carries the ratio (log); phone: zoom by pinch and the panel.
-
 ## Review cycle 20 (1.2.2 validation) findings in full
 
 ### - [ ] 502. The camera screen can go black with the rotate button locked sideways the other way and the level on (Medium)
@@ -878,51 +867,6 @@ Run 3 tested 0.5.0 on the test phone (docs/phone-runs/2026-12-23-phone-run3, git
 
 ## Review cycle 20 (1.3.x validation) findings in full
 
-### - [x] 505. The volume key doesn't use Reelmark's crop zoom and says the lens can't zoom (Medium)
-
-- **Status:** Fixed 2026-12-25 (1.3.2): the volume key set to zoom drives the same zoom as a pinch and the panel (DigitalZoom.way: the lens's own zoom, else Reelmark's crop in 0.2x steps, none only in slow motion, where it says so). To verify: Release132Test theVolumeKeyZoomsByReelmarksCropWhereTheLensCant (fails reverted, build/r38_revert.py, output in build/r38_revert.txt); emulator 2026-12-25 (build/r38_emu.py, output in build/r38_emu.txt; the back lens, which can't zoom itself): two presses of volume up (`--es volume_action zoom`) gave Reelmark's crop at 1.2x and 1.4x (the app's log; local shots/r38/505_volume_up_twice.png). **Test phone only:** the volume key on the main lens.
-- **Found:** 2026-12-24, review cycle 20 (1.3.x validation)
-
-`CineActivity.kt:1549-1554`: if (canZoom()) ... else showToast(NO_ZOOM): on exactly the lenses #498 is about, the key says 'This lens can't zoom' though a 4x crop is available; the row and CHANGELOG overstate it.
-
-**Fix:** Drive the same zoom path as pinch/panel (camera zoom, else Reelmark's crop) from the volume key. **Test:** Unit test of the key's zoom choice; emulator: volume up on a lens without camera zoom gives 1.2x crop.
-
-### - [x] 506. The fused HDR picture isn't zoomed by Reelmark's crop, while its kept frames are (Medium)
-
-- **Status:** Fixed 2026-12-25 (1.3.2): the fused HDR picture is cropped by Reelmark's zoom like the frames kept beside it (PhotoSaver.zoomFor: processed and fused pictures as the preview showed them, a DNG not at all); README and CHANGELOG say DNGs keep the sensor's whole frame. To verify: Release132Test aFusedHdrIsCroppedByTheZoomAndADngIsNot (fails reverted, build/r38_revert.py, output in build/r38_revert.txt); emulator 2026-12-25 (build/r38_emu.py, output in build/r38_emu.txt; the back lens, which can't zoom itself): an HDR photo with its frames kept was 960x1200 at 1x and 480x600 at 2x, the fused picture and the three kept frames alike.
-- **Found:** 2026-12-24, review cycle 20 (1.3.x validation)
-
-`PhotoSaver.kt:308; PhotoMode.kt:279`: fuseHdr calls uprightCrop without the zoom, so a zoomed HDR shot saves the full frame while its _EV frames are cropped; DNGs aren't cropped (say so).
-
-**Fix:** Apply the zoom crop to the fused picture; note in the docs that DNGs keep the full sensor frame. **Test:** Unit test of the HDR crop at 2x; emulator: zoomed HDR photo matches the preview.
-
-### - [x] 507. Tap-to-focus/metering and face boxes are mapped to the full frame when zoomed (Medium)
-
-- **Status:** Fixed 2026-12-25 (1.3.2): with Reelmark's crop a touch is mapped into the whole frame before the engine focuses and meters on it (DigitalZoom.toFrame: the centre plus the distance over the zoom; Reelmark's own tap actions keep the screen's point), and face boxes are drawn scaled about the centre as the picture is (FaceBoxes.onCanvas with the zoom); with a physical lens's crop region the engine's viewable rect is that region (engine change, ATTRIBUTION.md), so its tap and face conversions go through it. To verify: Release132Test aTapAndAFaceAreMappedThroughTheZoom (three reverts fail, build/r38_revert.py, output in build/r38_revert.txt); emulator 2026-12-25 (build/r38_emu.py, output in build/r38_emu.txt; the back lens, which can't zoom itself): at 2x a tap at 301,442 of the camera view went to 421,582 of the whole frame (the app's log). **Test phone only:** faces at 2x, and taps on a lens zoomed by its crop region.
-- **Found:** 2026-12-24, review cycle 20 (1.3.x validation)
-
-`CameraController2.java:5015-5038 getViewableRect; CineActivity tap path`: getViewableRect only knows the engine's old crop; with Reelmark's crop or the physical crop region a tap near the edge of a 2x picture targets a point outside the visible view, and face boxes are misplaced.
-
-**Fix:** Map taps and faces through the current zoom crop (Reelmark's and the physical one). **Test:** Unit test of the tap mapping at 2x; emulator: a tap at the picture's corner at 2x sets the region at that corner (log).
-
-### - [x] 508. In slow motion the pinch zoom and the custom video frame change only the preview (Low)
-
-- **Status:** Fixed 2026-12-25 (1.3.2): in slow motion (a take straight from the camera, uncropped) Reelmark's crop is off: a pinch crops nothing, the volume key and the panel say 'No zoom on this lens in slow motion', a crop set before goes back to 1x, and the picture box takes the take's real 16:9 whatever video frame is chosen (AspectRules.takeRatio); the lens's own zoom still works. To verify: Release132Test inSlowMotionThePreviewIsTheTakesShapeAndPinchCropsNothing (two reverts fail, build/r38_revert.py, output in build/r38_revert.txt). **Test phone only:** slow motion (the emulator's lenses list no high-speed rates).
-- **Found:** 2026-12-24, review cycle 20 (1.3.x validation)
-
-`CineActivity.digitalPinch; TakeKind.kt:21; ControlPanel.kt:601`: Slow motion is always a direct take (uncropped), but pinch still crops the preview and a custom video frame shapes the preview box, so the recording doesn't match what was framed.
-
-**Fix:** Disable pinch crop and the custom frame in slow motion (with a note), or crop the take. **Test:** Unit test: in slow motion the preview box equals the take's shape and pinch is refused.
-
-### - [x] 509. The last picture of a held burst gets the photo format and a loud save (Low)
-
-- **Status:** Fixed 2026-12-25 (1.3.2): a released burst's picture still being taken keeps the burst's name, format and quiet save until it is in (PhotoRules.HoldNames; 1.3.1 cleared them at the release). To verify: Release132Test aReleasedBurstsLastPictureStaysTheBurstsUntilItIsIn (fails reverted, build/r38_revert.py, output in build/r38_revert.txt); emulator 2026-12-25 (build/r38_emu.py, output in build/r38_emu.txt; the back lens, which can't zoom itself): a 2 s hold with the photo format JPEG and the burst's HEIF saved RM_..._201.heic, _B02.heic, _B03.heic, every picture HEIF.
-- **Found:** 2026-12-24, review cycle 20 (1.3.x validation)
-
-`PhotoMode.kt:263, 412, 497`: holdStop() clears holdName at once, so the in-flight last picture is saved in the photo format instead of the held-burst format and not quietly.
-
-**Fix:** Keep the burst's name/format until the last requested picture is saved. **Test:** Unit test of the hold state across release; emulator: all frames of a hold share the burst format.
-
 ### - [x] 510. Stopping a VP9 take can drop the last queued sound (Medium)
 
 - **Status:** Fixed 2026-12-25 (1.3.2): the WebM sound queue is bounded (one second of 10 ms blocks; the reader waits for room) and, when the take stops, every block still queued goes into the encoder before the end of stream (WebmTiming.drainForEnd; 1.3.0 queued the end at once, dropping them). To verify: Release132Test theSoundStillQueuedAtTheStopGoesInBeforeTheEnd (fails reverted, build/r38_revert.py, output in build/r38_revert.txt); emulator 2026-12-25 (build/r38_emu.py, output in build/r38_emu.txt; the back lens, which can't zoom itself): a 4 s VP9 take's picture ends at 3812 ms and its sound at 3877 ms on the clip's timeline (the app's log at the muxer's end; there is no ffprobe on this computer).
@@ -932,20 +876,40 @@ Run 3 tested 0.5.0 on the test phone (docs/phone-runs/2026-12-23-phone-run3, git
 
 **Fix:** Drain the queue before end-of-stream (bounded queue with back-pressure). **Test:** Unit test of the drain; emulator: a VP9 take's sound runs to the picture's end (ffprobe durations).
 
-### - [x] 511. An unreadable custom ratio falls back to different shapes for the clip and the guide (Low)
+## Review cycle 20 (1.3.2 validation) findings in full
 
-- **Status:** Fixed 2026-12-25 (1.3.2): one fallback (16:9) for an unreadable custom ratio, for the clip and its frame-line guide alike (AspectRules.customRatio, guideRatio). To verify: Release132Test anUnreadableCustomRatioFallsBackAlikeForTheClipAndTheGuide (fails reverted, build/r38_revert.py, output in build/r38_revert.txt).
-- **Found:** 2026-12-24, review cycle 20 (1.3.x validation)
+### - [ ] 513. When the encoder falls behind, the VP9 sound queue stalls the mic reader (meter freezes) and a block can still be lost at stop (Medium)
 
-`AspectRules.videoRatio; OverlayDrawer.kt:316`: 16:9 for the clip but 2.39 for the frame-line guide (unreachable today because the dialog validates).
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 20 (1.3.2 validation)
 
-**Fix:** One fallback for both. **Test:** Unit test with a bad stored value.
+`rec/WebmWriter.kt:289, 326-334, 390-401, 749-756`: offerPaced blocks the reader while the queue is full, so the meter (computed per read) freezes, the mic buffer overruns and the frame counter drifts from the mic clock; an offer just after drainForEnd lands after end-of-stream, and a block held while the queue is full is dropped when running goes false.
 
-### - [x] 512. CHANGELOG 1.3.1 lists 4:5 and 5:4 as different shapes (Low)
+**Fix:** Never block the reader: drop the oldest block (counting the gap in the timeline) or grow the queue; take the final drain after the reader has stopped so nothing lands after end-of-stream. **Test:** Unit tests: a slow encoder never blocks the reader and the timeline stays right; no block offered after drainForEnd is lost.
 
-- **Status:** Fixed 2026-12-25 (1.3.2): CHANGELOG 1.3.1 now says a custom photo shape stands up or lies down as the phone is held (4:5 and 5:4 are the same shape turned); the 1.3.0 zoom wording is corrected too (the volume key, the HDR, taps and faces, slow motion, DNGs). To verify: read CHANGELOG.md's 1.3.0 and 1.3.1 sections.
-- **Found:** 2026-12-24, review cycle 20 (1.3.x validation)
+### - [ ] 514. After a failed last picture of a held burst, the next press takes the burst's name and format (Low)
 
-`CHANGELOG.md 1.3.1; AspectRules.parse`: parse folds 4:5 and 5:4 into 1.25 and the orientation follows the photo.
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 20 (1.3.2 validation)
 
-**Fix:** Say the orientation follows how the phone is held. **Test:** Read the CHANGELOG.
+`PhotoMode.kt:455, 484-489; PhotoRules HoldNames`: onError and onCameraClosed don't call hold.pictureDone(), so the next ordinary press saves quietly with the burst name and format.
+
+**Fix:** Clear the hold state on error and on camera close. **Test:** Unit test of HoldNames after an error.
+
+### - [ ] 515. Photos take the zoom and aspect at save time, not at the press (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 20 (1.3.2 validation)
+
+`PhotoSaver.kt:192, 247; PhotoMode.kt:266-279`: DigitalZoom.factor and aspect() are read inside the queued save job; an HDR fusion takes seconds, so changing the zoom while saves are queued crops earlier pictures with the new zoom.
+
+**Fix:** Capture zoom and aspect at the press and pass them to the save. **Test:** Unit test: a queued save keeps the press-time zoom after the zoom changes.
+
+### - [ ] 516. Swipes count as taps more easily when zoomed (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 20 (1.3.2 validation)
+
+`CineActivity.kt:3514-3526; Preview.java:690-707`: Taps are mapped on DOWN and UP, so the engine's swipe tolerance shrinks by the zoom: at 4x a swipe four times longer still counts as a tap and focuses.
+
+**Fix:** Decide tap vs swipe on screen coordinates before mapping (map only the final tap point). **Test:** Unit test of the tap decision at 4x.

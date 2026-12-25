@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(78).md](ISSUES(78).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(74).md](ISSUES(74).md); the rules for
 both lists are there.
 
 
@@ -441,3 +441,11 @@ both lists are there.
 | 501 | Layout | With a panel open, a sideways message is cut to about 17 characters (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.x validation): slim message beside the picture with a panel open; verified by a separate check; the cited unit tests fail with the fix reverted (build/r36_revert*.txt, r37_revert.txt). |
 | 503 | Layout | With auto-rotate off, Media and Settings can no longer turn sideways (Medium) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.x validation): Media/the viewer follow the phone with auto-rotate off, re-applied on tab and viewer changes; verified by a separate check; the cited unit tests fail with the fix reverted (build/r36_revert*.txt, r37_revert.txt). |
 | 504 | Layout | A sideways message's backing briefly lies over the readouts in the strip layout (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.x validation): readouts fade under a strip message; verified by a separate check; the cited unit tests fail with the fix reverted (build/r36_revert*.txt, r37_revert.txt). |
+| 498 | Camera | Zoom does nothing on the test phone (High) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.2 validation): completed by #505, #506 (verified); the physical crop on the main lens and pinching by hand are phone-only. |
+| 505 | Camera | The volume key doesn't use Reelmark's crop zoom and says the lens can't zoom (Medium) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.2 validation): the volume key uses DigitalZoom.way like pinch, 0.2x steps clamped 1-4x; verified by a separate check; the cited unit tests fail with the fix reverted (build/r38_revert.txt) (the main lens by hand is phone-only). |
+| 506 | Photo | The fused HDR picture isn't zoomed by Reelmark's crop, while its kept frames are (Medium) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.2 validation): fuseHdr crops with the same zoom as the kept frames, DNGs full frame and documented; verified by a separate check; the cited unit tests fail with the fix reverted (build/r38_revert.txt); emulator 480x600 for both at 2x. |
+| 507 | Camera | Tap-to-focus/metering and face boxes are mapped to the full frame when zoomed (Medium) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.2 validation): taps mapped to the frame before the engine reads them, faces by the inverse, exact at 1/2/4x and all rotations; engine change marked and in ATTRIBUTION.md; verified by a separate check; the cited unit tests fail with the fix reverted (build/r38_revert.txt) (#516; faces and the crop-region frame are phone-only). |
+| 508 | Recording | In slow motion the pinch zoom and the custom video frame change only the preview (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.2 validation): in slow motion Reelmark's crop and the custom frame are off, the lens's own zoom kept; verified by a separate check; the cited unit tests fail with the fix reverted (build/r38_revert.txt) (slow motion itself phone-only). |
+| 509 | Photo | The last picture of a held burst gets the photo format and a loud save (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.2 validation): HoldNames keep the burst name, format and quiet save until the last picture completes; verified by a separate check; the cited unit tests fail with the fix reverted (build/r38_revert.txt) (#514). |
+| 511 | Recording | An unreadable custom ratio falls back to different shapes for the clip and the guide (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.2 validation): clip and guide share customRatio() with a 16:9 fallback; verified by a separate check; the cited unit tests fail with the fix reverted (build/r38_revert.txt). |
+| 512 | Docs | CHANGELOG 1.3.1 lists 4:5 and 5:4 as different shapes (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.2 validation): CHANGELOG wording corrected. |

@@ -122,3 +122,5 @@ Requests and heavy test (2026-12-24 evening): #494-#500 filed (custom aspect rat
 Validation of 1.3.0/1.3.1 (2026-12-25): 9 verified; zoom #498 in part (#505 volume key, #506 HDR); #507-#512 new (tap focus when zoomed, slow motion framing, held burst last picture, WebM stop drops sound, two small ones).
 
 Validation of 1.3.2 (2026-12-25): 8 verified (completing zoom #498); #510 in part (#513); #514-#516 new (Low).
+
+Validation of 1.3.3 (2026-12-25): #514-#516 and #510 verified; #513 in part (#517); #518-#520 new (Low).

@@ -237,7 +237,14 @@ internal object PhotoSaver {
 
     /** Fuses the bracket [jpegs] into one HDR picture (ExposureFusion), band by band so only a
      *  few rows of each frame are in memory at once; upright and cropped to [aspect]. */
-    fun fuseHdr(jpegs: List<ByteArray>, aspect: PhotoRules.Aspect): Bitmap? {
+    /** What a saved picture is (1.3.2, #506). */
+    enum class Kind { PROCESSED, FUSED, DNG }
+
+    /** How much of Reelmark's zoom [zoom] a picture of [kind] is cropped by: a processed picture and a fused HDR as the
+     *  preview showed them, a DNG not at all (the camera's RAW keeps the sensor's whole frame). Pure; unit-tested. */
+    fun zoomFor(kind: Kind, zoom: Float): Float = if (kind == Kind.DNG) 1f else zoom
+
+    fun fuseHdr(jpegs: List<ByteArray>, aspect: PhotoRules.Aspect, zoom: Float = DigitalZoom.factor): Bitmap? {
         if (jpegs.size < 2) return null
         val t0 = SystemClock.uptimeMillis()
         // the three-argument form is Android 12+; Android 11 has only the older one (lint NewApi)
@@ -305,7 +312,8 @@ internal object PhotoSaver {
                 pool.shutdown()
             }
             val t1 = SystemClock.uptimeMillis()
-            val turned = uprightCrop(out, exifDegrees(jpegs[0]), aspect)
+            // zoomed as the preview showed it, like the frames kept beside it (1.3.2, #506)
+            val turned = uprightCrop(out, exifDegrees(jpegs[0]), aspect, zoomFor(Kind.FUSED, zoom))
             Log.i(TAG, "HDR: ${jpegs.size} exposures of ${w}x$h fused in ${SystemClock.uptimeMillis() - t0} ms (small copies ${tDecode - t0}, " +
                     "grid ${tPlan - tDecode}, band decode $decodeMs, fusion $fuseMs on $threads threads in bands of $band rows, " +
                     "upright ${SystemClock.uptimeMillis() - t1})")

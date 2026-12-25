@@ -739,6 +739,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         intent.getStringExtra("layout_clip_shape")?.let { Prefs.put(Prefs.CLIP_SHAPE, ClipShape.Mode.of(it).key) }
         // any launch (1.3.1, #494): the video frame (16:9, 2.39, 1.85, 4:3, 1:1, custom), its custom ratio, the custom photo shape
         for (k in listOf(Prefs.VIDEO_FRAME, Prefs.VIDEO_FRAME_CUSTOM, Prefs.PHOTO_CUSTOM_RATIO)) intent.getStringExtra(k)?.let { Prefs.put(k, it) }
+        // any launch (1.3.2, #505): what the volume keys do (off, system, shutter, zoom, exposure, iso, focus)
+        intent.getStringExtra("volume_action")?.let { Prefs.put(Prefs.VOLUME_ACTION, ControlRules.Volume.of(it).key) }
         // any test: the long exposure's read-back fails (#344)
         photo.stackFailForTest = intent.getBooleanExtra("stack_fail", false)
         photo.stackAeLockForTest = intent.getBooleanExtra("stack_ae_lock_test", false)   // #473
@@ -1546,12 +1548,21 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private fun volumeStep(act: ControlRules.Volume, dir: Int) {
         if (preview.cameraController == null) return
         when (act) {
-            ControlRules.Volume.ZOOM -> if (canZoom()) {
-                val z = (preview.cameraController.zoom + dir).coerceIn(0, preview.maxZoom)
-                Prefs.put(Prefs.ZOOM, z)
-                preview.zoomTo(z, false, false)
-                showToast(String.format(Locale.US, "Zoom %.1fx", preview.getZoomRatio(z)))
-            } else showToast(ControlRules.NO_ZOOM)   // said, not silently ignored (#498)
+            // the same zoom as a pinch and the panel (1.3.2, #505): the lens's own, else Reelmark's crop
+            ControlRules.Volume.ZOOM -> when (DigitalZoom.way(canZoom(), preview.isVideoHighSpeed)) {
+                DigitalZoom.Way.CAMERA -> {
+                    val z = (preview.cameraController.zoom + dir).coerceIn(0, preview.maxZoom)
+                    Prefs.put(Prefs.ZOOM, z)
+                    preview.zoomTo(z, false, false)
+                    showToast(String.format(Locale.US, "Zoom %.1fx", preview.getZoomRatio(z)))
+                }
+                DigitalZoom.Way.CROP -> {
+                    setDigitalZoom(DigitalZoom.keyStep(DigitalZoom.factor, dir))
+                    panel.refresh()
+                    showToast(String.format(Locale.US, "Zoom %.1fx", DigitalZoom.factor))
+                }
+                DigitalZoom.Way.NONE -> showToast(ControlRules.NO_ZOOM_SLOWMO)   // said, not silently ignored (#498, #508)
+            }
             ControlRules.Volume.EXPOSURE -> if (preview.supportsExposures() && autoExposure()) {
                 val ev = (Prefs.integer(Prefs.EV) + dir).coerceIn(preview.minimumExposure, preview.maximumExposure)
                 Prefs.put(Prefs.EV, ev)
@@ -2185,7 +2196,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     internal fun frameVertical(): Boolean = if (photo.on) heldUpright() else clipVertical()
 
     /** The picture box's long side over its short side: the photo's shape, or 16:9. */
-    private fun frameRatio(): Float = if (photo.on) photo.aspect().ratio.toFloat() else videoRatio().toFloat()
+    // the take's real shape: slow motion is the camera's 16:9, whatever frame is chosen (1.3.2, #508)
+    private fun frameRatio(): Float = if (photo.on) photo.aspect().ratio.toFloat()
+    else AspectRules.takeRatio(videoRatio(), ::preview.isInitialized && preview.isVideoHighSpeed).toFloat()
 
     /** The video frame's shape, long side over short (1.3.1, #494): 16:9, a cinema shape or the custom ratio. */
     internal fun videoRatio(): Double = AspectRules.videoRatio(Prefs.str(Prefs.VIDEO_FRAME), Prefs.str(Prefs.VIDEO_FRAME_CUSTOM))
@@ -2240,7 +2253,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     internal fun setDigitalZoom(f: Float) {
         val wasOn = DigitalZoom.on
         val before = DigitalZoom.factor
-        val now = DigitalZoom.set(f)
+        // slow motion comes straight from the camera, uncropped: no crop then (1.3.2, #508)
+        val now = DigitalZoom.set(if (::preview.isInitialized && preview.isVideoHighSpeed) 1f else f)
         if (now == before) return
         colour.zoomChanged()
         recorder.zoomChanged()
@@ -2327,6 +2341,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     /** Keep the next clip prepared, so the record button starts at once. */
     internal fun prepareRecorder() {
+        // slow motion comes straight from the camera, uncropped: Reelmark's zoom goes back to 1x (1.3.2, #508)
+        if (::preview.isInitialized && preview.isVideoHighSpeed && DigitalZoom.on) {
+            setDigitalZoom(1f)
+            showToast(ControlRules.NO_ZOOM_SLOWMO)
+        }
         // nothing is recorded in the Photo mode: no encoder or microphone held for it (#273)
         if (photo.on) {
             if (::recorder.isInitialized && !isRecording) recorder.unprepare()
@@ -3493,6 +3512,20 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     }
 
     override fun onPreviewTouch(event: MotionEvent) {
+        handlePreviewTouch(event)
+        // with Reelmark's zoom the engine focuses and meters where the touch lands on the zoomed picture, not where it
+        // would on the whole frame (1.3.2, #507); Reelmark's own actions above used the screen's point
+        if (!DigitalZoom.on) return
+        val v = preview.view ?: return
+        if (v.width <= 0 || v.height <= 0) return
+        val p = DigitalZoom.toFrame(event.x, event.y, v.width.toFloat(), v.height.toFloat(), DigitalZoom.factor)
+        if (event.actionMasked == MotionEvent.ACTION_UP)
+            Log.i(TAG, String.format(Locale.US, "tap at %.0f,%.0f on the picture zoomed %.1fx: %.0f,%.0f of the whole frame (#507)",
+                    event.x, event.y, DigitalZoom.factor, p[0], p[1]))
+        event.setLocation(p[0], p[1])
+    }
+
+    private fun handlePreviewTouch(event: MotionEvent) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 longPressed = false
@@ -3506,7 +3539,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> ui.removeCallbacks(holdTimer)
         }
         pictureGestures.onTouchEvent(event)
-        if (!canZoom()) digitalPinch.onTouchEvent(event)   // the engine's pinch is off on this lens (#498)
+        // the engine's pinch is off on this lens (#498); none in slow motion, whose take isn't cropped (#508)
+        if (DigitalZoom.way(canZoom(), preview.isVideoHighSpeed) == DigitalZoom.Way.CROP) digitalPinch.onTouchEvent(event)
         if (event.actionMasked != MotionEvent.ACTION_UP)
             return
         if (panel.isOpen) {   // a tap with a panel open only closes it

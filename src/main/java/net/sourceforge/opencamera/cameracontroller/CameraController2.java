@@ -5021,7 +5021,8 @@ public class CameraController2 extends CameraController {
         Rect crop_rect = previewBuilder != null ? previewBuilder.get(CaptureRequest.SCALER_CROP_REGION) : null;
         boolean correction_off = distortion_correction_mode == CaptureRequest.DISTORTION_CORRECTION_MODE_OFF;
         Rect pre_rect = correction_off ? characteristics.get(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE) : null;
-        int source = viewableRectSource(camera_settings.scalar_crop_region != null, crop_rect != null, correction_off, pre_rect != null);
+        int source = viewableRectSource(camera_settings.scalar_crop_region != null, crop_rect != null, correction_off, pre_rect != null,
+                camera_settings.reelmark_physical_crop != null);
         if( source != last_viewable_source ) {
             // which branch runs, once per change (the rect is asked for with every face frame)
             last_viewable_source = source;
@@ -5029,6 +5030,9 @@ public class CameraController2 extends CameraController {
         }
         if( source == VIEWABLE_APP_CROP || source == VIEWABLE_REQUEST_CROP )
             return crop_rect;
+        // Reelmark (1.3.2, #507): a physical lens zoomed by its own crop region: taps and faces are mapped through it
+        if( source == VIEWABLE_PHYSICAL_CROP )
+            return new Rect(camera_settings.reelmark_physical_crop);
         Rect sensor_rect = source == VIEWABLE_PRE_CORRECTION ? pre_rect : characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
         sensor_rect = new Rect(sensor_rect);
         sensor_rect.right -= sensor_rect.left;
@@ -5043,8 +5047,9 @@ public class CameraController2 extends CameraController {
     public static final int VIEWABLE_REQUEST_CROP = 1;      // the request's crop region (lens correction on)
     public static final int VIEWABLE_PRE_CORRECTION = 2;    // the pre-correction active array (lens correction off)
     public static final int VIEWABLE_ACTIVE = 3;            // the active array
+    public static final int VIEWABLE_PHYSICAL_CROP = 4;     // Reelmark (1.3.2, #507): a physical lens's zoom crop region
     private static final String [] VIEWABLE_SOURCE_NAMES = {"the engine's zoom crop", "the request's crop region",
-            "the pre-correction active array (lens correction off)", "the active array"};
+            "the pre-correction active array (lens correction off)", "the active array", "the physical lens's zoom crop (#507)"};
     private int last_viewable_source = -1;
 
     /** Reelmark (#447): which frame focus, metering and face regions are mapped in. [appCrop]: the
@@ -5054,6 +5059,13 @@ public class CameraController2 extends CameraController {
      *  crop beats the pre-correction array: a template's crop region is ignored. Pure; unit-tested
      *  (Release115Test). */
     public static int viewableRectSource(boolean appCrop, boolean requestCrop, boolean correctionOff, boolean hasPreCorrection) {
+        return viewableRectSource(appCrop, requestCrop, correctionOff, hasPreCorrection, false);
+    }
+
+    /** Reelmark (1.3.2, #507): as above, a physical lens's zoom crop region first. Pure; unit-tested. */
+    public static int viewableRectSource(boolean appCrop, boolean requestCrop, boolean correctionOff, boolean hasPreCorrection, boolean physicalCrop) {
+        if( physicalCrop )
+            return VIEWABLE_PHYSICAL_CROP;
         if( appCrop && requestCrop )
             return VIEWABLE_APP_CROP;
         if( correctionOff )

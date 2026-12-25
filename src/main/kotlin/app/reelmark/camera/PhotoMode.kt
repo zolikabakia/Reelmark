@@ -223,7 +223,7 @@ internal class PhotoMode(private val a: CineActivity) {
             state = State.IDLE
             return
         }
-        name = holdName ?: CineAppInterface.clipName()
+        name = hold.name ?: CineAppInterface.clipName()
         pressUptime = SystemClock.uptimeMillis()
         lastPressToCapture = -1
         lastPressToPicture = -1
@@ -260,7 +260,7 @@ internal class PhotoMode(private val a: CineActivity) {
     /** One JPEG from the camera. */
     fun onJpeg(data: ByteArray) {
         gotPicture()
-        val f = if (holdActive || holdName != null) holdFormat() else format()
+        val f = if (hold.burstPicture) holdFormat() else format()
         if (!f.processed) return   // RAW only: the engine's JPEG is not kept
         val n = nameNow()
         save("${f.title}") { PhotoSaver.saveProcessed(a, data, n, f, aspect(), quality()) }
@@ -354,6 +354,7 @@ internal class PhotoMode(private val a: CineActivity) {
             state = State.IDLE
             noteReady()
         }
+        hold.pictureDone()   // a released burst's last picture is in (#509)
         a.refreshShutter()
     }
 
@@ -363,11 +364,10 @@ internal class PhotoMode(private val a: CineActivity) {
     // ---- holding the shutter (1.3.1, #496) ----
 
     /** A held burst runs: how many it has taken, its name, when it began and when it took its last. */
-    @Volatile var holdActive = false
-        private set
+    private val hold = PhotoRules.HoldNames()
+    val holdActive: Boolean get() = hold.active
     @Volatile var holdTaken = 0
         private set
-    private var holdName: String? = null
     private var holdBase = ""
     private var holdStartMs = 0L
     private var holdLastMs = 0L
@@ -395,7 +395,7 @@ internal class PhotoMode(private val a: CineActivity) {
         }
         if (drive() != PhotoRules.Drive.SINGLE || holdActive) return   // the other drives take their own pictures
         holdBase = name.ifEmpty { CineAppInterface.clipName() }
-        holdActive = true
+        hold.start()
         holdTaken = 1   // the press's own picture is the burst's first
         holdStartMs = pressUptime
         holdLastMs = pressUptime
@@ -408,8 +408,7 @@ internal class PhotoMode(private val a: CineActivity) {
     /** The shutter is released: the burst ends. */
     fun holdStop() {
         if (!holdActive) return
-        holdActive = false
-        holdName = null
+        hold.release(inFlight = state != State.IDLE)   // a picture being taken stays the burst's (#509)
         a.ui.removeCallbacks(holdTick)
         val ms = SystemClock.uptimeMillis() - holdStartMs
         Log.i(TAG, String.format(java.util.Locale.US, "burst held: %d pictures in %d ms (%.1f a second) (#496)",
@@ -433,7 +432,7 @@ internal class PhotoMode(private val a: CineActivity) {
                 holdTaken++
                 holdLastMs = now
                 // the first picture was named by its press: the burst's names follow it
-                holdName = PhotoRules.burstName(holdBase, holdTaken)
+                hold.next(holdBase, holdTaken)
                 state = State.CAPTURING
                 takeOne()
                 a.refreshShutter()
@@ -494,7 +493,7 @@ internal class PhotoMode(private val a: CineActivity) {
     private fun quality() = Prefs.integer(Prefs.JPEG_QUALITY).coerceIn(50, 100)
 
     /** Saves on the photo thread, one after another; counts and says what happened. */
-    private fun save(what: String, quiet: Boolean = holdActive || holdName != null, job: () -> android.net.Uri?) {
+    private fun save(what: String, quiet: Boolean = hold.burstPicture, job: () -> android.net.Uri?) {
         pending.incrementAndGet()
         work.execute {
             val t0 = SystemClock.uptimeMillis()

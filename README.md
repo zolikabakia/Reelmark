@@ -52,7 +52,8 @@ To test on your own phone from Linux, see [docs/PHONE-TESTING.md](docs/PHONE-TES
   equivalent focal length; ranges clamped to the lens (and the shutter to the frame rate).
 - **Tools:** slate (reel, scene, take, interior/exterior, day/night, good take; take counts up
   after each clip), zoom (pinch, the panel or a volume key, on every lens: the lens's own zoom,
-  or Reelmark's own crop up to 4x where the lens has none, 1.3.0), stabilisation, exposure
+  or Reelmark's own crop up to 4x where the lens has none, 1.3.0; taps and face boxes follow it,
+  DNGs keep the sensor's whole frame, none in slow motion, 1.3.2), stabilisation, exposure
   compensation, manual focus.
 - **Monitoring:** false colour, safe area, frame guides (2.39:1, 1.85:1, 4:3, 1:1, 9:16), grids,
   focus assist (focus peaking in a chosen colour that ignores sensor noise, with an adjustable

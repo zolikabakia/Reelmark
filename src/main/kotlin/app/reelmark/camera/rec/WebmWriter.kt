@@ -208,6 +208,9 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
             // what waited for the microphone's clock goes in as it is (#424)
             if (heldSound.isNotEmpty() && started && !closed) flushHeldSound()
             closed = true
+            // debug builds (1.3.2, #510): where the picture and the sound end on the clip's timeline
+            if (net.sourceforge.opencamera.BuildConfig.DEBUG)
+                Log.i(TAG, "WebM end: the picture to ${lastVideoUs / 1000} ms, the sound to ${lastSoundUs / 1000} ms (#510)")
             val m = muxer
             check(started && m != null) { "no frame reached the WebM clip" }
             try {
@@ -282,7 +285,8 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
      *  it wait, the microphone's buffer stayed full and every read (and the meter) came ~165 ms late. */
     private fun soundLoop(s: MediaCodec) {
         val r = record ?: return
-        val blocks = java.util.concurrent.LinkedBlockingQueue<Block>()
+        // bounded (1.3.2, #510): a reader ahead of a lagging encoder waits for room instead of growing the queue
+        val blocks = java.util.concurrent.LinkedBlockingQueue<Block>(WebmTiming.SOUND_QUEUE_BLOCKS)
         val reading = java.util.concurrent.atomic.AtomicBoolean(true)
         val reader = Thread({ guarded("sound reader") { readLoop(r, blocks, reading) } }, "rm-webm-read")
         reader.priority = Thread.MAX_PRIORITY
@@ -326,7 +330,8 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
                 val endUs = monoUs + (n / channels) * 1_000_000L / RATE
                 level.add(peak, sq, n.toLong(), endUs * 1000, readNs)
                 noteReadLag(endUs)
-                blocks.put(Block(buf, n, monoUs, anchorNs, first))
+                if (!WebmTiming.offerPaced(blocks, Block(buf, n, monoUs, anchorNs, first)) { reading.get() && running && soundOn })
+                    break
             } else {
                 // nothing came: wait a little, and after 2 s drop the sound, not the take (#390)
                 val now = SystemClock.uptimeMillis()
@@ -358,29 +363,43 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
             // start) at once, whether or not the take is paused then (#390)
             queueSound(s, silence, silence.size, us - 20_000)
         }
+        var drained = false
+        fun handle(b: Block) {
+            framesSeen = b.firstFrame + b.n / channels
+            // a start timed on the fallback clock is corrected once the microphone's clock is known (#399)
+            if (!anchored && b.anchorNs >= 0) {
+                anchored = true
+                timeline.anchor(b.anchorNs)
+            }
+            begin(b.monoUs, b.anchorNs < 0, b.firstFrame)
+            if (!pauses.inside(b.monoUs)) {
+                // only what really went in counts: a full encoder costs those samples, and
+                // the encoder's own count of samples stays the timeline's (#398)
+                var q = queueSound(s, b.data, b.n, timeline.nextPtsUs())
+                if (q == 0) q = queueSound(s, b.data, b.n, timeline.nextPtsUs())
+                timeline.queued(q)
+            }
+        }
         while (!ended && soundOn) {
             if (running) {
                 val b = blocks.poll(20, java.util.concurrent.TimeUnit.MILLISECONDS)
-                if (b != null) {
-                    framesSeen = b.firstFrame + b.n / channels
-                    // a start timed on the fallback clock is corrected once the microphone's clock is known (#399)
-                    if (!anchored && b.anchorNs >= 0) {
-                        anchored = true
-                        timeline.anchor(b.anchorNs)
-                    }
-                    begin(b.monoUs, b.anchorNs < 0, b.firstFrame)
-                    if (!pauses.inside(b.monoUs)) {
-                        // only what really went in counts: a full encoder costs those samples, and
-                        // the encoder's own count of samples stays the timeline's (#398)
-                        var q = queueSound(s, b.data, b.n, timeline.nextPtsUs())
-                        if (q == 0) q = queueSound(s, b.data, b.n, timeline.nextPtsUs())
-                        timeline.queued(q)
-                    }
-                } else if (SystemClock.uptimeMillis() - startMs > 200) {
+                if (b != null) handle(b)
+                else if (SystemClock.uptimeMillis() - startMs > 200) {
                     // a microphone slow to start: the timeline (and the encoder's format) from now
                     begin(System.nanoTime() / 1000, true, framesSeen)
                 }
             } else {
+                // the take stops: every block already read goes in before the end of stream (1.3.2, #510: it was
+                // dropped when the encoder had lagged, clipping the sound's end)
+                if (!drained) {
+                    drained = true
+                    val rest = WebmTiming.drainForEnd(blocks)
+                    for (b in rest) {
+                        handle(b)
+                        drainSound(s, info)
+                    }
+                    if (rest.isNotEmpty()) Log.i(TAG, "WebM sound: ${rest.size} blocks still queued at the stop went in before the end (#510)")
+                }
                 val ii = s.dequeueInputBuffer(10_000)
                 if (ii >= 0) {
                     s.queueInputBuffer(ii, 0, 0, System.nanoTime() / 1000, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
@@ -725,6 +744,19 @@ object WebmTiming {
         /** The peak since the last take (0..32768), the rest kept. */
         @Synchronized fun takePeak(): Int = peak.also { peak = 0 }
     }
+
+    /** The sound blocks (10 ms each) a take may hold between reading and encoding (1.3.2, #510): one second. */
+    const val SOUND_QUEUE_BLOCKS = 100
+
+    /** Puts [item] into [queue], waiting for room while [keepGoing]; false when it gave up (the take ended). */
+    fun <T> offerPaced(queue: java.util.concurrent.BlockingQueue<T>, item: T, keepGoing: () -> Boolean): Boolean {
+        while (!queue.offer(item, 20, java.util.concurrent.TimeUnit.MILLISECONDS))
+            if (!keepGoing()) return false
+        return true
+    }
+
+    /** Every block still queued when a take stops, oldest first, the queue then empty (1.3.2, #510). Unit-tested. */
+    fun <T> drainForEnd(queue: java.util.concurrent.BlockingQueue<T>): List<T> = ArrayList<T>().also { queue.drainTo(it) }
 
     /** A 16-bit sample's full scale (#464): |-32768| is the largest. */
     const val FULL_SCALE = 32768.0

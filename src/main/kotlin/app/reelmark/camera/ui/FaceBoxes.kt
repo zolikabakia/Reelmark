@@ -10,13 +10,17 @@ internal object FaceBoxes {
     /** A face's two rects as left, top, right, bottom. */
     class FaceRects(val camera: IntArray, val view: IntArray)
 
-    /** The box on the overlay's canvas, into [out] (left, top, right, bottom). */
-    fun onCanvas(face: FaceRects, offX: Float, offY: Float, out: FloatArray): FloatArray {
+    /** The box on the overlay's canvas, into [out] (left, top, right, bottom); with Reelmark's zoom [zoom] the box
+     *  is scaled about the centre of the [fullW] x [fullH] view, as the picture is (1.3.2, #507). */
+    fun onCanvas(face: FaceRects, offX: Float, offY: Float, out: FloatArray, fullW: Float = 0f, fullH: Float = 0f, zoom: Float = 1f): FloatArray {
         val v = face.view
-        out[0] = v[0] - offX
-        out[1] = v[1] - offY
-        out[2] = v[2] - offX
-        out[3] = v[3] - offY
+        val z = maxOf(1f, zoom)
+        val cx = fullW / 2
+        val cy = fullH / 2
+        out[0] = cx + (v[0] - cx) * z - offX
+        out[1] = cy + (v[1] - cy) * z - offY
+        out[2] = cx + (v[2] - cx) * z - offX
+        out[3] = cy + (v[3] - cy) * z - offY
         return out
     }
 }

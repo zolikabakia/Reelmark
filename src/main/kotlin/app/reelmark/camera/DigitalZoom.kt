@@ -30,6 +30,31 @@ object DigitalZoom {
     /** [f] kept to a step in 1..[MAX]. Pure; unit-tested. */
     fun clamp(f: Float): Float = ((f / STEP).roundToInt() * STEP).coerceIn(1f, MAX)
 
+    /** What a zoom asked for by the volume key, a pinch or the panel drives (1.3.2, #505, #508). */
+    enum class Way { CAMERA, CROP, NONE }
+
+    /** The lens's own zoom where it has one; else Reelmark's crop, except in slow motion, whose take comes straight
+     *  from the camera uncropped (so a crop would change only the preview, #508). Pure; unit-tested. */
+    fun way(cameraCanZoom: Boolean, slowMotion: Boolean): Way = when {
+        cameraCanZoom -> Way.CAMERA
+        slowMotion -> Way.NONE
+        else -> Way.CROP
+    }
+
+    /** One volume key press of Reelmark's zoom (1.3.2, #505). */
+    const val KEY_STEP = 0.2f
+
+    /** The zoom after a volume key press ([dir] +1 or -1) from [f]. Pure; unit-tested. */
+    fun keyStep(f: Float, dir: Int): Float = clamp(f + dir * KEY_STEP)
+
+    /** Where a point ([x], [y]) of a [w] x [h] view showing the picture zoomed by [zoom] lies in the camera's whole
+     *  frame, in the same view's pixels: the centre plus the distance from it over the zoom (1.3.2, #507: a tap is
+     *  focused and metered where it lands on the zoomed picture). Pure; unit-tested. */
+    fun toFrame(x: Float, y: Float, w: Float, h: Float, zoom: Float): FloatArray {
+        val z = maxOf(1f, zoom)
+        return floatArrayOf(w / 2 + (x - w / 2) / z, h / 2 + (y - h / 2) / z)
+    }
+
     /** The panel's ruler: every step from 1x to [MAX]. Pure; unit-tested. */
     fun steps(): FloatArray = FloatArray(((MAX - 1f) / STEP).roundToInt() + 1) { 1f + it * STEP }
 }

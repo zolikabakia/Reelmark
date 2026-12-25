@@ -113,6 +113,47 @@ object PhotoRules {
     fun holdShotDue(held: Boolean, taken: Int, max: Int, shutterFree: Boolean, rawFits: Boolean, sinceLastMs: Long, rate: Int): Boolean =
             held && taken < max && shutterFree && rawFits && sinceLastMs >= 1000L / rate.coerceAtLeast(1)
 
+    /** A held burst's names across its release (1.3.2, #509): while held, each picture gets the burst's name (and so
+     *  its format and a quiet save); released with a picture still being taken, that picture keeps them until it is
+     *  done (1.3.1 cleared them at the release, so the last picture came out in the photo format, with a message).
+     *  Unit-tested. */
+    class HoldNames {
+        @Volatile var active = false
+            private set
+        @Volatile var name: String? = null
+            private set
+        private var closing = false
+
+        fun start() {
+            active = true
+            closing = false
+        }
+
+        /** The name of the burst's picture [i] of [base], for the press about to be made. */
+        fun next(base: String, i: Int): String = burstName(base, i).also { name = it }
+
+        /** Released: a picture still being taken ([inFlight]) keeps the burst's name until [pictureDone]. */
+        fun release(inFlight: Boolean) {
+            active = false
+            if (inFlight) closing = true
+            else {
+                name = null
+                closing = false
+            }
+        }
+
+        /** A press's pictures are all in. */
+        fun pictureDone() {
+            if (closing) {
+                name = null
+                closing = false
+            }
+        }
+
+        /** Whether a picture arriving now belongs to the burst. */
+        val burstPicture: Boolean get() = active || name != null
+    }
+
     /** A burst's picture [i] (1-based) of the burst named [base]: one tile in Media (MediaItems.groupBase). Pure. */
     fun burstName(base: String, i: Int): String = String.format(java.util.Locale.US, "%s_B%02d", base, i)
     val BRACKET_COUNTS = intArrayOf(3, 5, 7)

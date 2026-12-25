@@ -9,6 +9,22 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.3.2 (2026-12-25)
+
+Fixes from the check of 1.3.0 and 1.3.1:
+
+- **One zoom everywhere** (`#505`, `#506`, `#507`, `#508`). A volume key set to zoom now drives the same
+  zoom as a pinch and the zoom panel: the lens's own, else Reelmark's crop (it said "This lens can't
+  zoom"). A zoomed HDR picture is cropped like the frames kept beside it. A tap focuses and meters
+  where it lands on the zoomed picture, and face boxes sit on the zoomed faces, with Reelmark's crop
+  and with a lens's own crop region. In slow motion, whose takes come straight from the camera
+  uncropped, Reelmark's crop and a custom video frame are off, so the preview shows what is recorded.
+  DNGs keep the sensor's whole frame whatever the zoom.
+- **A held burst's last picture** is now in the burst's format and saved quietly like the others (`#509`).
+- **The end of a VP9 take's sound** is no longer cut off when the encoder lagged: what was still
+  waiting goes in before the end (`#510`).
+- An unreadable custom ratio falls back to 16:9 for both the clip and its frame lines (`#511`).
+
 ## 1.3.1 (2026-12-25)
 
 **Hold the shutter for a burst** (`#496`). In Photo, keep your finger on the shutter: after the first
@@ -22,7 +38,8 @@ running out of memory.
 **Custom aspect ratios** (`#494`). Settings > Recording > Video frame crops your clips to 2.39:1,
 1.85:1, 4:3, 1:1 or any ratio you type (65:24, 2.76:1 ...), from 1:1 to 3:1; the preview takes that
 shape and the frame lines can show it. In Photo, "Custom" among the shapes crops your pictures to
-the ratio you type (4:5, 5:4, 2:1 ...). Presets keep both.
+the ratio you type (4:5, 2:1 ...), standing up or lying down as you hold the phone (4:5 and 5:4 are
+the same shape turned). Presets keep both.
 
 **Quicker stills** (`#495`). The camera's preview is no longer stopped and restarted around every
 picture, so it doesn't freeze when you press the shutter. The time from the press to the picture
@@ -34,8 +51,11 @@ is now measured and logged; the saving was, and stays, off the shutter's path.
 physical lenses behind its main camera), zoom did nothing: the camera engine left those lenses
 without zoom. Now such a lens zooms by its own crop where the camera allows it, and where it doesn't,
 Reelmark zooms itself: it crops the picture in its own pipeline and when saving, up to 4x, for the
-preview, takes (also while recording), photos and stills alike. Pinch the picture, use the zoom
-panel or a volume key; the ratio shows while you pinch, and a lens that can't zoom at all says so.
+preview, takes (also while recording) and processed photos and stills; DNGs keep the sensor's whole
+frame. Pinch the picture or use the zoom panel; the ratio shows while you pinch. (Corrected in 1.3.2:
+in 1.3.0 the volume key didn't use Reelmark's crop and said the lens couldn't zoom, a fused HDR
+picture wasn't zoomed, taps and face boxes ignored the zoom, and slow motion, which isn't cropped,
+still let the preview be.)
 
 **The level meter keeps up during a take** (`#499`). A VP9 take's sound is now read on its own
 thread in 10 ms blocks, so the meter follows the sound within a few tens of milliseconds (it was

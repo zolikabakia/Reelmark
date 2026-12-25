@@ -45,9 +45,22 @@ object AspectRules {
         "1.85" -> 1.85
         "4:3" -> 4.0 / 3
         "1:1" -> 1.0
-        "custom" -> parse(custom) ?: 16.0 / 9
+        "custom" -> customRatio(custom)
         else -> 16.0 / 9
     }
+
+    /** The custom ratio as stored, or the one fallback (16:9) the clip and the frame lines share when it can't be
+     *  read (1.3.2, #511: the guide fell back to 2.39). */
+    fun customRatio(text: String?): Double = parse(text) ?: 16.0 / 9
+
+    /** The frame-line guide's ratio: a ratio's number, or "custom" for the custom ratio, the clip's fallback when it
+     *  can't be read. Pure; unit-tested. */
+    fun guideRatio(guide: String, custom: String): Float =
+            (if (guide == "custom") customRatio(custom) else guide.toDoubleOrNull() ?: 2.39).toFloat()
+
+    /** The shape a take really has: a slow-motion take comes straight from the camera, uncropped, so its frame is
+     *  the camera's 16:9 whatever is chosen (1.3.2, #508). Pure; unit-tested. */
+    fun takeRatio(ratio: Double, slowMotion: Boolean): Double = if (slowMotion) 16.0 / 9 else ratio
 
     /** Whether a frame of [ratio] needs the pipeline's crop (it isn't the camera's 16:9). */
     fun cropped(ratio: Double): Boolean = kotlin.math.abs(ratio - 16.0 / 9) > 0.01

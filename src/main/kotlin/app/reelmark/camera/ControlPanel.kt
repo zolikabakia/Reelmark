@@ -616,7 +616,7 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         if (!can) {
             // said plainly, not a ruler that silently does nothing (1.3.0, #498)
             chipInts = IntArray(0)
-            chips.setChips(arrayOf(ControlRules.NO_ZOOM), null)
+            chips.setChips(arrayOf(if (a.preview.isVideoHighSpeed) ControlRules.NO_ZOOM_SLOWMO else ControlRules.NO_ZOOM), null)
             chips.setChipEnabled(0, false)
             chips.visibility = View.VISIBLE
             return

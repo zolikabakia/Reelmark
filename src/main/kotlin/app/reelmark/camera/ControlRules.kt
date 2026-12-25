@@ -390,6 +390,9 @@ object ControlRules {
     /** What the zoom panel says on a lens that can't zoom (1.3.0, #498). */
     const val NO_ZOOM = "This lens can't zoom"
 
+    /** ... and in slow motion, where Reelmark's crop isn't used (1.3.2, #508). */
+    const val NO_ZOOM_SLOWMO = "No zoom on this lens in slow motion"
+
     // ---- the person's frame (1.2.2, #488, #490, #491) ----
 
     /** The camera screen is laid out sideways: the screen's own shape, or the other one when the

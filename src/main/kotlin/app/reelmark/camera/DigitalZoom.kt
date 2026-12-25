@@ -55,6 +55,17 @@ object DigitalZoom {
         return floatArrayOf(w / 2 + (x - w / 2) / z, h / 2 + (y - h / 2) / z)
     }
 
+    /** A touch from ([downX], [downY]) to ([upX], [upY]) on a [w] x [h] view showing the picture zoomed by [zoom]: a
+     *  swipe (null) when it moved more than [tol] on the screen, else where its end lies on the whole frame, for the
+     *  focus (1.3.3, #516: 1.3.2 mapped every point, so at 4x a swipe four times as long still counted as a tap).
+     *  Pure; unit-tested. */
+    fun tapPoint(downX: Float, downY: Float, upX: Float, upY: Float, w: Float, h: Float, zoom: Float, tol: Float): FloatArray? {
+        val dx = upX - downX
+        val dy = upY - downY
+        if (dx * dx + dy * dy > tol * tol) return null
+        return toFrame(upX, upY, w, h, zoom)
+    }
+
     /** The panel's ruler: every step from 1x to [MAX]. Pure; unit-tested. */
     fun steps(): FloatArray = FloatArray(((MAX - 1f) / STEP).roundToInt() + 1) { 1f + it * STEP }
 }

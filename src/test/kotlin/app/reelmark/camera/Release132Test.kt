@@ -87,9 +87,9 @@ class Release132Test {
     @Test
     fun theSoundStillQueuedAtTheStopGoesInBeforeTheEnd() {
         val q = java.util.concurrent.LinkedBlockingQueue<Int>(3)
-        for (i in 1..3) assertTrue(WebmTiming.offerPaced(q, i) { true })
-        assertFalse("bounded: a fourth waits, and gives up when the take has ended", WebmTiming.offerPaced(q, 4) { false })
-        assertEquals("all of them, oldest first", listOf(1, 2, 3), WebmTiming.drainForEnd(q))
+        for (i in 1..3) assertEquals(0, WebmTiming.offerDropOldest(q, i))
+        assertEquals("bounded: a fourth drops the oldest, never waits (1.3.3, #513)", 1, WebmTiming.offerDropOldest(q, 4))
+        assertEquals("all of them, oldest first", listOf(2, 3, 4), WebmTiming.drainForEnd(q))
         assertTrue("the queue then empty", q.isEmpty())
         assertTrue(WebmTiming.SOUND_QUEUE_BLOCKS in 50..200)
     }

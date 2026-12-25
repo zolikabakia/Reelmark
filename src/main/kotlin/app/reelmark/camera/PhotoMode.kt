@@ -234,10 +234,19 @@ internal class PhotoMode(private val a: CineActivity) {
             formatNote = eff.note
             eff.note?.let { a.showToast(it); Log.i(TAG, "photo: $it") }
         }
+        // the zoom and aspect of this press, for its saves (1.3.3, #515: they were read when each save ran)
+        val sh = PhotoRules.PressShape.now(aspect())
+        pressShape = sh
         Log.i(TAG, "photo: ${drive().title}, ${eff.format.title}" + (if (eff.format != chosenFormat()) " (${chosenFormat().title} chosen)" else "") +
-                ", ${aspect().title}")
+                ", ${sh.aspect.title}" + (if (sh.zoom > 1.001f) String.format(java.util.Locale.US, ", zoom %.1fx", sh.zoom) else ""))
         a.preview.takePicturePressed(false, false)
     }
+
+    /** The last press's zoom and aspect (1.3.3, #515). */
+    @Volatile private var pressShape: PhotoRules.PressShape? = null
+
+    /** The shape of the press whose pictures are coming: taken at the press (now only for a picture with no press). */
+    private fun shapeNow(): PhotoRules.PressShape = pressShape ?: PhotoRules.PressShape.now(aspect())
 
     private val nextInterval = Runnable {
         if (state == State.INTERVAL) takeOne()
@@ -263,7 +272,8 @@ internal class PhotoMode(private val a: CineActivity) {
         val f = if (hold.burstPicture) holdFormat() else format()
         if (!f.processed) return   // RAW only: the engine's JPEG is not kept
         val n = nameNow()
-        save("${f.title}") { PhotoSaver.saveProcessed(a, data, n, f, aspect(), quality()) }
+        val sh = shapeNow()
+        save("${f.title}") { PhotoSaver.saveProcessed(a, data, n, f, sh.aspect, quality(), sh.zoom) }
     }
 
     /** A burst or bracket of JPEGs. */
@@ -271,12 +281,13 @@ internal class PhotoMode(private val a: CineActivity) {
         gotPicture()
         val f = format()
         val n = nameNow()
-        val asp = aspect()
+        val sh = shapeNow()
+        val asp = sh.aspect
         if (drive() == PhotoRules.Drive.HDR) {
             val keep = Prefs.bool(Prefs.HDR_KEEP)
             save("HDR") {
-                if (keep) images.forEachIndexed { i, j -> PhotoSaver.saveProcessed(a, j, "${n}_EV${i + 1}", PhotoRules.Format.JPEG, asp, quality()) }
-                val fused = PhotoSaver.fuseHdr(images, asp)
+                if (keep) images.forEachIndexed { i, j -> PhotoSaver.saveProcessed(a, j, "${n}_EV${i + 1}", PhotoRules.Format.JPEG, asp, quality(), sh.zoom) }
+                val fused = PhotoSaver.fuseHdr(images, asp, sh.zoom)
                 val still = f.still ?: app.reelmark.camera.rec.Formats.Still.JPEG
                 fused?.let { PhotoSaver.saveBitmap(a, it, "${n}_HDR", still, quality()) }
             }
@@ -284,7 +295,7 @@ internal class PhotoMode(private val a: CineActivity) {
         }
         if (!f.processed) return
         images.forEachIndexed { i, j ->
-            save("${f.title} ${i + 1}/${images.size}") { PhotoSaver.saveProcessed(a, j, frameName(n, i + 1), f, asp, quality()) }
+            save("${f.title} ${i + 1}/${images.size}") { PhotoSaver.saveProcessed(a, j, frameName(n, i + 1), f, asp, quality(), sh.zoom) }
         }
     }
 
@@ -292,7 +303,7 @@ internal class PhotoMode(private val a: CineActivity) {
     fun onRaw(raw: RawImage) {
         gotPicture()
         val n = nameNow()
-        val asp = aspect()
+        val asp = shapeNow().aspect
         // copied out and the camera's Image closed at once (#354); counted until written (#355);
         // a copy the memory can't take is closed and counted as failed, never a crash (#367)
         val f = RawRules.copyEach(listOf(raw), { PhotoSaver.RawFrame.of(it) }, { it.close() }, ::copyFailed).firstOrNull() ?: return
@@ -324,7 +335,7 @@ internal class PhotoMode(private val a: CineActivity) {
     /** A burst or bracket of RAW frames. */
     fun onRawBurst(raws: List<RawImage>) {
         val n = nameNow()
-        val asp = aspect()
+        val asp = shapeNow().aspect
         if (drive() == PhotoRules.Drive.HDR && format().processed) {
             raws.forEach { it.close() }   // the HDR is made from the JPEGs; no RAW is kept
             return
@@ -453,6 +464,7 @@ internal class PhotoMode(private val a: CineActivity) {
      *  completion or error comes for it, so the press ends here; pictures already in hand are still
      *  saved. Without it the shutter stayed dead until the app was killed. */
     fun onCameraClosed() = a.ui.post {
+        endHold("the camera closed")
         val before = state
         val pl = a.pipelineOrNull()
         val plan = closePlan(before, if (pl != null) pl.stackFrames else 0, Prefs.bool(Prefs.AE_LOCK), aeLockBefore, intervalTaken)
@@ -485,7 +497,14 @@ internal class PhotoMode(private val a: CineActivity) {
         Log.w(TAG, "photo: the camera didn't take the picture")
         a.showToast("The picture wasn't taken")
         if (state == State.CAPTURING || state == State.INTERVAL) state = State.IDLE
+        endHold("a picture failed")
         a.refreshShutter()
+    }
+
+    /** A held burst ends on an error or the camera closing (1.3.3, #514): the next press is an ordinary one. */
+    private fun endHold(why: String) {
+        a.ui.removeCallbacks(holdTick)
+        if (hold.clear()) Log.i(TAG, "burst held: ended after $holdTaken pictures: $why (#514)")
     }
 
     private fun nameNow() = name.ifEmpty { CineAppInterface.clipName() }

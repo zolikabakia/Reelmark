@@ -584,6 +584,11 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
      *  touch itself; the engine then does nothing more with it (and clears the flag). */
     public static volatile boolean reelmark_touch_consumed = false;
 
+    /** Reelmark addition (1.3.3, #516): set by the app from ApplicationInterface.touchEvent at a tap's end while its
+     *  digital zoom crops the picture: where the tap lies on the whole frame, for the focus and metering. The touch
+     *  itself stays on the screen's coordinates, so the swipe check is the same as unzoomed. Cleared each touch. */
+    public static volatile float [] reelmark_tap_point = null;
+
     // Reelmark: public, so the app's debug face hook maps a test face as getFacesDetected() does (#225)
     public Matrix getCameraToPreviewMatrix() {
         calculateCameraToPreviewMatrix();
@@ -655,6 +660,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             return true;
         }
         applicationInterface.touchEvent(event);
+        // Reelmark: the app's point for a tap (1.3.3, #516), taken here so it never outlives this touch
+        float [] reelmark_tap = reelmark_tap_point;
+        reelmark_tap_point = null;
         // Reelmark: the app took this touch itself (its own tap and long-press actions, or touch on
         // the picture turned off): no touch-to-focus of the engine's
         if( reelmark_touch_consumed ) {
@@ -714,6 +722,10 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             return true;
         }
 
+        // Reelmark: the swipe check above was on the screen's coordinates; only now is a tap moved to the app's
+        // point on the whole frame, for the focus and metering (1.3.3, #516)
+        if( reelmark_tap != null )
+            event.setLocation(reelmark_tap[0], reelmark_tap[1]);
         return handleSingleTouch(event, was_paused);
     }
 

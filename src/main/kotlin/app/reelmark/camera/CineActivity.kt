@@ -3513,16 +3513,24 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     override fun onPreviewTouch(event: MotionEvent) {
         handlePreviewTouch(event)
-        // with Reelmark's zoom the engine focuses and meters where the touch lands on the zoomed picture, not where it
-        // would on the whole frame (1.3.2, #507); Reelmark's own actions above used the screen's point
-        if (!DigitalZoom.on) return
+        // with Reelmark's zoom the engine focuses and meters where a tap lands on the zoomed picture, not where it would
+        // on the whole frame (1.3.2, #507). The touch stays on the screen's coordinates, so a tap is told from a swipe as
+        // when unzoomed, and only a tap's end is mapped, for the focus (1.3.3, #516: 1.3.2 moved every point of the
+        // touch, so at 4x a swipe four times as long still counted as a tap)
+        if (!DigitalZoom.on || event.actionMasked != MotionEvent.ACTION_UP) return
         val v = preview.view ?: return
         if (v.width <= 0 || v.height <= 0) return
-        val p = DigitalZoom.toFrame(event.x, event.y, v.width.toFloat(), v.height.toFloat(), DigitalZoom.factor)
-        if (event.actionMasked == MotionEvent.ACTION_UP)
-            Log.i(TAG, String.format(Locale.US, "tap at %.0f,%.0f on the picture zoomed %.1fx: %.0f,%.0f of the whole frame (#507)",
-                    event.x, event.y, DigitalZoom.factor, p[0], p[1]))
-        event.setLocation(p[0], p[1])
+        val tol = 31 * resources.displayMetrics.density + 0.5f   // the engine's swipe tolerance, on the screen
+        val z = DigitalZoom.factor
+        val p = DigitalZoom.tapPoint(downX, downY, event.x, event.y, v.width.toFloat(), v.height.toFloat(), z, tol)
+        if (p == null) {
+            Log.i(TAG, String.format(Locale.US, "touch from %.0f,%.0f to %.0f,%.0f on the picture zoomed %.1fx: a swipe, not a tap (#516)",
+                    downX, downY, event.x, event.y, z))
+            return
+        }
+        Log.i(TAG, String.format(Locale.US, "tap at %.0f,%.0f on the picture zoomed %.1fx: %.0f,%.0f of the whole frame (#507, #516)",
+                event.x, event.y, z, p[0], p[1]))
+        Preview.reelmark_tap_point = p
     }
 
     private fun handlePreviewTouch(event: MotionEvent) {

@@ -9,6 +9,23 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.3.3 (2026-12-25)
+
+Fixes from the check of 1.3.2:
+
+- **A VP9 take's level meter no longer freezes** when the sound's encoder falls behind (`#513`, which
+  finishes `#510`). The microphone is read on time whatever the encoder does: if it falls more than a
+  second behind, the oldest sound waiting is dropped and its time kept as silence, so the sound after
+  it stays in step with the picture. At the stop, the reader is stopped first and only then is
+  everything it read put in, so nothing is left out after the end.
+- **A held burst ends if a picture fails or the camera closes** (`#514`); the next press is an
+  ordinary picture with its own name and format, not the burst's.
+- **A photo keeps the zoom and shape it had when you pressed the shutter** (`#515`), even if you
+  change them while a slow save (an HDR picture) is still running.
+- **A swipe on a zoomed picture is no longer taken for a tap** (`#516`): a tap is told from a swipe on
+  the screen, as when unzoomed, and only where the tap ended is moved onto the whole frame for the
+  focus.
+
 ## 1.3.2 (2026-12-25)
 
 Fixes from the check of 1.3.0 and 1.3.1:
@@ -19,10 +36,14 @@ Fixes from the check of 1.3.0 and 1.3.1:
   where it lands on the zoomed picture, and face boxes sit on the zoomed faces, with Reelmark's crop
   and with a lens's own crop region. In slow motion, whose takes come straight from the camera
   uncropped, Reelmark's crop and a custom video frame are off, so the preview shows what is recorded.
-  DNGs keep the sensor's whole frame whatever the zoom.
+  DNGs keep the sensor's whole frame whatever the zoom. (Corrected in 1.3.3: in 1.3.2 a swipe on a
+  zoomed picture counted as a tap more easily, and a photo took the zoom and shape of the moment it
+  was saved, not of the press.)
 - **A held burst's last picture** is now in the burst's format and saved quietly like the others (`#509`).
+  (Corrected in 1.3.3: in 1.3.2 a burst whose last picture failed left its name and format to the next press.)
 - **The end of a VP9 take's sound** is no longer cut off when the encoder lagged: what was still
-  waiting goes in before the end (`#510`).
+  waiting goes in before the end (`#510`). (Corrected in 1.3.3: in 1.3.2 a lagging encoder made the
+  microphone's reader wait, so the meter froze, and a block read at the very stop could still be lost.)
 - An unreadable custom ratio falls back to 16:9 for both the clip and its frame lines (`#511`).
 
 ## 1.3.1 (2026-12-25)
@@ -55,7 +76,7 @@ preview, takes (also while recording) and processed photos and stills; DNGs keep
 frame. Pinch the picture or use the zoom panel; the ratio shows while you pinch. (Corrected in 1.3.2:
 in 1.3.0 the volume key didn't use Reelmark's crop and said the lens couldn't zoom, a fused HDR
 picture wasn't zoomed, taps and face boxes ignored the zoom, and slow motion, which isn't cropped,
-still let the preview be.)
+still let a pinch crop the preview.)
 
 **The level meter keeps up during a take** (`#499`). A VP9 take's sound is now read on its own
 thread in 10 ms blocks, so the meter follows the sound within a few tens of milliseconds (it was

@@ -189,7 +189,7 @@ internal object PhotoSaver {
     /** Saves the camera's [jpeg] as [format] with [aspect]'s shape: a JPEG that needs no crop is
      *  saved as the camera made it (no second compression, its EXIF kept). */
     fun saveProcessed(c: Context, jpeg: ByteArray, name: String, format: PhotoRules.Format, aspect: PhotoRules.Aspect, quality: Int,
-                      zoom: Float = DigitalZoom.factor): Uri? {
+                      zoom: Float): Uri? {
         val still = format.still ?: return null
         return try {
             val deg = exifDegrees(jpeg)
@@ -235,8 +235,6 @@ internal object PhotoSaver {
     /** Debug builds' test hook (fail_encoder): every format but JPEG fails to encode (#356). */
     @Volatile var failEncodeForTest = false
 
-    /** Fuses the bracket [jpegs] into one HDR picture (ExposureFusion), band by band so only a
-     *  few rows of each frame are in memory at once; upright and cropped to [aspect]. */
     /** What a saved picture is (1.3.2, #506). */
     enum class Kind { PROCESSED, FUSED, DNG }
 
@@ -244,7 +242,9 @@ internal object PhotoSaver {
      *  preview showed them, a DNG not at all (the camera's RAW keeps the sensor's whole frame). Pure; unit-tested. */
     fun zoomFor(kind: Kind, zoom: Float): Float = if (kind == Kind.DNG) 1f else zoom
 
-    fun fuseHdr(jpegs: List<ByteArray>, aspect: PhotoRules.Aspect, zoom: Float = DigitalZoom.factor): Bitmap? {
+    /** Fuses the bracket [jpegs] into one HDR picture (ExposureFusion), band by band so only a
+     *  few rows of each frame are in memory at once; upright and cropped to [aspect] and the press's [zoom] (1.3.3, #515). */
+    fun fuseHdr(jpegs: List<ByteArray>, aspect: PhotoRules.Aspect, zoom: Float): Bitmap? {
         if (jpegs.size < 2) return null
         val t0 = SystemClock.uptimeMillis()
         // the three-argument form is Android 12+; Android 11 has only the older one (lint NewApi)

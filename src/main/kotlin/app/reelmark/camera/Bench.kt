@@ -55,7 +55,7 @@ internal object Bench {
             ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 95, it); b.recycle() }.toByteArray()
         }
         val t1 = SystemClock.uptimeMillis()
-        val out = PhotoSaver.fuseHdr(jpegs, PhotoRules.Aspect.A4_3)
+        val out = PhotoSaver.fuseHdr(jpegs, PhotoRules.Aspect.A4_3, 1f)
         val t2 = SystemClock.uptimeMillis()
         val size = out?.let { "${it.width}x${it.height}" } ?: "none"
         val bytes = out?.let { ByteArrayOutputStream().also { s -> it.compress(Bitmap.CompressFormat.JPEG, 95, s) }.size() } ?: 0

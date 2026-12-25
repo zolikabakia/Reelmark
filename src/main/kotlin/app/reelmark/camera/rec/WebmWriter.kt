@@ -285,17 +285,21 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
      *  it wait, the microphone's buffer stayed full and every read (and the meter) came ~165 ms late. */
     private fun soundLoop(s: MediaCodec) {
         val r = record ?: return
-        // bounded (1.3.2, #510): a reader ahead of a lagging encoder waits for room instead of growing the queue
+        // bounded (1.3.2, #510) and never waited on (1.3.3, #513): a reader ahead of a lagging encoder drops the
+        // oldest block, whose time the encoder fills with silence; 1.3.2's reader waited for room, freezing the meter
         val blocks = java.util.concurrent.LinkedBlockingQueue<Block>(WebmTiming.SOUND_QUEUE_BLOCKS)
         val reading = java.util.concurrent.atomic.AtomicBoolean(true)
         val reader = Thread({ guarded("sound reader") { readLoop(r, blocks, reading) } }, "rm-webm-read")
         reader.priority = Thread.MAX_PRIORITY
         reader.start()
-        try {
-            encodeLoop(s, blocks)
-        } finally {
+        val stopReader = {
             reading.set(false)
             reader.join(500)
+        }
+        try {
+            encodeLoop(s, blocks, stopReader)
+        } finally {
+            stopReader()
         }
     }
 
@@ -306,6 +310,7 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
         var anchorNs = -1L   // the monotonic time of the microphone's frame 0 (#391)
         val ts = AudioTimestamp()
         var emptySinceMs = -1L
+        var dropped = 0
         while (reading.get() && running && soundOn) {
             val buf = ShortArray(len)
             val n = r.read(buf, 0, buf.size)
@@ -330,8 +335,8 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
                 val endUs = monoUs + (n / channels) * 1_000_000L / RATE
                 level.add(peak, sq, n.toLong(), endUs * 1000, readNs)
                 noteReadLag(endUs)
-                if (!WebmTiming.offerPaced(blocks, Block(buf, n, monoUs, anchorNs, first)) { reading.get() && running && soundOn })
-                    break
+                // never waits (1.3.3, #513): the microphone is read on time whatever the encoder does
+                dropped += WebmTiming.offerDropOldest(blocks, Block(buf, n, monoUs, anchorNs, first))
             } else {
                 // nothing came: wait a little, and after 2 s drop the sound, not the take (#390)
                 val now = SystemClock.uptimeMillis()
@@ -343,10 +348,12 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
                 Thread.sleep(5)
             }
         }
+        if (dropped > 0) Log.w(TAG, "WebM sound: the encoder fell behind; $dropped blocks of 10 ms were dropped, their time kept as silence (#513)")
     }
 
-    /** Encodes the blocks read, on the take's sound timeline, until the end of stream. */
-    private fun encodeLoop(s: MediaCodec, blocks: java.util.concurrent.LinkedBlockingQueue<Block>) {
+    /** Encodes the blocks read, on the take's sound timeline, until the end of stream; at the stop, [stopReader]
+     *  returns once the reader can queue nothing more. */
+    private fun encodeLoop(s: MediaCodec, blocks: java.util.concurrent.LinkedBlockingQueue<Block>, stopReader: () -> Unit) {
         val info = MediaCodec.BufferInfo()
         var ended = false
         val startMs = SystemClock.uptimeMillis()
@@ -364,6 +371,19 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
             queueSound(s, silence, silence.size, us - 20_000)
         }
         var drained = false
+        // the frames of blocks the reader dropped (1.3.3, #513): silence in their place keeps the sound after them on time
+        val gaps = WebmTiming.SoundGaps()
+        fun fillGap(frames: Long, beforeUs: Long) {
+            var left = frames
+            var us = beforeUs - frames * 1_000_000L / RATE
+            val chunk = (silence.size / channels).toLong()
+            while (left > 0) {
+                val f = minOf(left, chunk).toInt()
+                if (!pauses.inside(us)) timeline.queued(queueSound(s, silence, f * channels, timeline.nextPtsUs()))
+                left -= f
+                us += f * 1_000_000L / RATE
+            }
+        }
         fun handle(b: Block) {
             framesSeen = b.firstFrame + b.n / channels
             // a start timed on the fallback clock is corrected once the microphone's clock is known (#399)
@@ -372,6 +392,8 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
                 timeline.anchor(b.anchorNs)
             }
             begin(b.monoUs, b.anchorNs < 0, b.firstFrame)
+            val gap = gaps.before(b.firstFrame, (b.n / channels).toLong())
+            if (gap > 0 && timeline.s0Us >= 0) fillGap(gap, b.monoUs)
             if (!pauses.inside(b.monoUs)) {
                 // only what really went in counts: a full encoder costs those samples, and
                 // the encoder's own count of samples stays the timeline's (#398)
@@ -390,10 +412,11 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
                 }
             } else {
                 // the take stops: every block already read goes in before the end of stream (1.3.2, #510: it was
-                // dropped when the encoder had lagged, clipping the sound's end)
+                // dropped when the encoder had lagged, clipping the sound's end), taken once the reader has stopped
+                // (1.3.3, #513: 1.3.2 drained while it could still queue a block, which then came after the end)
                 if (!drained) {
                     drained = true
-                    val rest = WebmTiming.drainForEnd(blocks)
+                    val rest = WebmTiming.finishSound(stopReader, blocks)
                     for (b in rest) {
                         handle(b)
                         drainSound(s, info)
@@ -748,11 +771,37 @@ object WebmTiming {
     /** The sound blocks (10 ms each) a take may hold between reading and encoding (1.3.2, #510): one second. */
     const val SOUND_QUEUE_BLOCKS = 100
 
-    /** Puts [item] into [queue], waiting for room while [keepGoing]; false when it gave up (the take ended). */
-    fun <T> offerPaced(queue: java.util.concurrent.BlockingQueue<T>, item: T, keepGoing: () -> Boolean): Boolean {
-        while (!queue.offer(item, 20, java.util.concurrent.TimeUnit.MILLISECONDS))
-            if (!keepGoing()) return false
-        return true
+    /** Puts [item] into [queue] at once, never waiting (1.3.3, #513: 1.3.2's reader waited for room, so the meter froze
+     *  and the microphone's buffer overran): when it is full the oldest goes. How many went. Unit-tested. */
+    fun <T> offerDropOldest(queue: java.util.Queue<T>, item: T): Int {
+        var dropped = 0
+        while (!queue.offer(item)) if (queue.poll() != null) dropped++
+        return dropped
+    }
+
+    /** The sound still queued at a take's stop (1.3.3, #513): [stopReader] first (it returns once the reader can queue
+     *  nothing more), then every block, oldest first, so none lands after the end of stream. Unit-tested. */
+    fun <T> finishSound(stopReader: () -> Unit, queue: java.util.concurrent.BlockingQueue<T>): List<T> {
+        stopReader()
+        return drainForEnd(queue)
+    }
+
+    /** The microphone's frames missing between the blocks encoded (1.3.3, #513): blocks the reader dropped leave a gap,
+     *  which the encoder fills with silence so the sound after it stays on the take's timeline. Unit-tested. */
+    class SoundGaps {
+        private var next = -1L
+
+        /** All the frames missing so far. */
+        var missing = 0L
+            private set
+
+        /** A block of [frames] frames from frame [first]: the frames missing before it (none before the first). */
+        fun before(first: Long, frames: Long): Long {
+            val gap = if (next < 0) 0L else (first - next).coerceAtLeast(0L)
+            next = maxOf(next, first + frames)
+            missing += gap
+            return gap
+        }
     }
 
     /** Every block still queued when a take stops, oldest first, the queue then empty (1.3.2, #510). Unit-tested. */

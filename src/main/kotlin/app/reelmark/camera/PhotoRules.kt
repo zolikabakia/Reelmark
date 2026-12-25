@@ -152,6 +152,26 @@ object PhotoRules {
 
         /** Whether a picture arriving now belongs to the burst. */
         val burstPicture: Boolean get() = active || name != null
+
+        /** A picture failed or the camera closed (1.3.3, #514): the burst ends there, and the next press is an ordinary
+         *  one (no error or close calls [pictureDone], so 1.3.2 kept the burst's name and format for it). Whether a
+         *  burst was running. */
+        fun clear(): Boolean {
+            val was = burstPicture
+            active = false
+            name = null
+            closing = false
+            return was
+        }
+    }
+
+    /** A press's shape (1.3.3, #515): Reelmark's zoom and the aspect as they were at the press, kept for its saves,
+     *  which run later on the photo thread (an HDR fusion takes seconds) and so read neither then. Unit-tested. */
+    data class PressShape(val zoom: Float, val aspect: Aspect) {
+        companion object {
+            /** The zoom now and [aspect], taken at once. */
+            fun now(aspect: Aspect): PressShape = PressShape(DigitalZoom.factor, aspect)
+        }
     }
 
     /** A burst's picture [i] (1-based) of the burst named [base]: one tile in Media (MediaItems.groupBase). Pure. */

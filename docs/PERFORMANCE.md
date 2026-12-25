@@ -3,6 +3,22 @@
 Measured on the project's 4K AVD (local name in $REELMARK_AVD; Android 15, x86_64, 2160x3840 at 640 dpi, 2 GB
 RAM), debug build, back camera unless noted.
 
+## 1.3.0 (2026-12-25): the take meter's chain (#499)
+
+From the sound captured (the microphone's own clock) to the meter drawn on the screen, 8 s takes on the
+emulator (`build/r36_metertest.py`, output in `build/r36_meter.txt`; the app logs it every 5 s in debug builds):
+
+| | MP4 take | VP9 take |
+|---|---|---|
+| sound to screen, average / longest | 19-22 ms / 35 ms | 33-36 ms / 55 ms |
+| the microphone to the read | (the meter's own reader) | 6 ms |
+| the read to the meter | 6-8 ms | 13-15 ms |
+| the meter to the screen (the next frame) | 13-14 ms | 14 ms |
+| WebM sound read lag, average / longest | | 9 ms / 23 ms (162-169 ms on the test phone in 1.2.1) |
+
+The MP4 take's meter listens to the microphone alongside the recorder (MediaRecorder's own peak, which
+lagged about half a second on the test phone, is used only where the phone silences a second reader).
+
 ## 1.2.2 (2026-12-24): the upright camera screen cleared (#492, #493) and the person's frame (#488)
 
 At 1080x2400 / 420 dpi, upright, preview layout fit, a 9:16 clip (`build/r35_perf.py`, after a cold boot;

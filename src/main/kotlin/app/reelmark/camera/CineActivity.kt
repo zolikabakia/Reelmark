@@ -374,7 +374,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         mark("engine preview")
         colour.attach(previewHost)   // the LUT preview, above the engine's picture, below its overlay
         overlay.attach(preview)
-        audio = AudioMeter({ l, r -> meters.set(l, r) })
+        audio = AudioMeter({ l, r -> onMeterLevels(l, r) })
         SettingsScreen.applyOrientationLock(this)
         SettingsScreen.applyPreviewTransform(this)
 
@@ -644,6 +644,22 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         if (BuildConfig.DEBUG) plainName(intent.getStringExtra("panel_tour"))?.let { t -> ui.postDelayed({ startPanelTour(t) }, 6000) }
         // ...with a message shown over each open panel (1.2.2, #486, #487: where a message lies sideways)
         if (BuildConfig.DEBUG) panelTourToast = intent.getStringExtra("panel_tour_toast")
+        // debug (1.3.0, #497): the monitoring tools panel opened and its chips tapped in this order (0 false colour,
+        // 1 safe area, 2 guides, 3 grid, 4 peaking, 5 zebra, 6 level), a screenshot after each: tools_<n>.png
+        if (BuildConfig.DEBUG) intent.getStringExtra("tools_taps")?.let { s ->
+            val taps = s.split(",").mapNotNull { it.trim().toIntOrNull() }
+            ui.postDelayed({ startToolTaps(taps) }, 6000)
+        }
+        // debug (1.3.0, #504): a message shown 6 s after the start, with no panel open, and a screenshot: toast_test.png
+        if (BuildConfig.DEBUG) intent.getStringExtra("toast_test")?.let { msg ->
+            ui.postDelayed({
+                showToast(msg)
+                ui.postDelayed({ saveScreenshot("toast_test.png", null) }, 500)
+            }, 6000)
+        }
+        // debug (1.3.0, #500): AE/AF lock in the middle of the picture 5 s after the start
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("aeaf_lock_test", false))
+            ui.postDelayed({ lockAeAf(previewHost.width / 2f, previewHost.height / 2f) }, 5000)
         // timing benches at the test phone's picture sizes (0.5.2): hdr | heic | avif, logged
         intent.getStringExtra("bench")?.let { Bench.start(it) }
         // any launch: Media opened on a list (all, clips, photos), and the newest photo deleted (#302)
@@ -759,6 +775,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             testHoldMs = getLongExtra("hold_ms", 3000)
         }
         testLens = intent.getIntExtra("lens", -1)
+        // debug (1.3.0, #498): zoomed to the nearest step of this ratio once the camera (and the lens asked for,
+        // --ei lens N) is set up, before a photo or record test runs
+        if (BuildConfig.DEBUG && intent.hasExtra("zoom_to")) {
+            testZoomWant = intent.getFloatExtra("zoom_to", 1f)
+            testZoomLens = testLens
+            if (testLens >= 0) ui.postDelayed({ lenses.all().getOrNull(testZoomLens)?.let { if (it !== currentLens) selectLens(it) } }, 3000)
+        }
         // the main back lens, whatever its index on this phone (#240): resolved once the lenses are read
         testMainLens = intent.getBooleanExtra("main_lens", false)
         // the resolution by its short side (2160 = 4K, 1080, 720), resolved once the camera is open (A3)
@@ -1048,7 +1071,48 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** Shows the newest level: one update waits at a time, so a busy screen never builds a queue. */
     private val showTakeLevel = Runnable {
         takeMeterPending.set(false)
-        if (isRecording) meters.set(takeDb, takeDb)
+        if (isRecording && !tapShowing) {
+            meters.set(takeDb, takeDb)
+            chainFrame(takeCapNs, takeReadNs)
+        }
+    }
+
+    // ---- the take meter's chain and source (1.3.0, #499) ----
+
+    /** The reading shown's capture and read times (ns, -1 unknown). */
+    @Volatile private var takeCapNs = -1L
+    @Volatile private var takeReadNs = -1L
+    /** The take's chain from the sound to the screen, logged every 5 s (debug builds). */
+    private var takeChain: MeterChain? = null
+    /** An MP4 take: the meter's own reader runs alongside the recorder, when it last heard sound, and whether
+     *  it is what the meter shows (else MediaRecorder's peak). */
+    @Volatile private var tapStarted = false
+    @Volatile private var tapHeardMs = -1L
+    @Volatile private var tapShowing = false
+    @Volatile private var takeStartMs = 0L
+
+    /** The meter's own reader: the idle meter, and during an MP4 take where the phone lets it hear the
+     *  microphone alongside the recorder (1.3.0, #499: MediaRecorder's peak came about half a second late). */
+    private fun onMeterLevels(l: Float, r: Float) {
+        if (isRecording) {
+            if (l > -89.9f || r > -89.9f) tapHeardMs = SystemClock.uptimeMillis()
+            if (!tapShowing) return   // MediaRecorder's peak is shown instead
+            meters.set(l, r)
+            chainFrame(audio.newestCaptureNs(), -1L)
+            return
+        }
+        meters.set(l, r)
+    }
+
+    /** The meter was set to a reading captured at [capNs] and read at [readNs]: its time on screen is noted
+     *  at the next frame. */
+    private fun chainFrame(capNs: Long, readNs: Long) {
+        val chain = takeChain ?: return
+        if (!BuildConfig.DEBUG) return
+        val shown = System.nanoTime()
+        meters.postOnAnimation {
+            chain.note(capNs, readNs, shown, System.nanoTime())?.let { Log.i(TAG, it) }
+        }
     }
 
     /** During a take the microphone is the recorder's: its level is read every 40 ms on a thread of
@@ -1063,8 +1127,19 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // decided from the take's kind, not by reading (and so draining) its levels (#463)
         val webm = recorder.takeIsWebm()
         val bal = AudioMeter.Ballistics(AudioMeter.takeVu(vuChosen, webm))
-        if (vuChosen && !webm) Log.i(TAG, "meter during the take: Peak (the recorder gives no average level, #431)")
+        takeChain = MeterChain(if (webm) "VP9 take: its own reader" else "MP4 take")
+        takeCapNs = -1L
+        takeReadNs = -1L
+        tapHeardMs = -1L
+        takeStartMs = SystemClock.uptimeMillis()
+        // an MP4 take: the meter's own reader alongside the recorder, where the phone lets it hear (#499)
+        tapStarted = !webm && Prefs.bool(Prefs.SHOW_METERS) && Prefs.str(Prefs.AUDIO_SRC) != "none" &&
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        tapShowing = tapStarted
+        if (tapStarted) audio.start(if (Prefs.str(Prefs.CHANNELS) == "mono") 1 else 2, vuChosen, audioSource(), Microphones.chosen(this))
+        else if (vuChosen && !webm) Log.i(TAG, "meter during the take: Peak (the recorder gives no average level, #431)")
         Thread({
+            var said = false
             var last = SystemClock.elapsedRealtimeNanos()
             var since = last
             var polls = 0
@@ -1080,9 +1155,23 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 val now = SystemClock.elapsedRealtimeNanos()
                 val dt = (now - last) / 1e6   // the reading's real length
                 last = now
+                val lv = recorder.levels()
+                if (tapStarted) {
+                    // the meter's own reader still hears the microphone, or Android silences it (exact zeros)
+                    val live = MeterChain.tapLive(SystemClock.uptimeMillis(), tapHeardMs, takeStartMs)
+                    if (live != tapShowing || (!said && SystemClock.uptimeMillis() - takeStartMs > 1500)) {
+                        tapShowing = live
+                        said = true
+                        Log.i(TAG, if (live) "meter during the MP4 take: the microphone read alongside the recorder (#499)"
+                        else "meter during the MP4 take: the phone silences a second reader during a take, so MediaRecorder's peak is shown; " +
+                                "it carries no capture time, so its delay can't be measured here (about half a second on the test phone) (#499)")
+                    }
+                }
                 // a WebM poll with no new sound is skipped, not shown as silence (#472)
-                AudioMeter.takeReading(bal, recorder.levels(), dt)?.let { db ->
+                if (!tapShowing) AudioMeter.takeReading(bal, lv, dt)?.let { db ->
                     takeDb = db
+                    takeCapNs = if (lv.size > 4) lv[4].toLong() else -1L
+                    takeReadNs = if (lv.size > 5) lv[5].toLong() else System.nanoTime()   // MediaRecorder: read now
                     if (takeMeterPending.compareAndSet(false, true)) ui.post(showTakeLevel)
                 }
                 polls++
@@ -1102,6 +1191,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     private fun stopTakeMeter() {
         takeMeterRun++
+        takeChain?.let { c -> if (BuildConfig.DEBUG) Log.i(TAG, c.summary() + " at the take's end") }
+        takeChain = null
+        if (tapStarted) {
+            tapStarted = false
+            tapShowing = false
+            audio.stop()   // the idle meter starts again with the camera screen
+        }
     }
 
     // ---- labels and icons turned in place with the phone (1.1.2, #413) ----
@@ -1441,12 +1537,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private fun volumeStep(act: ControlRules.Volume, dir: Int) {
         if (preview.cameraController == null) return
         when (act) {
-            ControlRules.Volume.ZOOM -> if (preview.supportsZoom()) {
+            ControlRules.Volume.ZOOM -> if (canZoom()) {
                 val z = (preview.cameraController.zoom + dir).coerceIn(0, preview.maxZoom)
                 Prefs.put(Prefs.ZOOM, z)
                 preview.zoomTo(z, false, false)
                 showToast(String.format(Locale.US, "Zoom %.1fx", preview.getZoomRatio(z)))
-            }
+            } else showToast(ControlRules.NO_ZOOM)   // said, not silently ignored (#498)
             ControlRules.Volume.EXPOSURE -> if (preview.supportsExposures() && autoExposure()) {
                 val ev = (Prefs.integer(Prefs.EV) + dir).coerceIn(preview.minimumExposure, preview.maximumExposure)
                 Prefs.put(Prefs.EV, ev)
@@ -1494,6 +1590,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         else askMediaImagesIfMissing()
         tab = t
         ui.post { updateGlyphTurn() }
+        SettingsScreen.applyOrientationLock(this)   // the camera screen's request is its own (#503)
         tabs.setCurrent(tabBar(t, photo.on))
         // the camera stays open behind Media and Settings (a quick return), but its picture box is
         // hidden there: its frames no longer redraw the screen ~47 times a second while the person
@@ -1656,6 +1753,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // keep manual values, clamped to the NEW lens's own limits (the open camera is still the
         // old one, so its limits must not be used here, #56); re-clamped once the camera is set up
         val fps = Prefs.integer(Prefs.FPS)
+        if (DigitalZoom.on) setDigitalZoom(1f)   // a new lens starts at 1x (#498)
         if (LensLimits.clampToLens(l))   // a frame rate this lens can do (#39), ISO/shutter in range (#56)
             showToast(l.describe() + " can't do " + fps + " fps: using " + Prefs.integer(Prefs.FPS))
         pipelineRebuilds = 0
@@ -2113,7 +2211,39 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         val highSpeed = ::preview.isInitialized && preview.isVideoHighSpeed
         return TakeKind.direct(photo.on, highSpeed, codec, colour.plan.mode == ColourPlan.Mode.NONE,
                 Prefs.bool(Prefs.DIRECT_OK), pipeline.tenBitAvailable, pipeline.hlgSurfaces && !ClipRecorder.hlgSurfaceRefused, directForTest,
-                lapse = (Prefs.str(Prefs.LAPSE_S).toDoubleOrNull() ?: 0.0) > 0)
+                lapse = (Prefs.str(Prefs.LAPSE_S).toDoubleOrNull() ?: 0.0) > 0, zoomed = DigitalZoom.on)
+    }
+
+    /** Reelmark's own zoom (1.3.0, #498), where the lens can't zoom itself: the preview, a take under way
+     *  and the next pictures follow; a direct take prepared for 1x is prepared again through the pipeline. */
+    internal fun setDigitalZoom(f: Float) {
+        val wasOn = DigitalZoom.on
+        val before = DigitalZoom.factor
+        val now = DigitalZoom.set(f)
+        if (now == before) return
+        colour.zoomChanged()
+        recorder.zoomChanged()
+        if (wasOn != DigitalZoom.on && !isRecording) prepareRecorder()
+        Log.i(TAG, String.format(Locale.US, "zoom %.1fx: Reelmark's crop in the pipeline and on saving, %s can't zoom itself (#498)",
+                now, currentLens?.describe() ?: "the lens"))
+    }
+
+    /** Pinching the picture on a lens that can't zoom itself: Reelmark's zoom (1.3.0, #498). */
+    private val digitalPinch by lazy {
+        android.view.ScaleGestureDetector(this, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            private var f = 1f
+            override fun onScaleBegin(d: android.view.ScaleGestureDetector): Boolean {
+                f = DigitalZoom.factor
+                return true
+            }
+            override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
+                f = (f * d.scaleFactor).coerceIn(1f, DigitalZoom.MAX)
+                setDigitalZoom(f)
+                panel.refresh()
+                showToast(String.format(Locale.US, "Zoom %.1fx", DigitalZoom.factor))
+                return true
+            }
+        })
     }
 
     /** A direct take's orientation tag: the turn from the camera's own frame to upright. */
@@ -3075,6 +3205,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             selfTestPath = null
             SelfTest(this, it).start()
         }
+        if (testZoomWant > 0f) {
+            val all = lenses.all()
+            if (testZoomLens !in all.indices || currentLens === all[testZoomLens]) {
+                applyTestZoom(testZoomWant)
+                testZoomWant = 0f
+            }
+        }
         photoTestPath?.let {
             if (!photo.on) return@let
             // the lens asked for, as in the record test (the main lens: --ez main_lens true)
@@ -3348,6 +3485,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> ui.removeCallbacks(holdTimer)
         }
         pictureGestures.onTouchEvent(event)
+        if (!canZoom()) digitalPinch.onTouchEvent(event)   // the engine's pinch is off on this lens (#498)
         if (event.actionMasked != MotionEvent.ACTION_UP)
             return
         if (panel.isOpen) {   // a tap with a panel open only closes it
@@ -3562,15 +3700,58 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         refreshAll()
     }
 
+    /** Where the person is, for the orientation asked for (1.3.0, #503). */
+    internal fun orientationPlace(): SettingsScreen.Companion.Place = when {
+        tab == TAB_CAMERA -> SettingsScreen.Companion.Place.CAMERA
+        media?.viewerOpen() == true && tab == TAB_MEDIA -> SettingsScreen.Companion.Place.VIEWER
+        else -> SettingsScreen.Companion.Place.OTHER_TAB
+    }
+
+    /** Debug: the zoom a test asked for (0: none) and for which lens (-1: the one open). */
+    private var testZoomWant = 0f
+    private var testZoomLens = -1
+
+    private fun applyTestZoom(want: Float) {
+        if (!canZoom()) {
+            Log.i(TAG, "zoom test: ${currentLens?.describe()} can't zoom itself: Reelmark's zoom (#498)")
+            setDigitalZoom(want)
+            panel.refresh()
+        } else {
+            val z = (0..preview.maxZoom).minByOrNull { kotlin.math.abs(preview.getZoomRatio(it) - want) } ?: 0
+            Prefs.put(Prefs.ZOOM, z)
+            preview.zoomTo(z, false, false)
+            Log.i(TAG, String.format(Locale.US, "zoom test: ${currentLens?.describe()} to %.2fx of %.2fx at most (#498)",
+                    preview.getZoomRatio(z), preview.getZoomRatio(preview.maxZoom)))
+        }
+    }
+
+    /** The lens can zoom: the engine's zoom and a top ratio above 1x (1.3.0, #498: the emulator's back lens lists
+     *  1.0x to 1.0x, which showed a ruler of one step that did nothing). */
+    internal fun canZoom(): Boolean = ::preview.isInitialized && preview.supportsZoom() &&
+            ControlRules.zoomUseful(preview.getZoomRatio(0), preview.getZoomRatio(preview.maxZoom))
+
     override fun onZoomGesture(zoom: Int) {
         Prefs.put(Prefs.ZOOM, zoom)
         panel.refresh()
+        // the ratio while pinching (1.3.0, #498)
+        showToast(String.format(Locale.US, "Zoom %.1fx", preview.getZoomRatio(zoom)))
     }
 
     // ------------------------------------------------------------------------------------------
     // messages
 
-    private val hideToast = Runnable { toast.visibility = View.GONE }
+    private val hideToast = Runnable {
+        toast.visibility = View.GONE
+        readouts.alpha = 1f
+    }
+
+    /** The message lies over the top strip's readouts (a panel open in the strip layout): they fade under it
+     *  while it shows, so no words lie over words (1.3.0, #504). */
+    private var toastOverReadouts = false
+        set(v) {
+            field = v
+            readouts.alpha = if (v && toast.visibility == View.VISIBLE) 0.15f else 1f
+        }
 
     internal fun showToast(msg: String) {
         toast.text = msg
@@ -3607,6 +3788,23 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     /** Debug (1.2.1, #481): each readout's panel and each tool panel opened in turn, a screenshot
      *  of each saved as <tag>_NN_<name>.png in the app's files. */
+    /** Debug (1.3.0, #497): the tools panel's chips tapped in turn, with a screenshot and the panel's state
+     *  logged after each. */
+    private fun startToolTaps(taps: List<Int>) {
+        panel.close()
+        panel.toggleTool(T_TOOLS)
+        fun step(i: Int) {
+            if (i >= taps.size) {
+                Log.i(TAG, "tool taps done (#497)")
+                return
+            }
+            panel.tapChipForTest(taps[i])
+            Log.i(TAG, "tool tap ${taps[i]} (#497): ${panel.toolsStateForTest()}")
+            ui.postDelayed({ saveScreenshot("tools_%02d.png".format(Locale.US, i + 1)) { ui.post { step(i + 1) } } }, 700)
+        }
+        step(0)
+    }
+
     /** Debug: the message the panel tour shows at each panel (null: none). */
     private var panelTourToast: String? = null
 
@@ -3771,10 +3969,25 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             toast.ellipsize = android.text.TextUtils.TruncateAt.END
         }
 
+        /** The message's style (1.3.0, #501): slim (12 sp, 4 dp padding) in a low band beside the picture, else the
+         *  usual one; changed only when it differs. */
+        private var toastSlimNow = false
+
+        private fun toastSlim(slim: Boolean) {
+            if (slim == toastSlimNow) return
+            toastSlimNow = slim
+            toast.textSize = if (slim) 12f else 14f
+            val v = Theme.dpi(if (slim) 4f else 8f)
+            toast.setPadding(Theme.dpi(14f), v, Theme.dpi(14f), v)
+        }
+
         private fun placeWrap(v: View, cx0: Float, top: Float, measure: Boolean) {
             val cx = if (mirrorW > 0) mirrorW - cx0 else cx0
             if (measure) {
-                if (v === toast) toastLines(6)
+                if (v === toast) {
+                    toastSlim(false)
+                    toastLines(6)
+                }
                 v.measure(MeasureSpec.makeMeasureSpec(if (perW > 0) perW.roundToInt() else 4000, MeasureSpec.AT_MOST),
                         MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
             } else {
@@ -4023,7 +4236,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             panel.setLandscape(true)   // a column, inside the left column (#481)
             // in the column, not on the picture (#485); over the timecode while a panel is open (#487)
             val toastAt = ControlRules.landscapeToast(land, rows[1], d, panel.isOpen)
+            toastSlim(toastAt.getOrElse(5) { 0f } > 0f)   // slim in a low band beside the picture (#501)
             placeWrapIn(toast, toastAt[0], toastAt[1], toastAt[2], m, toastAt[3].toInt())
+            toastOverReadouts = toastAt[4] > 0f
             if (cleanUi && !panel.isOpen) {
                 // the controls hidden: backings only behind what is left (the timecode; the meters
                 // and the show button), not a dark column over the picture (fill)
@@ -4073,8 +4288,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             infoBack2.set(backC, 10f)
             panel.setLandscape(false)   // a row with its ruler across, in the room under the picture (#481)
             // in the top strip (#485), as many lines as it holds (#486)
-            val toastAt = ControlRules.landscapeToast(land, a[3], d)
+            val toastAt = ControlRules.landscapeToast(land, a[3], d, panel.isOpen)
+            toastSlim(false)
             placeWrapIn(toast, toastAt[0], toastAt[1], toastAt[2], m, toastAt[3].toInt())
+            toastOverReadouts = toastAt[4] > 0f
             place(infoBack, a[0], a[1] + 2 * d, a[2], a[3] - 2 * d, m)
             place(infoBack2, b[0], b[1] + 2 * d, b[2], b[3] - 2 * d, m)
             val wTop = a[2] - a[0]

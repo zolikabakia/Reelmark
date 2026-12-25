@@ -142,7 +142,7 @@ internal class Stills(private val a: CineActivity) {
                 // look or log converts it (1.1.8, #471)
                 val conv = if (plan.active) null else ClipRecorder.derivedConvertNow(null).takeIf { it != ColourPlan.Convert.NONE }
                 if (conv != null) Log.i(TAG, "still ${fmt.title} converted from HLG to Rec.709 SDR (#471)")
-                pl.grab(w, h, FramePipeline.mapping(nw, nh, rot, mirror, w, h), plan.active, applyLut, conv)
+                pl.grab(w, h, FramePipeline.mapping(nw, nh, rot, mirror, w, h, DigitalZoom.factor), plan.active, applyLut, conv)
             } catch (e: Throwable) {
                 Log.w(TAG, "still ${fmt.title} ${w}x$h: grab failed: $e")
                 null

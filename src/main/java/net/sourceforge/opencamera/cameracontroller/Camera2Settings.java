@@ -61,6 +61,11 @@ public class Camera2Settings {
     boolean has_control_zoom_ratio; // zoom for Android 11+
     float control_zoom_ratio; // zoom for Android 11+
     Rect scalar_crop_region; // zoom for older Android versions; no need for has_scalar_crop_region, as we can set to null instead
+    // Reelmark (1.3.0, #498): zoom on a physical lens of a logical camera, as that lens's own crop region sent
+    // as a physical-camera key: CONTROL_ZOOM_RATIO belongs to the logical camera and doesn't reach its
+    // physical streams
+    String reelmark_physical_id;
+    Rect reelmark_physical_crop;
     boolean has_ae_exposure_compensation;
     int ae_exposure_compensation;
     boolean has_af_mode;
@@ -627,6 +632,16 @@ public class Camera2Settings {
         }
         else if( scalar_crop_region != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.R ) {
             builder.set(CaptureRequest.SCALER_CROP_REGION, scalar_crop_region);
+        }
+        // Reelmark (1.3.0, #498): a physical lens's zoom
+        if( reelmark_physical_crop != null && reelmark_physical_id != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                && !camera_controller.isExtensionSession() ) {
+            try {
+                builder.setPhysicalCameraKey(CaptureRequest.SCALER_CROP_REGION, reelmark_physical_crop, reelmark_physical_id);
+            }
+            catch(IllegalArgumentException e) {
+                // a builder not made for the physical lens
+            }
         }
     }
 

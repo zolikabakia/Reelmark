@@ -95,15 +95,23 @@ object PhotoRules {
 
     /** The centred part of a w x h picture with [aspect]'s shape, the picture's own way round
      *  (a portrait picture gets a portrait crop): [left, top, width, height], even sides. */
-    fun crop(w: Int, h: Int, aspect: Aspect): IntArray {
+    fun crop(w: Int, h: Int, aspect: Aspect, zoom: Float = 1f): IntArray = crop(w, h, aspect.ratio, zoom)
+
+    /** As above for a shape of [ratio] (long side over short), and Reelmark's own zoom (1.3.0, #498): the
+     *  centred 1/[zoom] of that crop. Pure; unit-tested. */
+    fun crop(w: Int, h: Int, ratio: Double, zoom: Float = 1f): IntArray {
         val landscape = w >= h
         val long = if (landscape) w else h
         val short = if (landscape) h else w
         var cl = long
-        var cs = (long / aspect.ratio).roundToInt()
+        var cs = (long / ratio).roundToInt()
         if (cs > short) {
             cs = short
-            cl = (short * aspect.ratio).roundToInt()
+            cl = (short * ratio).roundToInt()
+        }
+        if (zoom > 1.001f) {
+            cl = (cl / zoom).roundToInt()
+            cs = (cs / zoom).roundToInt()
         }
         cl = minOf(long, cl) and 1.inv()
         cs = minOf(short, cs) and 1.inv()
@@ -114,7 +122,8 @@ object PhotoRules {
 
     /** Whether a w x h picture must be cropped to be [aspect]: more than 1 % off its shape, the
      *  same tolerance [pictureSize] uses (cameras' "4:3" is often 4080x3072, 1.328). */
-    fun needsCrop(w: Int, h: Int, aspect: Aspect): Boolean {
+    fun needsCrop(w: Int, h: Int, aspect: Aspect, zoom: Float = 1f): Boolean {
+        if (zoom > 1.001f) return true   // Reelmark's own zoom (#498)
         val r = maxOf(w, h).toDouble() / maxOf(1, minOf(w, h))
         return abs(r / aspect.ratio - 1) >= 0.01
     }

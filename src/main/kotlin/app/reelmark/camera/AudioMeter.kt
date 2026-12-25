@@ -36,6 +36,10 @@ internal class AudioMeter(
 
         /** What is already waiting, without waiting for more (READ_NON_BLOCKING); 0 for none. */
         fun readNow(buf: ShortArray, off: Int, len: Int): Int = 0
+
+        /** When the newest sample read was captured, on the microphone's own clock (System.nanoTime's base);
+         *  -1 when it can't say (1.3.0, #499: the meter's chain from the sound to the screen). */
+        fun newestCaptureNs(): Long = -1L
     }
 
     /** A microphone: an AudioRecord, or a fake in tests. */
@@ -123,6 +127,9 @@ internal class AudioMeter(
     private fun post(x: () -> Unit) {
         if (ui != null) ui.post(x) else x()
     }
+
+    /** When the newest sample the meter read was captured (ns, -1 unknown; 1.3.0, #499). */
+    fun newestCaptureNs(): Long = run?.mic?.newestCaptureNs() ?: -1L
 
     /** Stops the run without waiting: the run's thread releases the microphone. */
     @Synchronized
@@ -219,9 +226,19 @@ internal class AudioMeter(
             if (device != null)
                 rec.setPreferredDevice(device)
             return object : Mic {
+                @Volatile private var framesRead = 0L
+                private val ts = android.media.AudioTimestamp()
                 override fun start() = rec.startRecording()
-                override fun read(buf: ShortArray, off: Int, len: Int) = rec.read(buf, off, len)
-                override fun readNow(buf: ShortArray, off: Int, len: Int) = rec.read(buf, off, len, AudioRecord.READ_NON_BLOCKING)
+                override fun read(buf: ShortArray, off: Int, len: Int) = rec.read(buf, off, len).also { if (it > 0) framesRead += it / channels }
+                override fun readNow(buf: ShortArray, off: Int, len: Int) =
+                        rec.read(buf, off, len, AudioRecord.READ_NON_BLOCKING).also { if (it > 0) framesRead += it / channels }
+                override fun newestCaptureNs(): Long = try {
+                    if (rec.getTimestamp(ts, android.media.AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS)
+                        ts.nanoTime + (framesRead - ts.framePosition) * 1_000_000_000L / RATE
+                    else -1L
+                } catch (_: Exception) {
+                    -1L
+                }
                 override fun stop() {
                     try {
                         rec.stop()

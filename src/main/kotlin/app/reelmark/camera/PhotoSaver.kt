@@ -167,11 +167,11 @@ internal object PhotoSaver {
     }
 
     /** Turns [b] upright by [deg] and crops it to [aspect]; recycles [b] when a new one is made. */
-    fun uprightCrop(b: Bitmap, deg: Int, aspect: PhotoRules.Aspect): Bitmap {
+    fun uprightCrop(b: Bitmap, deg: Int, aspect: PhotoRules.Aspect, zoom: Float = 1f): Bitmap {
         val rw = if (deg % 180 == 90) b.height else b.width
         val rh = if (deg % 180 == 90) b.width else b.height
-        val c = PhotoRules.crop(rw, rh, aspect)
-        if (deg == 0 && !PhotoRules.needsCrop(rw, rh, aspect)) return b
+        val c = PhotoRules.crop(rw, rh, aspect, zoom)
+        if (deg == 0 && !PhotoRules.needsCrop(rw, rh, aspect, zoom)) return b
         val m = Matrix()
         m.postRotate(deg.toFloat())
         // the crop, in the unturned picture's coordinates
@@ -188,7 +188,8 @@ internal object PhotoSaver {
 
     /** Saves the camera's [jpeg] as [format] with [aspect]'s shape: a JPEG that needs no crop is
      *  saved as the camera made it (no second compression, its EXIF kept). */
-    fun saveProcessed(c: Context, jpeg: ByteArray, name: String, format: PhotoRules.Format, aspect: PhotoRules.Aspect, quality: Int): Uri? {
+    fun saveProcessed(c: Context, jpeg: ByteArray, name: String, format: PhotoRules.Format, aspect: PhotoRules.Aspect, quality: Int,
+                      zoom: Float = DigitalZoom.factor): Uri? {
         val still = format.still ?: return null
         return try {
             val deg = exifDegrees(jpeg)
@@ -196,11 +197,12 @@ internal object PhotoSaver {
             BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
             val rw = if (deg % 180 == 90) bounds.outHeight else bounds.outWidth
             val rh = if (deg % 180 == 90) bounds.outWidth else bounds.outHeight
-            if (still == Formats.Still.JPEG && !PhotoRules.needsCrop(rw, rh, aspect))
+            if (still == Formats.Still.JPEG && !PhotoRules.needsCrop(rw, rh, aspect, zoom))
                 return StillWriter.save(c, name, still) { it.write(jpeg) }
             val b = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return null
             // the chosen format's encoder gave nothing (#338): the camera's own JPEG is kept
-            saveBitmap(c, uprightCrop(b, deg, aspect), name, still, quality) ?: run {
+            if (zoom > 1.001f) Log.i(TAG, String.format(java.util.Locale.US, "photo %s: Reelmark's zoom %.1fx cropped on saving (#498)", name, zoom))
+            saveBitmap(c, uprightCrop(b, deg, aspect, zoom), name, still, quality) ?: run {
                 Log.w(TAG, "photo $name: ${format.title} couldn't be written; the camera's JPEG is saved instead")
                 if (still == Formats.Still.JPEG) null else StillWriter.save(c, name, Formats.Still.JPEG) { it.write(jpeg) }
             }

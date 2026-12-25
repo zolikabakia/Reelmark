@@ -100,7 +100,7 @@ internal class ColourController(private val a: CineActivity) : TextureView.Surfa
         CameraController2.custom_tonemap_curve = if (p.cameraCurve)
             p.strength.cameraCurve(minOf(64, a.currentLens?.capsOrNull()?.maxCurvePoints ?: 64)) else null   // at its strength (#301)
         applyToCamera()
-        view.visibility = if (p.previewLut || stackShown) View.VISIBLE else View.GONE
+        view.visibility = if (p.previewLut || stackShown || DigitalZoom.on) View.VISIBLE else View.GONE
         state.want(if (p.active) id else null)
         if (id != null && p.active && state.needsLoad && id !in loading)
             load(id)
@@ -205,7 +205,7 @@ internal class ColourController(private val a: CineActivity) : TextureView.Surfa
     /** Shows the long exposure's stack in place of the live picture, or the picture again. */
     fun showStack(on: Boolean) {
         stackShown = on
-        view.visibility = if (on || plan.previewLut) View.VISIBLE else View.GONE
+        view.visibility = if (on || plan.previewLut || DigitalZoom.on) View.VISIBLE else View.GONE
         apply()
     }
 
@@ -217,7 +217,8 @@ internal class ColourController(private val a: CineActivity) : TextureView.Surfa
             it.colour = plan.active
             it.applyLut = true
             it.showStack = stackShown
-            it.active = stackShown || (plan.previewLut && l != null)
+            // Reelmark's own zoom shows the picture through the pipeline, cropped (1.3.0, #498)
+            it.active = stackShown || (plan.previewLut && l != null) || DigitalZoom.on
         }
         Preview.preview_bitmap_filter = filterFor(plan, l)
         updateMapping()
@@ -252,7 +253,14 @@ internal class ColourController(private val a: CineActivity) : TextureView.Surfa
         val nw = if (sideways) pl.inputHeight else pl.inputWidth
         val nh = if (sideways) pl.inputWidth else pl.inputHeight
         val r = a.display?.rotation ?: 0
-        pl.setMapping(t, FramePipeline.mapping(nw, nh, (360 - 90 * r) % 360, false, t.width, t.height))
+        pl.setMapping(t, FramePipeline.mapping(nw, nh, (360 - 90 * r) % 360, false, t.width, t.height, DigitalZoom.factor))
+    }
+
+    /** Reelmark's own zoom changed (1.3.0, #498): the preview shown through the pipeline, cropped, or the
+     *  camera's own picture again at 1x. */
+    fun zoomChanged() {
+        view.visibility = if (plan.previewLut || stackShown || DigitalZoom.on) View.VISIBLE else View.GONE
+        apply()
     }
 
     override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {

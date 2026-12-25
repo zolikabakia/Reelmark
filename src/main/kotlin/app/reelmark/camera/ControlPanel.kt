@@ -593,16 +593,34 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         showKey(auto, wbAuto)
     }
 
+    /** The zoom panel drives Reelmark's own zoom (the lens can't zoom itself, #498). */
+    private var digital = false
+
     private fun buildZoom() {
-        val can = a.preview.supportsZoom()
-        val maxIdx = if (can) a.preview.maxZoom else 0
-        rulerFloats = FloatArray(maxIdx + 1) { if (can) a.preview.getZoomRatio(it) else 1f }
+        // the lens's own zoom, or Reelmark's crop where it has none (1.3.0, #498)
+        digital = !a.canZoom() && !a.preview.isVideoHighSpeed
+        val can = a.canZoom() || digital
+        val steps = DigitalZoom.steps()
+        val maxIdx = when {
+            digital -> steps.size - 1
+            can -> a.preview.maxZoom
+            else -> 0
+        }
+        rulerFloats = FloatArray(maxIdx + 1) { if (digital) steps[it] else if (can) a.preview.getZoomRatio(it) else 1f }
         val r = rulerFloats
         val labels = Array(maxIdx + 1) { String.format(Locale.US, if (r[it] < 10) "%.1fx" else "%.0fx", r[it]) }
         val major = BooleanArray(maxIdx + 1) { it == 0 || it == maxIdx || abs(r[it] - r[it].roundToInt()) < 0.051f }
-        var cur = Prefs.integer(Prefs.ZOOM)
+        var cur = if (digital) indexOfRatio(DigitalZoom.factor) else Prefs.integer(Prefs.ZOOM)
         if (cur < 0) cur = indexOfRatio(1f)
         showRuler(labels, major, 0, maxIdx, minOf(cur, maxIdx), can)
+        if (!can) {
+            // said plainly, not a ruler that silently does nothing (1.3.0, #498)
+            chipInts = IntArray(0)
+            chips.setChips(arrayOf(ControlRules.NO_ZOOM), null)
+            chips.setChipEnabled(0, false)
+            chips.visibility = View.VISIBLE
+            return
+        }
         // quick jumps to whole ratios
         val p = ArrayList<Int>()
         var last = -1f
@@ -737,6 +755,14 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
     // ------------------------------------------------------------------------------------------
     // input
 
+    /** Debug (1.3.0, #497): a tap on chip [i], as a finger's. */
+    internal fun tapChipForTest(i: Int) = onChip(i)
+
+    /** Debug (1.3.0, #497): which tools are on and whose settings show. */
+    internal fun toolsStateForTest(): String =
+            "on " + TOOL_KEYS.indices.filter { Prefs.bool(TOOL_KEYS[it]) }.joinToString(",") + ", settings of " + subTool +
+                    (if (sub.visibility == View.VISIBLE) " shown" else " hidden")
+
     private fun onChip(i: Int) {
         val cc = a.preview.cameraController
         if (mode == Mode.DRIVE || mode == Mode.FORMAT || mode == Mode.TIMER) {
@@ -763,8 +789,11 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
                 applyWb()
             }
             Mode.ZOOM -> {
-                Prefs.put(Prefs.ZOOM, chipInts[i])
-                a.preview.zoomTo(chipInts[i], true, true)
+                val z = chipInts.getOrNull(i) ?: return   // the "can't zoom" note has no step
+                if (digital) a.setDigitalZoom(rulerFloats[z]) else {
+                    Prefs.put(Prefs.ZOOM, z)
+                    a.preview.zoomTo(z, true, true)
+                }
             }
             Mode.STAB -> when (val k = stabChips.getOrNull(i)) {
                 // optical: a request key, live
@@ -805,9 +834,10 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
             }
             Mode.TOOLS -> {
                 val k = TOOL_KEYS[i]
-                val on = !Prefs.bool(k)
+                // a tool already on shows its settings rather than turning off (1.3.0, #497)
+                val (on, shown) = ControlRules.toolTap(i, Prefs.bool(k), subTool, TOOL_OPTIONS.getOrNull(i) != null)
                 Prefs.put(k, on)
-                subTool = if (on) i else if (subTool == i) -1 else subTool
+                subTool = shown
                 a.applyAnalysis()
                 a.refreshTools()
             }
@@ -889,7 +919,7 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
                 Prefs.edit().putBoolean(Prefs.WB_AUTO, false).putInt(Prefs.TINT, rulerInts[index]).apply()
                 applyWb()
             }
-            Mode.ZOOM -> {
+            Mode.ZOOM -> if (digital) a.setDigitalZoom(rulerFloats[index]) else {
                 Prefs.put(Prefs.ZOOM, index)
                 a.preview.zoomTo(index, false, false)
             }

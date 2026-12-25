@@ -1192,12 +1192,15 @@ internal class SettingsScreen(private val a: CineActivity) {
             } catch (_: Exception) {
                 0
             }
-            val want = orientationRequest(rotateTo, Prefs.bool(Prefs.LOCK_ORIENT), Prefs.integer(Prefs.LOCK_ORIENT_ROT), auto, userRot)
+            val place = a.orientationPlace()
+            val want = orientationRequest(rotateTo, Prefs.bool(Prefs.LOCK_ORIENT), Prefs.integer(Prefs.LOCK_ORIENT_ROT), auto, userRot, place)
             if (a.requestedOrientation != want) a.requestedOrientation = want
             Log.i("Reelmark", "orientation " + when {
+                place == Place.VIEWER -> "follows the phone in the viewer (#503)"
                 rotateTo in 0..3 -> "turned by the rotate button: rotation ${rotateTo * 90}"
                 Prefs.bool(Prefs.LOCK_ORIENT) -> "lock on: rotation ${Prefs.integer(Prefs.LOCK_ORIENT_ROT) * 90}"
-                !auto -> "kept by the system's auto-rotate off: rotation ${userRot * 90}, asked for as fixed (#489)"
+                !auto && place == Place.CAMERA -> "kept by the system's auto-rotate off: rotation ${userRot * 90}, asked for as fixed (#489)"
+                !auto -> "the system's own (auto-rotate off, its rotate button offered) off the camera screen (#503)"
                 else -> "lock off"
             })
         }
@@ -1213,12 +1216,20 @@ internal class SettingsScreen(private val a: CineActivity) {
          *  lets the screen turn, Android offers its own round rotate button in the corner whenever the
          *  phone is turned, and it lay over the Photo tab. Reelmark's rotate button turns the screen
          *  instead. Pure; unit-tested. */
-        fun orientationRequest(rotateTo: Int, lockOn: Boolean, lockRot: Int, autoRotate: Boolean, userRotation: Int): Int = when {
+        fun orientationRequest(rotateTo: Int, lockOn: Boolean, lockRot: Int, autoRotate: Boolean, userRotation: Int,
+                               place: Place = Place.CAMERA): Int = when {
+            // a clip or photo open in the viewer follows the phone, whatever keeps the camera screen (1.3.0, #503)
+            place == Place.VIEWER -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
             rotateTo in 0..3 -> lockedOrientation(rotateTo)
             lockOn -> lockedOrientation(lockRot)
-            !autoRotate -> lockedOrientation(userRotation and 3)
+            // the fixed request (#489) is the camera screen's; Media and Settings keep the system's own rule,
+            // its rotate button included, so they can turn sideways again (1.3.0, #503)
+            !autoRotate && place == Place.CAMERA -> lockedOrientation(userRotation and 3)
             else -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         }
+
+        /** Where the person is, for the orientation asked for (1.3.0, #503). */
+        enum class Place { CAMERA, OTHER_TAB, VIEWER }
 
         /** The screen orientation that keeps display rotation [rotation] (0-3). Pure. */
         fun lockedOrientation(rotation: Int): Int = when (rotation) {

@@ -92,6 +92,14 @@ public class CameraController2 extends CameraController {
     private CameraDevice camera;
     private final String cameraIdS; // ID string of logical camera
     private final String cameraIdSPhysical; // if non-null, ID string of underlying physical camera
+    private boolean reelmark_physical_zoom; // Reelmark (1.3.0, #498): this physical lens zooms by its crop region
+
+    /** Reelmark (1.3.0, #498): a request made for the physical lens too, so its crop region (its zoom) can be set. */
+    private CaptureRequest.Builder reelmarkRequest(int template) throws CameraAccessException {
+        if( reelmark_physical_zoom && cameraIdSPhysical != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P )
+            return camera.createCaptureRequest(template, java.util.Collections.singleton(cameraIdSPhysical));
+        return camera.createCaptureRequest(template);
+    }
 
     private final boolean is_samsung;
     private final boolean is_samsung_galaxy_s;
@@ -1943,10 +1951,38 @@ public class CameraController2 extends CameraController {
 
         float min_zoom = 0.0f;
         float max_zoom = 0.0f;
+        reelmark_physical_zoom = false;
         if( cameraIdSPhysical != null ) {
             // don't support zoom for physical lenses - problem on Galaxy S24+ that zooming on physical lense gives random colours!
             // but in general, the exposed zoom ranges don't seem correct for physical lenses
             // both the above are true for CONTROL_ZOOM_RATIO_RANGE and SCALER_AVAILABLE_MAX_DIGITAL_ZOOM
+            // Reelmark (1.3.0, #498): zoom a physical lens by its own crop region, sent as a physical-camera key, where
+            // the logical camera lists SCALER_CROP_REGION among the keys a physical lens takes; the range is the
+            // physical lens's own maximum digital zoom (its CONTROL_ZOOM_RATIO_RANGE belongs to the logical camera).
+            // With zoom off, the main lens of a phone that lists its lenses as physical ones couldn't zoom at all.
+            String why;
+            if( Build.VERSION.SDK_INT < Build.VERSION_CODES.P ) {
+                why = "Android too old for physical-lens keys";
+            }
+            else {
+                try {
+                    CameraManager zm = (CameraManager)context.getSystemService(Context.CAMERA_SERVICE);
+                    java.util.List<CaptureRequest.Key<?>> pkeys = zm.getCameraCharacteristics(cameraIdS).getAvailablePhysicalCameraRequestKeys();
+                    Float pmax = characteristics.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
+                    why = reelmarkPhysicalZoomRefusal(pkeys != null && pkeys.contains(CaptureRequest.SCALER_CROP_REGION), pmax);
+                    if( why == null ) {
+                        why = null;
+                        min_zoom = 1.0f;
+                        max_zoom = pmax;
+                        reelmark_physical_zoom = true;
+                    }
+                }
+                catch(CameraAccessException | IllegalArgumentException | AssertionError e) {
+                    why = "its characteristics couldn't be read";
+                }
+            }
+            Log.i("Reelmark", "zoom on physical lens " + cameraIdS + "/" + cameraIdSPhysical + ": "
+                    + (why == null ? "1.0x to " + max_zoom + "x by its crop region (#498)" : "none, " + why + " (#498)"));
         }
         else if( Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ) {
             // use CONTROL_ZOOM_RATIO_RANGE on Android 11+, to support multiple cameras with zoom ratios
@@ -4480,10 +4516,21 @@ public class CameraController2 extends CameraController {
         if( MyDebug.LOG )
             Log.d(TAG, "zoom to: " + zoom);
 
-        if( Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ) {
+        if( reelmark_physical_zoom ) {
+            // Reelmark (1.3.0, #498): a physical lens: its own crop region, centred, 1/zoom of its active array
+            Rect a = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+            int[] r = reelmarkCropFor(a.width(), a.height(), zoom);
+            camera_settings.reelmark_physical_id = cameraIdSPhysical;
+            camera_settings.reelmark_physical_crop = new Rect(r[0], r[1], r[2], r[3]);
+            camera_settings.setCropRegion(previewBuilder);
+            Log.i("Reelmark", String.format(java.util.Locale.US, "zoom %.2fx in the request: physical lens %s crop region %d,%d-%d,%d (#498)",
+                    zoom, cameraIdSPhysical, r[0], r[1], r[2], r[3]));
+        }
+        else if( Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ) {
             camera_settings.has_control_zoom_ratio = true;
             camera_settings.control_zoom_ratio = zoom;
             camera_settings.setControlZoomRatio(previewBuilder);
+            Log.i("Reelmark", String.format(java.util.Locale.US, "zoom %.2fx in the request: CONTROL_ZOOM_RATIO (#498)", zoom));
         }
         else {
             Rect sensor_rect = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
@@ -4530,6 +4577,28 @@ public class CameraController2 extends CameraController {
     @Override
     public void resetZoom() {
         setZoom(zoom_value_1x);
+    }
+
+    /** Reelmark (1.3.0, #498): why a physical lens can't zoom by its crop region, or null when it can: the logical
+     *  camera must list SCALER_CROP_REGION among a physical lens's request keys ([cropKeyListed]) and the lens a
+     *  digital zoom above 1x ([maxDigitalZoom]). Pure; unit-tested. */
+    public static String reelmarkPhysicalZoomRefusal(boolean cropKeyListed, Float maxDigitalZoom) {
+        if( !cropKeyListed )
+            return "the camera doesn't let a physical lens take a crop region";
+        if( maxDigitalZoom == null || maxDigitalZoom < 1.01f )
+            return "the lens lists no digital zoom";
+        return null;
+    }
+
+    /** Reelmark (1.3.0, #498): the crop region (left, top, right, bottom) of a [w] x [h] active array zoomed by
+     *  [zoom], centred, at least 1x. Pure; unit-tested. */
+    public static int[] reelmarkCropFor(int w, int h, float zoom) {
+        float z = Math.max(1.0f, zoom);
+        int cw = Math.round(w / z);
+        int ch = Math.round(h / z);
+        int l = (w - cw) / 2;
+        int t = (h - ch) / 2;
+        return new int[]{l, t, l + cw, t + ch};
     }
 
     @Override
@@ -5343,7 +5412,7 @@ public class CameraController2 extends CameraController {
             // Reelmark change: with the recording pipeline attached, the repeating request is the
             // one clips are made from, so it is a video-record request (noise reduction,
             // stabilisation and frame pacing tuned for recording, #83). Reelmark takes no stills.
-            previewBuilder = camera.createCaptureRequest(forRecording ? CameraDevice.TEMPLATE_RECORD : CameraDevice.TEMPLATE_PREVIEW);
+            previewBuilder = reelmarkRequest(forRecording ? CameraDevice.TEMPLATE_RECORD : CameraDevice.TEMPLATE_PREVIEW);
             previewBuilder.set(CaptureRequest.CONTROL_CAPTURE_INTENT, forRecording ? CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD : CaptureRequest.CONTROL_CAPTURE_INTENT_PREVIEW);
             previewIsVideoMode = false;
             camera_settings.setupBuilder(previewBuilder, false);
@@ -6582,7 +6651,7 @@ public class CameraController2 extends CameraController {
                 }
                 // important to use TEMPLATE_MANUAL for manual exposure: this fixes bug on Pixel 6 Pro where manual exposure is ignored when longer than the
                 // preview exposure time (oddly Galaxy S10e has the same bug since Android 11, but that isn't fixed with using TEMPLATE_MANUAL)
-                stillBuilder = camera.createCaptureRequest(previewIsVideoMode ? CameraDevice.TEMPLATE_VIDEO_SNAPSHOT : camera_settings.has_iso ? CameraDevice.TEMPLATE_MANUAL : CameraDevice.TEMPLATE_STILL_CAPTURE);
+                stillBuilder = reelmarkRequest(previewIsVideoMode ? CameraDevice.TEMPLATE_VIDEO_SNAPSHOT : camera_settings.has_iso ? CameraDevice.TEMPLATE_MANUAL : CameraDevice.TEMPLATE_STILL_CAPTURE);
                 stillBuilder.setTag(new RequestTagObject(RequestTagType.CAPTURE));
                 camera_settings.setupBuilder(stillBuilder, true);
                 if( use_fake_precapture_mode && fake_precapture_torch_performed ) {
@@ -6826,7 +6895,7 @@ public class CameraController2 extends CameraController {
                 }
                 int n_dummy_requests = 0;
 
-                CaptureRequest.Builder stillBuilder = camera.createCaptureRequest((burst_type == BurstType.BURSTTYPE_EXPO || camera_settings.has_iso) ? CameraDevice.TEMPLATE_MANUAL : CameraDevice.TEMPLATE_STILL_CAPTURE);
+                CaptureRequest.Builder stillBuilder = reelmarkRequest((burst_type == BurstType.BURSTTYPE_EXPO || camera_settings.has_iso) ? CameraDevice.TEMPLATE_MANUAL : CameraDevice.TEMPLATE_STILL_CAPTURE);
                 // Needs to be TEMPLATE_MANUAL! Otherwise first image in burst may come out incorrectly (on Pixel 6 Pro,
                 // the first image incorrectly had HDR+ applied, which we don't want here). Also problem on Pixel 6 Pro
                 // where manual exposure is ignored when longer than the preview exposure.
@@ -7290,7 +7359,7 @@ public class CameraController2 extends CameraController {
                     Log.d(TAG, "imageReader surface: " + imageReader.getSurface().toString());
                 }
 
-                CaptureRequest.Builder stillBuilder = camera.createCaptureRequest(previewIsVideoMode ? CameraDevice.TEMPLATE_VIDEO_SNAPSHOT : camera_settings.has_iso ? CameraDevice.TEMPLATE_MANUAL : CameraDevice.TEMPLATE_STILL_CAPTURE);
+                CaptureRequest.Builder stillBuilder = reelmarkRequest(previewIsVideoMode ? CameraDevice.TEMPLATE_VIDEO_SNAPSHOT : camera_settings.has_iso ? CameraDevice.TEMPLATE_MANUAL : CameraDevice.TEMPLATE_STILL_CAPTURE);
                 // N.B., takePictureBurst() not currently called if previewIsVideoMode==true, but have put this code here for possible future use.
                 // Important to use TEMPLATE_MANUAL for manual exposure: this fixes bug on Pixel 6 Pro where manual exposure is ignored when longer than the
                 // preview exposure time (e.g. for fast burst).
@@ -7510,7 +7579,7 @@ public class CameraController2 extends CameraController {
                 // * Flash won't fire on Galaxy devices.
                 // * End up with blue tinge on OnePlus 3T.
                 // * Flash auto produces blue tinge and leaves torch on for Pixel 6 Pro.
-                final CaptureRequest.Builder precaptureBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+                final CaptureRequest.Builder precaptureBuilder = reelmarkRequest(CameraDevice.TEMPLATE_PREVIEW);
 
                 camera_settings.setupBuilder(precaptureBuilder, false);
                 precaptureBuilder.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_IDLE);
@@ -7862,7 +7931,7 @@ public class CameraController2 extends CameraController {
         try {
             if( MyDebug.LOG )
                 Log.d(TAG, "obtain video_recorder surface");
-            previewBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
+            previewBuilder = reelmarkRequest(CameraDevice.TEMPLATE_RECORD);
             if( MyDebug.LOG )
                 Log.d(TAG, "done");
             previewIsVideoMode = true;

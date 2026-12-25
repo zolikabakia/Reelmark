@@ -55,7 +55,11 @@ internal class MediaScreen(private val a: CineActivity) {
     private val viewer = MediaViewer(a) {
         hiddenForViewer(false)
         refreshViews()
+        SettingsScreen.applyOrientationLock(a)   // back to Media's own orientation (#503)
     }
+
+    /** A clip or photo is open in the viewer (1.3.0, #503). */
+    fun viewerOpen(): Boolean = viewer.isOpen
 
     /** While the viewer is open TalkBack reads only it, not the grid behind it (#415). */
     private fun hiddenForViewer(h: Boolean) {
@@ -68,6 +72,7 @@ internal class MediaScreen(private val a: CineActivity) {
     private fun showViewer(c: Clip, p: Uri?) {
         hiddenForViewer(true)
         viewer.show(c, p)
+        SettingsScreen.applyOrientationLock(a)   // the viewer follows the phone (#503)
     }
     private val all = ArrayList<Clip>()
     private val shown = ArrayList<Clip>()

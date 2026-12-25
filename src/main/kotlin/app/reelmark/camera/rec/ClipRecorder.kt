@@ -328,6 +328,20 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
 
     fun framesRecorded(): Long = recording?.target?.frames ?: 0   // read once (#97)
 
+    /** The take's picture as it was mapped at its start (natural width and height, turn, mirror), to map it
+     *  again when Reelmark's zoom changes during the take (1.3.0, #498). */
+    @Volatile private var mapArgs: IntArray? = null
+
+    /** Reelmark's own zoom changed: a take under way (and its proxy) follows it from the next frame. */
+    fun zoomChanged() {
+        val s = recording ?: return
+        val m = mapArgs ?: return
+        if (s.spec.direct) return
+        val tex = FramePipeline.mapping(m[0], m[1], m[2], m[3] == 1, s.spec.width, s.spec.height, app.reelmark.camera.DigitalZoom.factor)
+        s.target?.tex = tex
+        s.ptarget?.tex = tex
+    }
+
     /** The bytes of the take's proxy pieces so far, which the proxy needs again when it is
      *  written out after the stop (#241); 0 without a take or a proxy. */
     fun pendingProxyBytes(): Long = pendingProxyBytes(queuedProxyBytes.get(), recording?.let { pendingProxyBytes(it) } ?: 0)
@@ -413,7 +427,8 @@ class ClipRecorder(c: Context, private val pipeline: FramePipeline, private val 
                 ui.post { listener.onStartFailed("The recorder isn't ready") }
                 return@post
             }
-            val tex = FramePipeline.mapping(naturalW, naturalH, rotation, mirror, s.spec.width, s.spec.height)
+            mapArgs = intArrayOf(naturalW, naturalH, rotation, if (mirror) 1 else 0)
+            val tex = FramePipeline.mapping(naturalW, naturalH, rotation, mirror, s.spec.width, s.spec.height, app.reelmark.camera.DigitalZoom.factor)
             target.tex = tex
             target.onFirstFrame = { listener.onFirstFrame(SystemClock.uptimeMillis() - pressUptime) }
             // the clip and the proxy each get their own LUT flag: with "Look in proxy" the clip

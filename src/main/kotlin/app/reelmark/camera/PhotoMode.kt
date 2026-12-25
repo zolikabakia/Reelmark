@@ -429,7 +429,7 @@ internal class PhotoMode(private val a: CineActivity) {
         val rot = (360 - 90 * (a.display?.rotation ?: 0)) % 360
         val w = if (rot % 180 == 90) nh else nw
         val h = if (rot % 180 == 90) nw else nh
-        return intArrayOf(w, h, rot) to FramePipeline.mapping(nw, nh, rot, false, w, h)
+        return intArrayOf(w, h, rot) to FramePipeline.mapping(nw, nh, rot, false, w, h, DigitalZoom.factor)   // Reelmark's zoom (#498)
     }
 
     private fun startStack() {

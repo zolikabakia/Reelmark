@@ -1308,8 +1308,9 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
          *                  (portrait) orientation, after the camera's own transform
          *  @param rotation clockwise degrees (0/90/180/270) to turn that image to upright
          *  @param mirror   flip left-right after turning
+         *  @param zoom     Reelmark's own zoom (1.3.0, #498): the centred 1/zoom of that crop
          */
-        fun mapping(naturalW: Int, naturalH: Int, rotation: Int, mirror: Boolean, outW: Int, outH: Int): FloatArray {
+        fun mapping(naturalW: Int, naturalH: Int, rotation: Int, mirror: Boolean, outW: Int, outH: Int, zoom: Float = 1f): FloatArray {
             val rot = ((rotation % 360) + 360) % 360
             val swap = rot == 90 || rot == 270
             val uw = (if (swap) naturalH else naturalW).toFloat()
@@ -1318,6 +1319,9 @@ class FramePipeline(private val tenBit: Boolean = false) : SurfaceTexture.OnFram
             var cw = 1f
             var ch = 1f
             if (uw / uh > aspect) cw = uh * aspect / uw else ch = uw / aspect / uh
+            val z = maxOf(1f, zoom)
+            cw /= z
+            ch /= z
             val x0 = (1 - cw) / 2
             val y0 = (1 - ch) / 2
             val out = FloatArray(8)

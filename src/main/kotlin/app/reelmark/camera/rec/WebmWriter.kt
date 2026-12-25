@@ -185,7 +185,9 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
      *  the sound is still on (1: yes, 0: the microphone stopped and the take goes on without it,
      *  1.2.2, #477: the meter then falls instead of freezing on its last level). */
     fun levels(): DoubleArray = level.take().let {
-        doubleArrayOf(it[0], it[1], it[2] / maxOf(1, channels) * 1000.0 / RATE, if (soundOn) 1.0 else 0.0)
+        // and (1.3.0, #499) the newest sample's capture time and the time it was read, ns (-1: none), for the
+        // meter's chain from the sound to the screen
+        doubleArrayOf(it[0], it[1], it[2] / maxOf(1, channels) * 1000.0 / RATE, if (soundOn) 1.0 else 0.0, it[3], it[4])
     }
 
     /** Ends the clip: the encoders finish, the file is closed. Throws if nothing was written. */
@@ -271,21 +273,85 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
         }
     }
 
+    /** One block read from the microphone (1.3.0, #499): its samples, how many, the monotonic time of its first
+     *  sample (us), the microphone's frame 0 time where known (ns, else -1) and its first frame's number. */
+    private class Block(val data: ShortArray, val n: Int, val monoUs: Long, val anchorNs: Long, val firstFrame: Long)
+
+    /** The sound (1.3.0, #499): a reader thread reads the microphone as fast as it gives, meters each 10 ms block
+     *  at once and hands it on; this thread encodes. 1.2.x read and encoded on one thread: when the encoder made
+     *  it wait, the microphone's buffer stayed full and every read (and the meter) came ~165 ms late. */
     private fun soundLoop(s: MediaCodec) {
         val r = record ?: return
-        val buf = ShortArray(RATE * channels / 50)   // 20 ms
+        val blocks = java.util.concurrent.LinkedBlockingQueue<Block>()
+        val reading = java.util.concurrent.atomic.AtomicBoolean(true)
+        val reader = Thread({ guarded("sound reader") { readLoop(r, blocks, reading) } }, "rm-webm-read")
+        reader.priority = Thread.MAX_PRIORITY
+        reader.start()
+        try {
+            encodeLoop(s, blocks)
+        } finally {
+            reading.set(false)
+            reader.join(500)
+        }
+    }
+
+    /** Reads and meters the microphone until the take ends or the sound stops (1.3.0, #499). */
+    private fun readLoop(r: AudioRecord, blocks: java.util.concurrent.LinkedBlockingQueue<Block>, reading: java.util.concurrent.atomic.AtomicBoolean) {
+        val len = RATE * channels / 100   // 10 ms
         var frames = 0L
         var anchorNs = -1L   // the monotonic time of the microphone's frame 0 (#391)
         val ts = AudioTimestamp()
+        var emptySinceMs = -1L
+        while (reading.get() && running && soundOn) {
+            val buf = ShortArray(len)
+            val n = r.read(buf, 0, buf.size)
+            if (n > 0) {
+                val readNs = System.nanoTime()
+                emptySinceMs = -1L
+                var peak = 0
+                var sq = 0.0
+                for (k in 0 until n) {
+                    val a = kotlin.math.abs(buf[k].toInt())
+                    if (a > peak) peak = a
+                    val v = a / 32768.0
+                    sq += v * v
+                }
+                val first = frames
+                frames += n / channels
+                // the microphone's own clock where it gives it, else the read's end less its length
+                if (anchorNs < 0 && r.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS)
+                    anchorNs = ts.nanoTime - ts.framePosition * 1_000_000_000L / RATE
+                val monoUs = if (anchorNs >= 0) (anchorNs + first * 1_000_000_000L / RATE) / 1000
+                else readNs / 1000 - (n / channels) * 1_000_000L / RATE
+                val endUs = monoUs + (n / channels) * 1_000_000L / RATE
+                level.add(peak, sq, n.toLong(), endUs * 1000, readNs)
+                noteReadLag(endUs)
+                blocks.put(Block(buf, n, monoUs, anchorNs, first))
+            } else {
+                // nothing came: wait a little, and after 2 s drop the sound, not the take (#390)
+                val now = SystemClock.uptimeMillis()
+                if (emptySinceMs < 0) emptySinceMs = now
+                if (now - emptySinceMs > 2000) {
+                    Log.w(TAG, "the microphone gave nothing for 2 s: the take goes on without sound (#390)")
+                    soundOn = false
+                }
+                Thread.sleep(5)
+            }
+        }
+    }
+
+    /** Encodes the blocks read, on the take's sound timeline, until the end of stream. */
+    private fun encodeLoop(s: MediaCodec, blocks: java.util.concurrent.LinkedBlockingQueue<Block>) {
         val info = MediaCodec.BufferInfo()
         var ended = false
-        var emptySinceMs = -1L
         val startMs = SystemClock.uptimeMillis()
+        var anchored = false
+        var framesSeen = 0L
         // The sound's own timeline (#388): its start, then only the samples really queued, so a
         // pause (whose samples are never queued) drops out of it. The Opus encoder numbers its
         // output by counting samples from its first input, so any gap left in the input times
         // would be lost there and the sound after a pause would land in the pause's place.
-        val silence = ShortArray(buf.size)
+        val silence = ShortArray(RATE * channels / 50)
         fun begin(us: Long, fallback: Boolean, micFrame: Long) {
             if (!timeline.begin(us, fallback, micFrame)) return
             // one silent buffer just before, so the encoder gives its format (and the muxer can
@@ -294,48 +360,25 @@ class WebmWriter(private val fd: FileDescriptor, private val w: Int, private val
         }
         while (!ended && soundOn) {
             if (running) {
-                val n = r.read(buf, 0, buf.size)
-                if (n > 0) {
-                    emptySinceMs = -1L
-                    var peak = 0
-                    var sq = 0.0
-                    for (k in 0 until n) {
-                        val a = kotlin.math.abs(buf[k].toInt())
-                        if (a > peak) peak = a
-                        val v = a / 32768.0
-                        sq += v * v
+                val b = blocks.poll(20, java.util.concurrent.TimeUnit.MILLISECONDS)
+                if (b != null) {
+                    framesSeen = b.firstFrame + b.n / channels
+                    // a start timed on the fallback clock is corrected once the microphone's clock is known (#399)
+                    if (!anchored && b.anchorNs >= 0) {
+                        anchored = true
+                        timeline.anchor(b.anchorNs)
                     }
-                    level.add(peak, sq, n.toLong())
-                    val first = frames
-                    frames += n / channels
-                    // the microphone's own clock where it gives it, else the read's end less its length
-                    if (anchorNs < 0 && r.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
-                        anchorNs = ts.nanoTime - ts.framePosition * 1_000_000_000L / RATE
-                        // a start timed on the fallback clock is corrected now (#399)
-                        timeline.anchor(anchorNs)
-                    }
-                    val monoUs = if (anchorNs >= 0) (anchorNs + first * 1_000_000_000L / RATE) / 1000
-                    else System.nanoTime() / 1000 - (n / channels) * 1_000_000L / RATE
-                    begin(monoUs, anchorNs < 0, first)
-                    noteReadLag(monoUs + (n / channels) * 1_000_000L / RATE)
-                    if (!pauses.inside(monoUs)) {
+                    begin(b.monoUs, b.anchorNs < 0, b.firstFrame)
+                    if (!pauses.inside(b.monoUs)) {
                         // only what really went in counts: a full encoder costs those samples, and
                         // the encoder's own count of samples stays the timeline's (#398)
-                        var q = queueSound(s, buf, n, timeline.nextPtsUs())
-                        if (q == 0) q = queueSound(s, buf, n, timeline.nextPtsUs())
+                        var q = queueSound(s, b.data, b.n, timeline.nextPtsUs())
+                        if (q == 0) q = queueSound(s, b.data, b.n, timeline.nextPtsUs())
                         timeline.queued(q)
                     }
-                } else {
+                } else if (SystemClock.uptimeMillis() - startMs > 200) {
                     // a microphone slow to start: the timeline (and the encoder's format) from now
-                    if (SystemClock.uptimeMillis() - startMs > 200) begin(System.nanoTime() / 1000, true, frames)
-                    // nothing came: wait a little, and after 2 s drop the sound, not the take (#390)
-                    val now = SystemClock.uptimeMillis()
-                    if (emptySinceMs < 0) emptySinceMs = now
-                    if (now - emptySinceMs > 2000) {
-                        Log.w(TAG, "the microphone gave nothing for 2 s: the take goes on without sound (#390)")
-                        soundOn = false
-                    }
-                    Thread.sleep(5)
+                    begin(System.nanoTime() / 1000, true, framesSeen)
                 }
             } else {
                 val ii = s.dequeueInputBuffer(10_000)
@@ -654,17 +697,25 @@ object WebmTiming {
         private var peak = 0
         private var sumSq = 0.0
         private var n = 0L
+        private var captureNs = -1L
+        private var readNs = -1L
 
-        @Synchronized fun add(blockPeak: Int, blockSumSq: Double, samples: Long) {
+        /** A block: its peak, sum of squares and samples, and (1.3.0, #499) when its last sample was captured
+         *  and when it was read (ns, monotonic; -1 unknown). */
+        @Synchronized fun add(blockPeak: Int, blockSumSq: Double, samples: Long, capturedNs: Long = -1L, readAtNs: Long = -1L) {
             if (blockPeak > peak) peak = blockPeak
             sumSq += blockSumSq
             n += samples
+            if (capturedNs >= 0) captureNs = capturedNs
+            if (readAtNs >= 0) readNs = readAtNs
         }
 
-        /** The peak (0..1), the rms (0..1) and the sample count since the last take; then empty. */
+        /** The peak (0..1), the rms (0..1), the sample count since the last take and the newest block's capture
+         *  and read times (ns, -1 unknown); then empty. */
         @Synchronized fun take(): DoubleArray {
             // full scale 32768, as the rms and the idle meter (1.1.8, #464)
-            val out = doubleArrayOf(peak / FULL_SCALE, app.reelmark.camera.AudioMeter.rmsOf(sumSq, n), n.toDouble())
+            val out = doubleArrayOf(peak / FULL_SCALE, app.reelmark.camera.AudioMeter.rmsOf(sumSq, n), n.toDouble(),
+                    captureNs.toDouble(), readNs.toDouble())
             peak = 0
             sumSq = 0.0
             n = 0

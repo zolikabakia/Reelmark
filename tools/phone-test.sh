@@ -30,7 +30,7 @@ check_viewer_log() {   # log, lines before
 }
 check_meter_log() {   # log, lines before, what the VP9 take recorded, where to keep the step's meter lines
   local ml longest lag lagmax
-  ml=$(log_from "$1" "$2" | grep -E "meter during the take|WebM sound read lag" || true)
+  ml=$(log_from "$1" "$2" | grep -E "meter during the take|WebM sound read lag|take meter chain|meter during the MP4 take" || true)
   [ -n "${4:-}" ] && printf '%s\n' "$ml" > "$4"
   longest=$(printf '%s\n' "$ml" | grep -oE "the longest [0-9.]+ ms \([0-9]+ polls" | grep -oE "[0-9.]+ ms" | tr -d ' ms' | sort -n | tail -1)
   if [ -n "$longest" ]; then
@@ -47,10 +47,37 @@ check_meter_log() {   # log, lines before, what the VP9 take recorded, where to 
   else
     check webm-read-lag skip "no VP9 encoder: the take was recorded as ${3:-nothing}"
   fi
+  # 1.3.0 (#499): the meter's whole chain, from the sound captured to the meter drawn, for each take
+  local kind name ch avg src
+  for kind in "MP4 take" "VP9 take"; do
+    name="meter-chain-$(echo "$kind" | cut -c1-3 | tr 'A-Z' 'a-z')"
+    ch=$(printf '%s\n' "$ml" | grep -F "take meter chain (#499, $kind" | tail -1)
+    avg=$(printf '%s\n' "$ch" | grep -oE "sound to screen [0-9]+ ms on average" | grep -oE "[0-9]+")
+    if [ -n "$avg" ]; then
+      check "$name" "$([ "$avg" -le 100 ] && echo 1 || echo 0)" "$(printf '%s' "$ch" | sed 's/.*: //') (want <= 100 ms on average)"
+    elif [ -n "$ch" ]; then
+      check "$name" skip "$(printf '%s' "$ch" | sed 's/.*: //') (MediaRecorder's peak carries no capture time)"
+    else
+      check "$name" 0 "no 'take meter chain' line for the $kind (a debug APK logs it every 5 s)"
+    fi
+  done
+  src=$(printf '%s\n' "$ml" | grep -oE "meter during the MP4 take: .*" | tail -1)
+  [ -n "$src" ] && echo "   $src"
+  return 0
+}
+check_zoom_log() {   # log, lines before (1.3.0, #498)
+  local zl
+  zl=$(log_from "$1" "$2" | grep -E "zoom test:|zoom [0-9.]+x in the request|Reelmark's crop|zoom on physical lens" || true)
+  printf '%s\n' "$zl" | sed 's/^.*Reelmark[^:]*: /   /' | tail -6
+  if printf '%s\n' "$zl" | grep -qE "zoom 2\.00x in the request|zoom 2\.0x: Reelmark's crop"; then
+    check zoom 1 "the main lens zoomed to 2x ($(printf '%s\n' "$zl" | grep -oE "zoom 2\.0+x[^(]*" | tail -1); screens/zoom-2x.png)"
+  else
+    check zoom 0 "no 2x zoom logged for the main lens (screens/zoom-2x.png)"
+  fi
 }
 check_labels_log() {   # log, lines before
   local tl
-  tl=$(log_from "$1" "$2" | grep -c "labels turned -\?90" || true)
+  tl=$(log_from "$1" "$2" | grep -c "labels turned -\?90\|controls turned -\?90" || true)   # 1.2.2 logs the whole controls' turn
   check labels-turned "$([ "${tl:-0}" -ge 1 ] && echo 1 || echo 0)" "${tl:-0} 'labels turned' lines for a quarter turn in the hand-held step (screens/turned-labels.png)"
 }
 # a dry run of the 1.1.x checks on a saved log, no phone needed (#474):
@@ -60,6 +87,7 @@ if [ "${1:-}" = "--checks-on-log" ]; then
   check_viewer_log "$2" "$3"
   check_meter_log "$2" "$4" "${6:-vp9}" ""
   check_labels_log "$2" "$5"
+  check_zoom_log "$2" 0   # 1.3.0 (#498)
   exit 0
 fi
 REPO="${REELMARK_REPO:-zolikabakia/Reelmark}"
@@ -562,6 +590,19 @@ check_labels_log "$OUT/logcat-reelmark.txt" "$n_labels"
 adb shell am force-stop $PKG
 adb shell am start -n $PKG/.CineActivity --ei rotate_to -1 >/dev/null   # the rotate button back to following the phone
 sleep 4
+
+# ---- 1.3.0: zoom (#498) --------------------------------------------------------------------------
+say "1.3.0: zoom on the main lens (about 1 minute)"
+n_zoom=$(log_lines "$OUT/logcat-reelmark.txt")
+adb shell am force-stop $PKG
+adb shell am start -n $PKG/.CineActivity --ez exposure_auto true --ei rotate_to -1 --es capture_mode video --ei lens "$MAIN" --ef zoom_to 2 >/dev/null
+sleep 10
+adb exec-out screencap -p > "$OUT/screens/zoom-2x.png" 2>>"$LOG"
+check_zoom_log "$OUT/logcat-reelmark.txt" "$n_zoom"
+echo ">>> Pinch the picture to zoom in and out, then try the zoom panel (the magnifier tool). Type what you saw:"
+read -r zoom_seen
+echo "zoom by hand: $zoom_seen" | tee -a "$OUT/by-hand.txt"
+adb shell am force-stop $PKG
 
 say "Stills during a take (10 s, 3 stills each)"
 for f in jpeg heic avif png webp jxl dng; do

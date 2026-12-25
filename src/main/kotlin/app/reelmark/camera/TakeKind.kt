@@ -16,10 +16,11 @@ object TakeKind {
      *    the GPU pipeline, as the test phone's recorder ignored its own frame dropping (run 3).
      *  [allowed]: Settings > Straight from the camera (on by default). */
     fun direct(photo: Boolean, highSpeed: Boolean, codec: Formats.VideoCodec, noLook: Boolean, allowed: Boolean,
-               gpuTenBit: Boolean, gpuHlg: Boolean, forTest: Boolean = false, lapse: Boolean = false): Boolean = when {
+               gpuTenBit: Boolean, gpuHlg: Boolean, forTest: Boolean = false, lapse: Boolean = false, zoomed: Boolean = false): Boolean = when {
         photo -> false
         highSpeed -> true
         lapse -> false
+        zoomed -> false   // Reelmark's own zoom crops in the pipeline (1.3.0, #498)
         forTest -> true
         !allowed || !noLook -> false
         codec == Formats.VideoCodec.HDR_HLG -> !(gpuTenBit && gpuHlg)

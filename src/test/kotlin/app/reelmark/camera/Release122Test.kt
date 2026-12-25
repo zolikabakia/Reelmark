@@ -197,7 +197,8 @@ class Release122Test {
         for ((w, h, d) in listOf(Triple(2560f, 1600f, 2f), Triple(1920f, 1200f, 1.5f))) {
             val land = ControlRules.landscapeLayout(ControlRules.PreviewLayout.BARS, 0f, 0f, w, h, 16f / 9f, d)
             assertFalse("a tablet takes the strips", land.side)
-            val t = ControlRules.landscapeToast(land, land.info[3], d)
+            // with a panel open (1.3.0, #504: without one it lies in the room under the bottom strip)
+            val t = ControlRules.landscapeToast(land, land.info[3], d, panelOpen = true)
             val lines = t[3].toInt()
             assertTrue(lines >= 1)
             val bottom = t[1] + (ControlRules.TOAST_PAD_DP + lines * ControlRules.TOAST_LINE_DP) * d

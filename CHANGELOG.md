@@ -9,6 +9,33 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.3.0 (2026-12-25)
+
+**Zoom works on every lens** (`#498`). On a phone whose lenses Reelmark lists one by one (the
+physical lenses behind its main camera), zoom did nothing: the camera engine left those lenses
+without zoom. Now such a lens zooms by its own crop where the camera allows it, and where it doesn't,
+Reelmark zooms itself: it crops the picture in its own pipeline and when saving, up to 4x, for the
+preview, takes (also while recording), photos and stills alike. Pinch the picture, use the zoom
+panel or a volume key; the ratio shows while you pinch, and a lens that can't zoom at all says so.
+
+**The level meter keeps up during a take** (`#499`). A VP9 take's sound is now read on its own
+thread in 10 ms blocks, so the meter follows the sound within a few tens of milliseconds (it was
+read about 165 ms late). During an MP4 take the meter listens to the microphone itself alongside
+the recorder where the phone allows it, instead of the recorder's own peak, which lagged about half
+a second; where the phone doesn't allow it, the log says so. The whole chain, from the sound to
+the meter on the screen, is measured and logged.
+
+Also:
+
+- With auto-rotate off, Media and Settings turn again the way Android does, and a clip or photo
+  open in the viewer turns with the phone (`#503`).
+- In the monitoring tools, a tap on a tool that is already on shows its settings; a second tap
+  turns it off. Several tools on no longer hide each other's settings (`#497`).
+- Held sideways, a message shown with a panel open uses the band beside the picture and reads in
+  full (`#501`); in the strip layout it uses the empty room under the bottom strip, or fades the
+  readouts under it (`#504`).
+- The histogram is slimmer in the sideways column (`#500`).
+
 ## 1.2.2 (2026-12-24)
 
 **One screen, however the screen is kept still** (`#488`, `#490`, `#491`). With the system's

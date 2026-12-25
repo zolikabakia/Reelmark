@@ -322,6 +322,9 @@ object ControlRules {
      *  8 dp above and below). */
     const val TOAST_LINE_DP = 20f
     const val TOAST_PAD_DP = 16f
+    /** The slim message (1.3.0, #501): 12 sp words, 4 dp above and below. */
+    const val TOAST_SLIM_LINE_DP = 16f
+    const val TOAST_SLIM_PAD_DP = 8f
 
     /** How many lines of a message fit from [top] to [bottom], at least one (it is then cut short). */
     fun toastLines(top: Float, bottom: Float, d: Float): Int =
@@ -335,16 +338,57 @@ object ControlRules {
     fun landscapeToast(land: Landscape, tcBottom: Float, d: Float, panelOpen: Boolean = false): FloatArray {
         val i = land.info
         val cx = (i[0] + i[2]) / 2
+        val oneLine = (TOAST_PAD_DP + TOAST_LINE_DP) * d
         return if (land.side) {
             if (panelOpen) {
-                val top = i[1] + 4 * d
-                floatArrayOf(cx, top, i[2] - i[0] - 16 * d, toastLines(top, tcBottom + 4 * d, d).toFloat())
-            } else floatArrayOf(cx, tcBottom + 8 * d, i[2] - i[0] - 16 * d, 3f)
+                // 1.3.0 (#501): in the empty band above the picture, as wide as the picture, where it holds a
+                // line (the room over the timecode cut a message to ~17 characters); else over the timecode
+                // (the band below when the one above is too low: the picture sits high on a phone)
+                // a slim message (12 sp words, 4 dp above and below) where the band is too low for the usual one
+                val p = land.pic
+                val above = p[1] - i[1]
+                val below = i[3] - p[3]
+                val slim = (TOAST_SLIM_PAD_DP + TOAST_SLIM_LINE_DP) * d
+                val band = maxOf(above, below)
+                val y0 = if (above >= below) i[1] else p[3]
+                if (band >= oneLine + 4 * d) floatArrayOf((p[0] + p[2]) / 2, y0 + (band - oneLine) / 2, p[2] - p[0] - 16 * d, 1f, 0f, 0f)
+                else if (band >= slim + 2 * d) floatArrayOf((p[0] + p[2]) / 2, y0 + (band - slim) / 2, p[2] - p[0] - 16 * d, 1f, 0f, 1f)
+                else {
+                    val top = i[1] + 4 * d
+                    floatArrayOf(cx, top, i[2] - i[0] - 16 * d, toastLines(top, tcBottom + 4 * d, d).toFloat(), 0f)
+                }
+            } else floatArrayOf(cx, tcBottom + 8 * d, i[2] - i[0] - 16 * d, 3f, 0f)
         } else {
-            val top = i[1] + 4 * d
-            floatArrayOf(cx, top, (i[2] - i[0]) * 0.6f, toastLines(top, i[3] - 2 * d, d).toFloat())
+            val b = land.info2
+            val rowEnd = minOf(b[3], b[1] + LAND_BOTTOM_DP * d)
+            if (!panelOpen && b[3] - rowEnd >= oneLine + 8 * d) {
+                // 1.3.0 (#504): in the empty room under the bottom strip's row, not over the top strip's readouts
+                val top = rowEnd + 4 * d
+                floatArrayOf((b[0] + b[2]) / 2, top, (b[2] - b[0]) * 0.6f, toastLines(top, b[3] - 4 * d, d).toFloat(), 0f)
+            } else {
+                // over the top strip (as many lines as it holds, #486), the readouts faded under it (#504)
+                val top = i[1] + 4 * d
+                floatArrayOf(cx, top, (i[2] - i[0]) * 0.6f, toastLines(top, i[3] - 2 * d, d).toFloat(), 1f)
+            }
         }
     }
+
+    /** A tap on monitoring tool [i] (1.3.0, #497): a tool that is off turns on and shows its settings; one that
+     *  is on but whose settings aren't the ones shown ([shown]) shows them and stays on; the one whose settings
+     *  are shown turns off. 1.2.x turned an on tool off at any tap, so with several on the person had to turn one
+     *  off and on again to reach its settings. [hasOptions]: false colour has none. Returns whether the tool is
+     *  on and whose settings are shown (-1: none). Pure; unit-tested. */
+    fun toolTap(i: Int, on: Boolean, shown: Int, hasOptions: Boolean): Pair<Boolean, Int> = when {
+        !on -> true to (if (hasOptions) i else shown)
+        shown != i && hasOptions -> true to i
+        else -> false to (if (shown == i) -1 else shown)
+    }
+
+    /** Whether a lens's zoom range from [lo] to [hi] is any use (1.3.0, #498): more than one step's worth. Pure. */
+    fun zoomUseful(lo: Float, hi: Float): Boolean = hi - lo > 0.05f
+
+    /** What the zoom panel says on a lens that can't zoom (1.3.0, #498). */
+    const val NO_ZOOM = "This lens can't zoom"
 
     // ---- the person's frame (1.2.2, #488, #490, #491) ----
 
@@ -422,10 +466,14 @@ object ControlRules {
      *  (with the battery) and the rotate / hide buttons, each of a fixed height, the height left over
      *  in equal gaps of at most 14 dp (what is still left stays at the bottom). Returns top and bottom
      *  of each row in turn (12 numbers). Pure; unit-tested. */
+    /** The histogram's height in the left column sideways (1.3.0, #500). */
+    const val LAND_HIST_DP = 30f
+
     fun landscapeInfoRows(top: Float, bottom: Float, d: Float): FloatArray {
         // on a short column (split screen) every row shrinks alike, so none runs off the bottom
         // (1.2.1, #484)
-        val full = floatArrayOf(28f, 152f, 44f, 38f, 26f, 36f).map { it * d }
+        // the histogram slimmer sideways (1.3.0, #500: 44 dp before)
+        val full = floatArrayOf(28f, 152f, LAND_HIST_DP, 38f, 26f, 36f).map { it * d }
         val k = minOf(1f, maxOf(0f, bottom - top - (full.size - 1) * 2 * d) / full.sum())
         val heights = full.map { it * k }
         val used = heights.sum()

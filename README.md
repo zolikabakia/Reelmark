@@ -51,11 +51,14 @@ To test on your own phone from Linux, see [docs/PHONE-TESTING.md](docs/PHONE-TES
 - **Lenses:** every camera and every physical lens of a multi-lens camera, with its 35 mm
   equivalent focal length; ranges clamped to the lens (and the shutter to the frame rate).
 - **Tools:** slate (reel, scene, take, interior/exterior, day/night, good take; take counts up
-  after each clip), zoom, stabilisation, exposure compensation, manual focus.
+  after each clip), zoom (pinch, the panel or a volume key, on every lens: the lens's own zoom,
+  or Reelmark's own crop up to 4x where the lens has none, 1.3.0), stabilisation, exposure
+  compensation, manual focus.
 - **Monitoring:** false colour, safe area, frame guides (2.39:1, 1.85:1, 4:3, 1:1, 9:16), grids,
   focus assist (focus peaking in a chosen colour that ignores sensor noise, with an adjustable
   sensitivity, worked out off the screen's thread), zebra (75-100 %), histogram, two-channel audio
-  meters (VU or peak, -18 or -20 dBFS reference) that move before you record.
+  meters (VU or peak, -18 or -20 dBFS reference) that move before you record and keep up during a
+  take (the chain from the sound to the screen measured, a few tens of milliseconds, 1.3.0).
 - **Recording:** HEVC or H.264, any resolution the camera offers, 23.976, 29.97 and 59.94 fps as well
   as whole rates, colour profiles (Standard, Flat, Log low, Log, Log strong),
   anti-flicker, lens-distortion correction, mono or stereo sound from a chosen built-in

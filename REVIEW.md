@@ -124,3 +124,5 @@ Validation of 1.3.0/1.3.1 (2026-12-25): 9 verified; zoom #498 in part (#505 volu
 Validation of 1.3.2 (2026-12-25): 8 verified (completing zoom #498); #510 in part (#513); #514-#516 new (Low).
 
 Validation of 1.3.3 (2026-12-25): #514-#516 and #510 verified; #513 in part (#517); #518-#520 new (Low).
+
+Validation of 1.3.4 (2026-12-25): #513, #517-#520 verified; #521-#523 (Low, VP9 sound under a lagging encoder) filed.

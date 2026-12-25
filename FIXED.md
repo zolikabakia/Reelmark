@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(74).md](ISSUES(74).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(72).md](ISSUES(72).md); the rules for
 both lists are there.
 
 
@@ -453,3 +453,8 @@ both lists are there.
 | 514 | Photo | After a failed last picture of a held burst, the next press takes the burst's name and format (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.3 validation): endHold clears the hold on error and camera close, before any early return; verified by a separate check; the cited unit tests fail with the fix reverted (build/r39_revert.txt) (#519; Power during a burst is phone-only). |
 | 515 | Photo | Photos take the zoom and aspect at save time, not at the press (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.3 validation): every save takes the press-time shape and zoom; PhotoSaver no longer reads DigitalZoom; verified by a separate check; the cited unit tests fail with the fix reverted (build/r39_revert.txt) (#520). |
 | 516 | Touch | Swipes count as taps more easily when zoomed (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.3 validation): tap or swipe decided on screen coordinates, only the tap's end mapped via Preview.reelmark_tap_point (marked, in ATTRIBUTION.md); verified by a separate check; the cited unit tests fail with the fix reverted (build/r39_revert.txt) (the focus area on the phone is phone-only). |
+| 513 | WebM | When the encoder falls behind, the VP9 sound queue stalls the mic reader (meter freezes) and a block can still be lost at stop (Medium) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.4 validation): completed by #517 (verified); a long VP9 take under load is phone-only. |
+| 517 | WebM | Under encoder lag the VP9 gap silence (and failed blocks) are lost, so later sound lands early (Medium) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.4 validation): SoundFeed owes refused frames and feeds them as silence before any later sound, gaps from mic frame numbers, the timeline moves only by what went in; verified by a separate check; the cited unit tests run the real code and fail with the fix reverted (build/r40_revert.txt) (#521, #522; a lagging encoder is phone-only). |
+| 518 | WebM | Stopping can cut the final sound drain short (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.4 validation): joinSound waits 3 s plus 50 ms per queued item, capped at 30 s; verified by a separate check; the cited unit tests run the real code and fail with the fix reverted (build/r40_revert.txt) (#523). |
+| 519 | Photo | The shutter can keep showing a burst after the camera closes between shots (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.4 validation): endHold always refreshes the shutter, called before the early return; verified by a separate check; the cited unit tests run the real code and fail with the fix reverted (build/r40_revert.txt). |
+| 520 | Photo | The press shape is never cleared, and format/drive are still read when the picture arrives (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.4 validation): format, drive and shape captured at the press and cleared when its pictures complete, close or fail; verified by a separate check; the cited unit tests run the real code and fail with the fix reverted (build/r40_revert.txt). |

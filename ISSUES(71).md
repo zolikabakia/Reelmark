@@ -11,10 +11,10 @@ themselves; a separate review or the person checks the proof and moves it.
 
 | | Count |
 |---|---|
-| Open | 2 |
-| Fixed in part | 3 |
-| Fixed, not yet verified by a separate check | 67 |
-| Total here | 72 |
+| Open | 4 |
+| Fixed in part | 2 |
+| Fixed, not yet verified by a separate check | 65 |
+| Total here | 71 |
 
 Review cycle 1 (2026-12-22, four medium-depth reviews of Reelmark's own code, its engine changes, tools and build; see [REVIEW.md](REVIEW.md)) added #27-#74: 4 High, 19 Medium, 25 Low.
 
@@ -241,6 +241,8 @@ Review cycle 20 (1.3.4 validation) (2026-12-24) verified 5 fixes (moved to FIXED
 
 1.3.5 (2026-12-25, the validation of 1.3.4): the last three Low items: #521 (the VP9 encoder's output taken while sound and silence are fed, the last settle included), #522 (a slow encoder's stretch of silence logged, and checked by the phone test as webm-silence) and #523 (the stop's wait ends after 3 s without progress) fixed; #25 and #502 need the test phone. Unit tests: Release135Test, 4 tests running the encoder thread's sound path against a fake encoder that refuses input until its output is drained, and the stop's wait, each failing with its fix reverted (6 reverts, build/r41_revert.txt); emulator: build/r41_emu.txt. Counted by each row's latest status: 2 open (#25, #502), 3 fixed in part (#151, #157, #365), 67 fixed but not verified. Version 1.3.5 (code 33). **Test phone only:** a VP9 take under load (webm-silence), #502.
 
+Review cycle 20 (1.3.5 validation) (2026-12-24) verified 3 fixes (moved to FIXED.md), found 0 fixed only in part, and added #524-#525: 0 High, 0 Medium, 2 Low.
+
 ## Work list
 
 | # | Area | Finding | Status |
@@ -314,9 +316,8 @@ Review cycle 20 (1.3.4 validation) (2026-12-24) verified 5 fixes (moved to FIXED
 | 467 | Release | CHANGELOG has a 1.1.3 section that was never published, and 1.1.4's release notes don't carry its changes (Low). Found 2026-12-24, review cycle 19. | Fixed 2026-12-24 (by Claude): CHANGELOG notes under 1.1.3 that it shipped in 1.1.4, and the v1.1.4 release notes now include 1.1.3's changes. To verify: gh release view v1.1.4 lists #415-#418. |
 | 487 | Layout | In the column layout a toast lies over an open panel's top chips (Low). Found 2026-12-24, review cycle 20 (1.2.1 validation). | Fixed 2026-12-24 (1.2.2): in the column layout a message lies over the timecode while a panel is open (one line, cut short), above the panel, and under the timecode otherwise. To verify: Release122Test aMessageClearsAnOpenPanelInTheColumn (fails with the message under the timecode again, build/r35_revert.py, output in build/r35_revert.txt); emulator 2026-12-24 (build/r35_toast.py at 1080x2400 / 420 dpi turned once): over the timecode, clear of each open panel's chips, the app logging 378x91 px, one line (local sheet shots/r35/toast/). **Fixed in part, see #501** (cycle 20 (1.2.2 validation)). Fixed again 2026-12-25 by #501 (1.3.0; not yet verified). |
 | 502 | Layout | The camera screen can go black with the rotate button locked sideways the other way and the level on (Medium). Found 2026-12-24, review cycle 20 (1.2.2 validation). | Open (2026-12-25, needs the test phone): not reproduced on the emulator in 60 frames with the 1.3.0 build: rotate_to 3 with the level on, the phone in its four poses five times (build/r36_black.py, build/r36_black_before.txt: 0 black of 20) and the whole 1.2.2 Video orientation sheet again (build/r36_orient_check.txt: 0 black of 40), so the logs show no race to fix. The 1.2.2 frames were black over the whole display, the status-bar strip included (0.0), which an app's own window can't do: that points to the emulator's display or capture, and the same emulator session later lost its whole display (the home screen too). Left open until the test phone shows it or shows it doesn't. |
-| 521 | WebM | Feeding gap silence doesn't drain the encoder's output, so silence can block later sound or cut the end (Low). Found 2026-12-24, review cycle 20 (1.3.4 validation). | Fixed 2026-12-25 (1.3.5): the sound feed takes the Opus encoder's output whenever the encoder turns input away (then tries again) and after each 20 ms chunk of silence, including the last settle at the stop (WebmTiming.SoundFeed's drain, which the writer sets to drainSound), so a long silence never fills a MediaCodec's output and holds the sound after it, or the take's end, back. To verify: Release135Test theSoundGoesInWhenTheEncodersOutputIsTaken, aLongSilenceNeverFillsTheEncodersOutput and aSlowEncodersSilentStretchIsLoggedAndTheEndStillGoesIn, run against a fake encoder that refuses input until its output is drained (each fails reverted, build/r41_revert.py, output in build/r41_revert.txt); emulator 2026-12-25 (build/r41_emu.py, output in build/r41_emu.txt; the back lens): three 4 s VP9 takes ended with the picture at 3937, 3875 and 3875 ms and the sound at 3994, 3977 and 3934 ms, with no stretch of silence and no stop at its limit logged (the emulator's encoder kept up, so the slow paths were not reached there). |
-| 522 | WebM | A long silent stretch when the encoder runs slower than real time isn't logged (Low). Found 2026-12-24, review cycle 20 (1.3.4 validation). | Fixed 2026-12-25 (1.3.5): a stretch where the microphone's sound goes in as silence because the encoder is behind is logged when it begins (where on the sound's timeline), when the encoder catches up (where, how long the stretch was, how much of it was the microphone's sound) and, if still behind at the stop, at the end (WebmTiming.SoundFeed's note, logged as a warning). tools/phone-test.sh checks it as webm-silence on the VP9 meter take (FAIL with the lines when there was one), and docs/PHONE-TESTING.md says so. To verify: Release135Test aSlowEncodersSilentStretchIsLoggedAndTheEndStillGoesIn (two reverts fail, build/r41_revert.py, output in build/r41_revert.txt); the phone test's check on two sample logs (build/r41_dry.txt: FAIL with the stretch, PASS without). **Test phone only:** a VP9 take under load. |
-| 523 | WebM | A stuck sound thread with a stale backlog makes the stop wait the full 30 s (Low). Found 2026-12-24, review cycle 20 (1.3.4 validation). | Fixed 2026-12-25 (1.3.5): the stop's wait for the sound thread is lengthened only when the work left shrinks, and ends after 3 s with no progress (WebmTiming.joinSound); the work left now includes the silence still to go in, read as the last settle goes (SoundFeed.pendingFrames through the writer's soundPath). To verify: Release135Test noProgressForThreeSecondsEndsTheStopsWait (a full queue that never shrinks ends the wait in about 3 s, not 8-30 s) and aSlowEncodersSilentStretchIsLoggedAndTheEndStillGoesIn (the work left shrinks during the last settle) (each fails reverted, build/r41_revert.py, output in build/r41_revert.txt). |
+| 524 | WebM | The slow-encoder silence notes have no rate limit (Low). Found 2026-12-24, review cycle 20 (1.3.5 validation). | Open |
+| 525 | WebM | A sound thread stuck at end-of-stream keeps spinning until release (Low). Found 2026-12-24, review cycle 20 (1.3.5 validation). | Open |
 
 ## Reference folder
 
@@ -881,29 +882,22 @@ Run 3 tested 0.5.0 on the test phone (docs/phone-runs/2026-12-23-phone-run3, git
 
 ## Review cycle 20 (1.3.4 validation) findings in full
 
-### - [x] 521. Feeding gap silence doesn't drain the encoder's output, so silence can block later sound or cut the end (Low)
+## Review cycle 20 (1.3.5 validation) findings in full
 
-- **Status:** Fixed 2026-12-25 (1.3.5): the sound feed takes the Opus encoder's output whenever the encoder turns input away (then tries again) and after each 20 ms chunk of silence, including the last settle at the stop (WebmTiming.SoundFeed's drain, which the writer sets to drainSound), so a long silence never fills a MediaCodec's output and holds the sound after it, or the take's end, back. To verify: Release135Test theSoundGoesInWhenTheEncodersOutputIsTaken, aLongSilenceNeverFillsTheEncodersOutput and aSlowEncodersSilentStretchIsLoggedAndTheEndStillGoesIn, run against a fake encoder that refuses input until its output is drained (each fails reverted, build/r41_revert.py, output in build/r41_revert.txt); emulator 2026-12-25 (build/r41_emu.py, output in build/r41_emu.txt; the back lens): three 4 s VP9 takes ended with the picture at 3937, 3875 and 3875 ms and the sound at 3994, 3977 and 3934 ms, with no stretch of silence and no stop at its limit logged (the emulator's encoder kept up, so the slow paths were not reached there).
-- **Found:** 2026-12-24, review cycle 20 (1.3.4 validation)
+### - [ ] 524. The slow-encoder silence notes have no rate limit (Low)
 
-`rec/WebmWriter.kt:400-432, 418-420; SoundFeed.put/settle`: settle can feed many 20 ms silence chunks without draining the encoder's output; a real MediaCodec stops taking input when its output is full, so three 10 ms refusals end the settle: during the take the next real block turns into silence, and at the stop path.end can stop partway and the sound ends early.
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 20 (1.3.5 validation)
 
-**Fix:** Drain the encoder's output inside the feed when it refuses (or between chunks), including the final settle. **Test:** Unit test with a fake encoder that refuses input until its output is drained: no sound lost or turned to silence.
+`rec/WebmWriter.kt:855-878`: An encoder that keeps falling behind and catching up logs a start/caught-up pair each time, possibly many lines a second.
 
-### - [x] 522. A long silent stretch when the encoder runs slower than real time isn't logged (Low)
+**Fix:** Rate-limit the notes (e.g. one summary per second with counts). **Test:** Unit test: 100 short stretches in a second give at most a few lines.
 
-- **Status:** Fixed 2026-12-25 (1.3.5): a stretch where the microphone's sound goes in as silence because the encoder is behind is logged when it begins (where on the sound's timeline), when the encoder catches up (where, how long the stretch was, how much of it was the microphone's sound) and, if still behind at the stop, at the end (WebmTiming.SoundFeed's note, logged as a warning). tools/phone-test.sh checks it as webm-silence on the VP9 meter take (FAIL with the lines when there was one), and docs/PHONE-TESTING.md says so. To verify: Release135Test aSlowEncodersSilentStretchIsLoggedAndTheEndStillGoesIn (two reverts fail, build/r41_revert.py, output in build/r41_revert.txt); the phone test's check on two sample logs (build/r41_dry.txt: FAIL with the stretch, PASS without). **Test phone only:** a VP9 take under load.
-- **Found:** 2026-12-24, review cycle 20 (1.3.4 validation)
+### - [ ] 525. A sound thread stuck at end-of-stream keeps spinning until release (Low)
 
-`rec/WebmWriter.kt SoundFeed`: If the encoder stays slower than real time, owed frames never reach 0 and every block goes in as silence until it catches up; this is by design but invisible.
+- **Status:** Open
+- **Found:** 2026-12-24, review cycle 20 (1.3.5 validation)
 
-**Fix:** Log the start and end of such a stretch (and its length) so the phone test can spot it; note it in the row and docs. **Test:** Unit test that a sustained owe produces the log line.
+`rec/WebmWriter.kt:436-440, 248-257`: If the encoder never gives an input buffer at the stop, while (!ended && soundOn) spins after joinSound gives up, until release() interrupts it (nothing is written after the close).
 
-### - [x] 523. A stuck sound thread with a stale backlog makes the stop wait the full 30 s (Low)
-
-- **Status:** Fixed 2026-12-25 (1.3.5): the stop's wait for the sound thread is lengthened only when the work left shrinks, and ends after 3 s with no progress (WebmTiming.joinSound); the work left now includes the silence still to go in, read as the last settle goes (SoundFeed.pendingFrames through the writer's soundPath). To verify: Release135Test noProgressForThreeSecondsEndsTheStopsWait (a full queue that never shrinks ends the wait in about 3 s, not 8-30 s) and aSlowEncodersSilentStretchIsLoggedAndTheEndStillGoesIn (the work left shrinks during the last settle) (each fails reverted, build/r41_revert.py, output in build/r41_revert.txt).
-- **Found:** 2026-12-24, review cycle 20 (1.3.4 validation)
-
-`rec/WebmWriter.kt:888-899`: joinSound keeps resetting its deadline to now + backlog*50 ms and soundBacklog isn't updated during the final settle, so a stuck thread is waited on for 30 s.
-
-**Fix:** Base the extension on progress (backlog shrinking), not on the backlog alone. **Test:** Unit test: no progress for 3 s ends the wait.
+**Fix:** Give the end-of-stream loop its own deadline and exit. **Test:** Unit test with an encoder that never accepts the end-of-stream: the loop ends within its deadline.

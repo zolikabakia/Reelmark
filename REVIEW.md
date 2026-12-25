@@ -126,3 +126,5 @@ Validation of 1.3.2 (2026-12-25): 8 verified (completing zoom #498); #510 in par
 Validation of 1.3.3 (2026-12-25): #514-#516 and #510 verified; #513 in part (#517); #518-#520 new (Low).
 
 Validation of 1.3.4 (2026-12-25): #513, #517-#520 verified; #521-#523 (Low, VP9 sound under a lagging encoder) filed.
+
+Validation of 1.3.5 (2026-12-25): #521-#523 verified; #524, #525 (Low) filed. Open now: #25 and #502 (test phone), #524, #525 (Low).

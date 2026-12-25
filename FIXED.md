@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(72).md](ISSUES(72).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(71).md](ISSUES(71).md); the rules for
 both lists are there.
 
 
@@ -458,3 +458,6 @@ both lists are there.
 | 518 | WebM | Stopping can cut the final sound drain short (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.4 validation): joinSound waits 3 s plus 50 ms per queued item, capped at 30 s; verified by a separate check; the cited unit tests run the real code and fail with the fix reverted (build/r40_revert.txt) (#523). |
 | 519 | Photo | The shutter can keep showing a burst after the camera closes between shots (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.4 validation): endHold always refreshes the shutter, called before the early return; verified by a separate check; the cited unit tests run the real code and fail with the fix reverted (build/r40_revert.txt). |
 | 520 | Photo | The press shape is never cleared, and format/drive are still read when the picture arrives (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.4 validation): format, drive and shape captured at the press and cleared when its pictures complete, close or fail; verified by a separate check; the cited unit tests run the real code and fail with the fix reverted (build/r40_revert.txt). |
+| 521 | WebM | Feeding gap silence doesn't drain the encoder's output, so silence can block later sound or cut the end (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.5 validation): SoundFeed.put drains the Opus output after each refusal and each silence chunk, including the final settle, on the encoder thread only, giving up after 3 refusals; verified by a separate check; the cited unit tests run the real code and fail with the fix reverted (build/r41_revert.txt) (a lagging encoder is phone-only). |
+| 522 | WebM | A long silent stretch when the encoder runs slower than real time isn't logged (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.5 validation): start, catch-up and still-behind notes logged, phone-test webm-silence check (dry run FAIL/PASS in build/r41_dry.txt), docs; verified by a separate check; the cited unit tests run the real code and fail with the fix reverted (build/r41_revert.txt) (#524). |
+| 523 | WebM | A stuck sound thread with a stale backlog makes the stop wait the full 30 s (Low) | 2026-12-25 | 2026-12-24 | Cycle 20 (1.3.5 validation): joinSound extends only while the work left shrinks, ends after 3 s without progress, never past 30 s; verified by a separate check; the cited unit tests run the real code and fail with the fix reverted (build/r41_revert.txt). |

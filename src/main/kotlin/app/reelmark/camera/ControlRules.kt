@@ -181,15 +181,23 @@ object ControlRules {
      *  lies over the gap and card under the tools: nothing else moves when it opens or closes (a
      *  panel closing at the record press moved the record button mid-take). The spare height is
      *  spread over three gaps of at most [maxGap] (a tablet's would be ~140 dp), what is left
-     *  centring the block. Pure; unit-tested. */
-    @Suppress("UNUSED_PARAMETER")   // minPicture: no longer a floor the picture is grown to (#462)
+     *  centring the block. 1.4.5 (#583): where the picture would come out under [minPicture], the panel's room
+     *  under the tools goes first (popovers lie beside their control since 1.4.0), then the storage card (the sixth
+     *  value is 0 then: the card is left out); at 540x1200 the picture had no height at all. Pure; unit-tested. */
     fun uprightRows(top: Float, bottom: Float, pictureMax: Float, controlsH: Float, storageRoom: Float, panelH: Float,
                     panelOpen: Boolean, maxGap: Float, minPicture: Float, d: Float): FloatArray {
         val avail = bottom - top
         // the room under the tools fits the storage card and an open panel, in both states (1.1.6,
         // #448: on a short screen the panel, pulled up by the bottom, covered the tools row); on a
         // short screen the picture gives way
-        val under = maxOf(storageRoom, panelH + 6 * d)
+        var under = maxOf(storageRoom, panelH + 6 * d)
+        var storage = true
+        val want = minOf(minPicture, pictureMax)   // (a picture limited by the width already wants less)
+        if (avail - controlsH - under - 4 * d < want) under = storageRoom
+        if (avail - controlsH - under - 4 * d < want) {
+            under = 0f
+            storage = false
+        }
         // on a very short screen (or split screen) the picture shrinks, never grows past the room
         // left for the tools and the panel (1.1.8, #462: a fallback that ignored that room grew
         // it, and the panel covered the tools again)
@@ -201,8 +209,9 @@ object ControlRules {
         val controlsTop = pictureTop + pvH + gap
         val storageTop = controlsTop + controlsH + gap
         // the panel under the tools, but never past the bottom
-        val panelTop = minOf(controlsTop + controlsH + 6 * d, bottom - panelH)
-        return floatArrayOf(pictureTop, pvH, controlsTop, storageTop, panelTop)
+        // (where the panel's room gave way, the popover opens above the tools instead: the panel's top stays under them)
+        val panelTop = if (under >= panelH + 6 * d) minOf(controlsTop + controlsH + 6 * d, bottom - panelH) else controlsTop + controlsH + 6 * d
+        return floatArrayOf(pictureTop, pvH, controlsTop, storageTop, panelTop, if (storage) 1f else 0f)
     }
 
     /** A turned view's centre (1.1.4, #434): [c] kept at least [half] of its turned size inside
@@ -555,14 +564,18 @@ object ControlRules {
         // (1.2.1, #484)
         val full = floatArrayOf(28f, 152f, LAND_HIST_DP, 38f, 26f, 36f).map { it * d }
         val n = full.size
-        val k = minOf(1f, maxOf(0f, bottom - top - (n - 1) * 2 * d) / full.sum())
-        val heights = full.map { it * k }.toMutableList()
+        var k = minOf(1f, maxOf(0f, bottom - top - (n - 1) * 2 * d) / full.sum())
+        // 1.4.5 (#582): a histogram that would come out under 18 dp is left out and its room goes to the other rows (at
+        // 1200x540 it was ~10 px high and the meter strip under it too low for its labels)
+        val dropHist = full[2] * k < LAND_HIST_MIN_DP * d
+        if (dropHist) k = minOf(1f, maxOf(0f, bottom - top - (n - 1) * 2 * d) / (full.sum() - full[2]))
+        val heights = full.mapIndexed { i, v -> if (i == 2 && dropHist) 0f else v * k }.toMutableList()
         // 1.4.0 (#531): the gaps take up to 6 dp each, then the histogram grows with the height left, up to
         // LayoutRules.LAND_HIST_MAX_DP, then the gaps share the rest (at most 14 dp). 1.3.0 (#500) kept it 30 dp in a
         // column with plenty of room, about 50 px on the test phone
         val spare = bottom - top - heights.sum()
         val gap0 = (spare / (n - 1)).coerceIn(2 * d, 6 * d)
-        heights[2] += (spare - gap0 * (n - 1)).coerceIn(0f, (LayoutRules.LAND_HIST_MAX_DP - LAND_HIST_DP) * d)
+        if (!dropHist) heights[2] += (spare - gap0 * (n - 1)).coerceIn(0f, (LayoutRules.LAND_HIST_MAX_DP - LAND_HIST_DP) * d)
         val used = heights.sum()
         val gap = ((bottom - top - used) / (n - 1)).coerceIn(2 * d, 14 * d)
         val out = FloatArray(heights.size * 2)
@@ -573,6 +586,21 @@ object ControlRules {
             y += h + gap
         }
         return out
+    }
+
+    /** The smallest histogram worth showing in the sideways column (1.4.5, #582). */
+    const val LAND_HIST_MIN_DP = 18f
+
+    /** The level meter's strip across a box [h] px tall (1.4.5, #582): its padding, each bar's height, and whether the
+     *  channel labels and the dB scale fit (1 / 0). The scale shows from 40 dp, the labels where a bar is at least 9 dp;
+     *  below that they are left out rather than drawn over each other. Returns pad, bar, labels, scale. Pure; unit-tested. */
+    fun meterAcross(h: Float, d: Float): FloatArray {
+        val pad = minOf(6 * d, h * 0.12f)
+        val scale = h >= 40 * d
+        val scaleH = if (scale) 13 * d + 4 * d else 0f
+        val bar = maxOf(1f, (h - pad * 2 - scaleH - 3 * d) / 2f)
+        val labels = bar >= 9 * d
+        return floatArrayOf(pad, bar, if (labels) 1f else 0f, if (scale) 1f else 0f)
     }
 
     /** The box (left, top, right, bottom) of the [k]th shown cell of [count] in a grid of [cols]

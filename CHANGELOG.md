@@ -9,6 +9,26 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.4.5 (2026-12-26)
+
+Fixes from the check of 1.4.4:
+
+- **Menus over the readout column are solid** (`#576`): the readouts' values no longer show through.
+  Tall menus stop above the rotate and hide buttons (`#577`).
+- **With the controls turned by Reelmark**, sideways menus also open beside the picture, not over it
+  (`#578`).
+- **The zoom pill stays up** when you zoom again while it fades (`#579`).
+- **A held burst the camera doesn't start always stops** (`#575`). The camera's own burst is
+  stopped too, and a long exposure gets time for its first picture (3 s plus twice the exposure). The
+  burst's pictures also keep to their rate better (`#580`).
+- **Short screens:**
+  - Sideways, a histogram too small to read is left out, and the sound meter drops its labels and
+    scale rather than drawing them over each other (`#582`).
+  - Upright with a landscape clip, the picture keeps its height; the storage card becomes a short chip
+    in the top bar, and the narrow top-bar rule applies there too (`#583`).
+- **Phone test:** the meter's source check now fails when no offset could be kept (`#574`). The clock
+  pill's sizing has a test that catches the old behaviour (`#581`).
+
 ## 1.4.4 (2026-12-26)
 
 Fixes from the check of 1.4.3:

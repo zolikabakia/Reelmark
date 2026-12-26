@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(82).md](ISSUES(82).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(77).md](ISSUES(77).md); the rules for
 both lists are there.
 
 
@@ -508,3 +508,15 @@ both lists are there.
 | 570 | Layout | Narrow readout captions are different sizes in one row (Low) | 2026-12-26 | 2026-12-26 | Cycle 26 (1.4.4 validation): one caption scale (rowScale) across the readouts; one size at 540x1200. |
 | 572 | Photo | Two burst captures bunch up after a save-queue wait (Low) | 2026-12-26 | 2026-12-26 | Cycle 26 (1.4.4 validation): ReelmarkBurstClock: the next slot a full interval after a late fire, no bunching; emulator 9.0 a second at 10. |
 | 573 | Tests | phone-test does not check the burst rate (Low) | 2026-12-26 | 2026-12-26 | Cycle 26 (1.4.4 validation): phone-test prints burst_rate and burst_continuous and checks rate >= 7 with continuous true; bash -n passes. |
+| 565 | Sound | The meter no longer hears what the recording hears (Medium) | 2026-12-26 | 2026-12-26 | Cycle 27 (1.4.5 validation): completed by #574 (verified in cycle 27). |
+| 571 | Photo | A refused burst start leaves the shutter stuck (Low) | 2026-12-26 | 2026-12-26 | Cycle 27 (1.4.5 validation): completed by #575 (verified in cycle 27). |
+| 574 | Tests | phone-test's meter-source check can never fail (Medium) | 2026-12-26 | 2026-12-26 | Cycle 27 (1.4.5 validation): both log lines end in result=kept / result=none and phone-test matches the end exactly (kept 1, none 0, else skip); build/r48_metercase.txt shows all 5 cases; the phone run is left. |
+| 575 | Photo | A held burst ended by the 3 s timeout leaves the camera's burst running (Medium) | 2026-12-26 | 2026-12-26 | Cycle 27 (1.4.5 validation): refuseHoldBurst stops the camera's burst before clearing the flag; every end path stops it; limit 3 s + 2x exposure; a refusal during precapture is a new item. |
+| 576 | Layout | Column popovers are see-through over the readouts (Medium) | 2026-12-26 | 2026-12-26 | Cycle 27 (1.4.5 validation): popovers moved over the readout column get an opaque backing; no readout text shows through in the band-tour shots. |
+| 577 | Layout | Tall column popovers run over the rotate and hide buttons (Low) | 2026-12-26 | 2026-12-26 | Cycle 27 (1.4.5 validation): columnRoom ends 6 dp above the rotate and hide buttons' row; column popovers end above them. |
+| 578 | Layout | With the controls turned by Reelmark, sideways popovers still open over the picture (Low) | 2026-12-26 | 2026-12-26 | Cycle 27 (1.4.5 validation): bands and column room worked out in the person's frame for turned layouts; 16:9 and 2.39 popovers off the picture in the turned pose. |
+| 579 | UI | Zooming again during the fade can hide the zoom pill (Low) | 2026-12-26 | 2026-12-26 | Cycle 27 (1.4.5 validation): the pill's fade is cancelled before it shows again; zoom_again.png shows it opaque. |
+| 580 | Photo | The burst clock never catches up on handler lateness (Low) | 2026-12-26 | 2026-12-26 | Cycle 27 (1.4.5 validation): slot = fired > last + 1.5 x interval ? fired : last + interval: small lateness caught up, no bunching after waits; emulator 9.0 at 10. |
+| 581 | Tests | The #569 clock pill test doesn't fail on the old code (Low) | 2026-12-26 | 2026-12-26 | Cycle 27 (1.4.5 validation): LayoutRules.pillTextPx and uprightPillRoom wired into CineActivity and in the revert script. |
+| 582 | Layout | The narrow sideways sound meter is jumbled (Low) | 2026-12-26 | 2026-12-26 | Cycle 27 (1.4.5 validation): the histogram drops under 18 dp and meterAcross gates labels and scale; 1200x540 clean (the scale lost at full size is a new item). |
+| 583 | Layout | The other upright layout branch doesn't use the narrow top-row rule (Low) | 2026-12-26 | 2026-12-26 | Cycle 27 (1.4.5 validation): the landscape-clip upright branch uses ControlRules.topRow; 540x1200 top row whole. |

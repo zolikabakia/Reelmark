@@ -11,10 +11,10 @@ themselves; a separate review or the person checks the proof and moves it.
 
 | | Count |
 |---|---|
-| Open | 12 |
-| Fixed in part | 4 |
+| Open | 9 |
+| Fixed in part | 2 |
 | Fixed, not yet verified by a separate check | 66 |
-| Total here | 82 |
+| Total here | 77 |
 
 Review cycle 1 (2026-12-22, four medium-depth reviews of Reelmark's own code, its engine changes, tools and build; see [REVIEW.md](REVIEW.md)) added #27-#74: 4 High, 19 Medium, 25 Low.
 
@@ -265,6 +265,10 @@ Review cycle 25 (1.4.3 validation) (2026-12-26) verified 8 fixes (moved to FIXED
 
 Review cycle 26 (1.4.4 validation) (2026-12-26) verified 13 fixes (moved to FIXED.md), found 2 fixed only in part, and added #574-#583: 0 High, 3 Medium, 7 Low.
 
+1.4.5 (2026-12-26, the validation of 1.4.4): the whole list: #574 (the source check's fixed token, matched exactly) and #575 (a refused burst stops the camera's burst; the limit grows with the exposure), so #565 and #571 are fixed again; #576 (opaque over the readouts), #577 (the column room above the buttons), #578 (turned layouts' popovers off the picture), #579 (the zoom pill's fade cancelled), #580 (the burst clock's catch-up), #581 (the pill's size and room in LayoutRules, tested), #582 (the short sideways column) and #583 (the upright landscape branch's top row and short-screen rows). #25, #502 and #542 need the test phone. Unit tests: Release145Test (13 reverts fail, build/r48_revert.txt); phone-test's rule: build/r48_metercase.txt; emulator: build/r48_bands.txt, build/r48_shots.txt, build/r48_burst.txt; screenshots of every pose at 1080x2400, the turned tour, and 540x1200 / 1200x540 at font scale 1.0 and 2.0. Counted by each row's latest status (a 'fixed in part, see #N' note whose #N have all left this list is history): 2 open (#25, #502), 2 fixed in part (#151, #157), 78 fixed but not verified. Version 1.4.5 (code 39). **Test phone:** meter-source (#574), a held burst with a long shutter (#575), burst-rate (#580); #542 by eye in Media, #502.
+
+Review cycle 27 (1.4.5 validation) (2026-12-26) verified 12 fixes (moved to FIXED.md), found 0 fixed only in part, and added #584-#590: 0 High, 2 Medium, 5 Low.
+
 ## Work list
 
 | # | Area | Finding | Status |
@@ -339,18 +343,13 @@ Review cycle 26 (1.4.4 validation) (2026-12-26) verified 13 fixes (moved to FIXE
 | 487 | Layout | In the column layout a toast lies over an open panel's top chips (Low). Found 2026-12-24, review cycle 20 (1.2.1 validation). | Fixed 2026-12-24 (1.2.2): in the column layout a message lies over the timecode while a panel is open (one line, cut short), above the panel, and under the timecode otherwise. To verify: Release122Test aMessageClearsAnOpenPanelInTheColumn (fails with the message under the timecode again, build/r35_revert.py, output in build/r35_revert.txt); emulator 2026-12-24 (build/r35_toast.py at 1080x2400 / 420 dpi turned once): over the timecode, clear of each open panel's chips, the app logging 378x91 px, one line (local sheet shots/r35/toast/). **Fixed in part, see #501** (cycle 20 (1.2.2 validation)). Fixed again 2026-12-25 by #501 (1.3.0; not yet verified). |
 | 502 | Layout | The camera screen can go black with the rotate button locked sideways the other way and the level on (Medium). Found 2026-12-24, review cycle 20 (1.2.2 validation). | Open (2026-12-25, needs the test phone): not reproduced on the emulator in 60 frames with the 1.3.0 build: rotate_to 3 with the level on, the phone in its four poses five times (build/r36_black.py, build/r36_black_before.txt: 0 black of 20) and the whole 1.2.2 Video orientation sheet again (build/r36_orient_check.txt: 0 black of 40), so the logs show no race to fix. The 1.2.2 frames were black over the whole display, the status-bar strip included (0.0), which an app's own window can't do: that points to the emulator's display or capture, and the same emulator session later lost its whole display (the home screen too). Left open until the test phone shows it or shows it doesn't. |
 | 542 | Recording | Check the direction lock's arrow against what the clip holds (Low). Found 2026-12-25, review cycle 22 (1.4.0 validation). | Fixed 2026-12-25 (1.4.1): checked on the emulator; no fix needed. With the system's auto-rotate off, takes were made held upright and each way sideways without the lock, then held upright locked each sideways way, and held sideways locked upright (build/r43_lock.py, output in build/r43_lock.txt; HEVC in MP4). Each locked take's still is the view the phone had, turned so that the arrow's direction is up: mean differences of 4.7, 1.6 and 2.2 (0-255), against 39.2, 38.9 and 67.7 turned the other way. The sizes are the ones the lock asks for (1280x720 locked sideways, 720x1280 locked upright). The app now logs where the arrow points ('lock mark (#542)'). **Test phone only:** the final check by eye, a take locked each way checked in Media. Cycle 23 (1.4.1 validation): not verified: emulator stills agree with the arrow (from the logged recLockUp); the take by eye in Media needs the test phone. |
-| 565 | Sound | The meter no longer hears what the recording hears (Medium). Found 2026-12-26, review cycle 25 (1.4.3 validation). | Fixed 2026-12-26 (1.4.4): the meter keeps its low-latency source (#551) and can be calibrated to the recording's. The debug source check (--ez meter_source_check true) reads both sources side by side for 3 s (AudioMeter.compareSources) and keeps their offset per pair when both heard enough (above -65 dB, within 24 dB; MeterChain.sourceOffset, offsetKey). The meter then shows its source's levels moved by that offset, silence staying silence and nothing past full scale (MeterChain.calibrated, AudioMeter.sourceOffsetDb). phone-test runs the check while the person talks (meter-source). It records a third VP9 take with the meter's reader off (record tests --ez take_reader false) and compares the two clips' sound with ffmpeg volumedetect: neither below -70 dB and their loudest moments within 6 dB (vp9-sound-meter). On the emulator both sources read the same silent floor (-77.5 dB: too little to compare, so no offset kept), and VP9 recorded both with and without the reader; there is no ffmpeg on this computer to measure the clips. To verify: Release144Test (fails reverted: build/r47_revert.py, output in build/r47_revert.txt) theMeterSourcesOffsetIsMeasuredAndApplied; build/r47_meter_emu.txt; bash -n tools/phone-test.sh. **Test phone:** phone-test's meter-source (an offset kept) and vp9-sound-meter (PASS), and meter-chain-vp9. **Fixed in part, see #574** (cycle 26 (1.4.4 validation)). |
-| 571 | Photo | A refused burst start leaves the shutter stuck (Low). Found 2026-12-26, review cycle 25 (1.4.3 validation). | Fixed 2026-12-26 (1.4.4): a held burst's continuous start is watched: no camera ends it at once (takeOne returns false), and a start the camera turned away (no picture and the camera not taking one 300 ms on, or nothing after 3 s; PhotoRules.burstRefused) ends the burst. holdBurstOn is cleared, the shutter goes back to idle, the press is forgotten and a message says the burst couldn't start (PhotoMode.burstStartCheck, refuseHoldBurst). To verify: Release144Test (fails reverted: build/r47_revert.py, output in build/r47_revert.txt) aRefusedBurstStartIsNoticed; build/r47_burst.txt (the burst still runs: 9.0 a second at 10, 9.9 at 15). **Fixed in part, see #575** (cycle 26 (1.4.4 validation)). |
-| 574 | Tests | phone-test's meter-source check can never fail (Medium). Found 2026-12-26, review cycle 26 (1.4.4 validation). | Open |
-| 575 | Photo | A held burst ended by the 3 s timeout leaves the camera's burst running (Medium). Found 2026-12-26, review cycle 26 (1.4.4 validation). | Open |
-| 576 | Layout | Column popovers are see-through over the readouts (Medium). Found 2026-12-26, review cycle 26 (1.4.4 validation). | Open |
-| 577 | Layout | Tall column popovers run over the rotate and hide buttons (Low). Found 2026-12-26, review cycle 26 (1.4.4 validation). | Open |
-| 578 | Layout | With the controls turned by Reelmark, sideways popovers still open over the picture (Low). Found 2026-12-26, review cycle 26 (1.4.4 validation). | Open |
-| 579 | UI | Zooming again during the fade can hide the zoom pill (Low). Found 2026-12-26, review cycle 26 (1.4.4 validation). | Open |
-| 580 | Photo | The burst clock never catches up on handler lateness (Low). Found 2026-12-26, review cycle 26 (1.4.4 validation). | Open |
-| 581 | Tests | The #569 clock pill test doesn't fail on the old code (Low). Found 2026-12-26, review cycle 26 (1.4.4 validation). | Open |
-| 582 | Layout | The narrow sideways sound meter is jumbled (Low). Found 2026-12-26, review cycle 26 (1.4.4 validation). | Open |
-| 583 | Layout | The other upright layout branch doesn't use the narrow top-row rule (Low). Found 2026-12-26, review cycle 26 (1.4.4 validation). | Open |
+| 584 | Photo | A burst refused during precapture or focus still runs forever (Medium). Found 2026-12-26, review cycle 27 (1.4.5 validation). | Open |
+| 585 | Photo | After a refusal the last capture is saved as an ordinary photo and its completion can end the next press (Low). Found 2026-12-26, review cycle 27 (1.4.5 validation). | Open |
+| 586 | Layout | The turned-layout popover tour covers only landscape clips (Low). Found 2026-12-26, review cycle 27 (1.4.5 validation). | Open |
+| 587 | Tests | Some 1.4.5 tests only pin constants, and the unit and assemble logs are empty (Low). Found 2026-12-26, review cycle 27 (1.4.5 validation). | Open |
+| 588 | Layout | The dB scale is gone from the normal sideways column (Medium). Found 2026-12-26, review cycle 27 (1.4.5 validation). | Open |
+| 589 | Layout | In the landscape-clip upright branch the storage chip can overlap the timecode, and the narrow timecode is small (Low). Found 2026-12-26, review cycle 27 (1.4.5 validation). | Open |
+| 590 | Docs | Stale burst-clock comments and two constants with one name (Low). Found 2026-12-26, review cycle 27 (1.4.5 validation). | Open |
 
 ## Reference folder
 
@@ -938,112 +937,69 @@ The 1.3.5 phone test's screenshots (local phone-results/orient-20261225-151823, 
 
 ## Review cycle 25 (1.4.3 validation) findings in full
 
-### - [x] 565. The meter no longer hears what the recording hears (Medium)
-
-- **Status:** Fixed 2026-12-26 (1.4.4): the meter keeps its low-latency source (#551) and can be calibrated to the recording's. The debug source check (--ez meter_source_check true) reads both sources side by side for 3 s (AudioMeter.compareSources) and keeps their offset per pair when both heard enough (above -65 dB, within 24 dB; MeterChain.sourceOffset, offsetKey). The meter then shows its source's levels moved by that offset, silence staying silence and nothing past full scale (MeterChain.calibrated, AudioMeter.sourceOffsetDb). phone-test runs the check while the person talks (meter-source). It records a third VP9 take with the meter's reader off (record tests --ez take_reader false) and compares the two clips' sound with ffmpeg volumedetect: neither below -70 dB and their loudest moments within 6 dB (vp9-sound-meter). On the emulator both sources read the same silent floor (-77.5 dB: too little to compare, so no offset kept), and VP9 recorded both with and without the reader; there is no ffmpeg on this computer to measure the clips. To verify: Release144Test (fails reverted: build/r47_revert.py, output in build/r47_revert.txt) theMeterSourcesOffsetIsMeasuredAndApplied; build/r47_meter_emu.txt; bash -n tools/phone-test.sh. **Test phone:** phone-test's meter-source (an offset kept) and vp9-sound-meter (PASS), and meter-chain-vp9.
-- **Found:** 2026-12-26, review cycle 25 (1.4.3 validation)
-
-`AudioMeter, MeterChain.meterSources`: the meter now reads voice performance or unprocessed sound, not the recording's camcorder source, so its level can differ from what is recorded (against #50's 'same input'); a second AudioRecord beside the WebM recorder's could also affect the recording.
-
-**Fix:** on the phone compare the meter's dB with the clip's level for both sources and note or calibrate any offset; check a VP9 clip is not silenced or degraded while the meter's reader runs. **Test:** phone-test meter-chain-vp9 plus the VP9 clip's sound level against a take with the meter off.
-
-### - [x] 571. A refused burst start leaves the shutter stuck (Low)
-
-- **Status:** Fixed 2026-12-26 (1.4.4): a held burst's continuous start is watched: no camera ends it at once (takeOne returns false), and a start the camera turned away (no picture and the camera not taking one 300 ms on, or nothing after 3 s; PhotoRules.burstRefused) ends the burst. holdBurstOn is cleared, the shutter goes back to idle, the press is forgotten and a message says the burst couldn't start (PhotoMode.burstStartCheck, refuseHoldBurst). To verify: Release144Test (fails reverted: build/r47_revert.py, output in build/r47_revert.txt) aRefusedBurstStartIsNoticed; build/r47_burst.txt (the burst still runs: 9.0 a second at 10, 9.9 at 15).
-- **Found:** 2026-12-26, review cycle 25 (1.4.3 validation)
-
-`PhotoMode.startHoldBurst`: holdBurstOn and CAPTURING are set before takeOne(continuous); if the camera is missing or Preview.takePicturePressed returns early, no onCompleted comes, the shutter stays CAPTURING and a later picture is counted as a burst one.
-
-**Fix:** set holdBurstOn only once the continuous burst has started, or clear it in holdStop when no burst picture arrived. **Test:** a pure helper for the refused path ending idle with holdBurstOn false.
-
 ## Review cycle 26 (1.4.4 validation) findings in full
 
-### - [ ] 574. phone-test's meter-source check can never fail (Medium)
+## Review cycle 27 (1.4.5 validation) findings in full
+
+### - [ ] 584. A burst refused during precapture or focus still runs forever (Medium)
 
 - **Status:** Open
-- **Found:** 2026-12-26, review cycle 26 (1.4.4 validation)
+- **Found:** 2026-12-26, review cycle 27 (1.4.5 validation)
 
-`tools/phone-test.sh meter-source block; CineActivity.meterSourceCheck`: the case passes on *kept*, and both failure lines end in 'no offset kept', so a calibration that failed (as in build/r47_meter_emu.txt) reports PASS; the calibration code itself is right.
+`PhotoMode.refuseHoldBurst, CameraController2 continuous_burst_in_progress`: continuous_burst_in_progress is set only in takePictureAfterPrecapture; if the limit expires during precapture or focus, stopContinuousBurst does nothing and the burst then starts with holdBurstOn false, capturing without end.
 
-**Fix:** log a fixed token (result=kept / result=none) and match it, failing or skipping on none. **Test:** feed the emulator's line through the case: skip or FAIL; a kept line: PASS.
+**Fix:** remember the refusal and stop the camera's burst when a picture arrives after it, or make the engine's stop sticky so a stop before the start cancels it (marked Reelmark). **Test:** a pure rule 'a picture after a refusal stops the burst'; emulator with a forced slow precapture: no files after the refusal.
 
-### - [ ] 575. A held burst ended by the 3 s timeout leaves the camera's burst running (Medium)
-
-- **Status:** Open
-- **Found:** 2026-12-26, review cycle 26 (1.4.4 validation)
-
-`PhotoMode.refuseHoldBurst / endHold, PhotoRules.burstRefused`: when no picture comes in 3 s while the camera is still taking one (a long shutter, a slow camera), refuseHoldBurst clears holdBurstOn before endHold, so stopContinuousBurst is never called: the engine keeps capturing without end, saved as ordinary photos, while the shutter shows idle.
-
-**Fix:** stop the camera's burst in refuseHoldBurst (or call endHold before clearing the flag), and scale the limit by the exposure time (3 s + 2x exposure). **Test:** a pure plan for the refuse path that stops the burst while a photo is being taken; burstRefused false at 3 s with a 4 s exposure.
-
-### - [ ] 576. Column popovers are see-through over the readouts (Medium)
+### - [ ] 585. After a refusal the last capture is saved as an ordinary photo and its completion can end the next press (Low)
 
 - **Status:** Open
-- **Found:** 2026-12-26, review cycle 26 (1.4.4 validation)
+- **Found:** 2026-12-26, review cycle 27 (1.4.5 validation)
 
-`CineActivity layoutPopover (over the readout column)`: the popover backing is translucent; over the readouts the old values show through the ruler (shots: '30' over SHUTTER, '5000K' behind 'Cloudy'), cluttered and hard to read.
+`PhotoMode.refuseHoldBurst / onJpeg / onCompleted`: the engine takes one last capture after the stop; it is saved under nameNow and counted, and its onCompleted sets IDLE and presses.done() again, possibly during a new press.
 
-**Fix:** an opaque backing when the popover lies over the readout column, or hide / dim the readouts while it is open. **Test:** a band-tour screenshot with no readout text inside the popover; a unit test of the backing alpha in that case.
+**Fix:** keep the shutter busy until that completion or a short timeout, or ignore one completion after a refusal. **Test:** a pure plan: refuse then a late completion leaves a new press's state alone.
 
-### - [ ] 577. Tall column popovers run over the rotate and hide buttons (Low)
-
-- **Status:** Open
-- **Found:** 2026-12-26, review cycle 26 (1.4.4 validation)
-
-`CineActivity colRoom (to safe[3])`: 945 px popovers cross the mic/rotate and hide buttons at the column's foot, which stay on top, so a tap there is ambiguous.
-
-**Fix:** end the room above those buttons, less 6 dp. **Test:** band tour: no popover rect overlaps the buttons; a unit case with a shorter room.
-
-### - [ ] 578. With the controls turned by Reelmark, sideways popovers still open over the picture (Low)
+### - [ ] 586. The turned-layout popover tour covers only landscape clips (Low)
 
 - **Status:** Open
-- **Found:** 2026-12-26, review cycle 26 (1.4.4 validation)
+- **Found:** 2026-12-26, review cycle 27 (1.4.5 validation)
 
-`CineActivity bands / colRoom (turnNow == 0 only)`: #553 / #561 work only when the screen itself is sideways; in the turned pose colRoom is null and popovers keep their old place over the picture.
+`CineActivity bands / colRoom in the turned pose, build/r48_shots.py`: a vertical clip, left-handed, or the other turn direction may leave under 110 dp on the column side and the popover falls back over the picture; nothing shows whether it does.
 
-**Fix:** work out bands and colRoom in the person's frame for turned layouts too (as toPerson does for the zoom pill). **Test:** a band tour in the turned pose with no popover over the picture.
+**Fix:** extend the turned tour and fix any overlap it shows. **Test:** the turned tour with a vertical clip, left-handed and both turn directions: no popover over the picture.
 
-### - [ ] 579. Zooming again during the fade can hide the zoom pill (Low)
-
-- **Status:** Open
-- **Found:** 2026-12-26, review cycle 26 (1.4.4 validation)
-
-`CineActivity.showZoomValue / zoomGone`: alpha is set to 1 but the running fade animation isn't cancelled, so a zoom within its 200 ms keeps fading the pill out.
-
-**Fix:** cancel the pill's animation before showing it. **Test:** zoom again 950 ms after a first zoom: the pill visible 100 ms later.
-
-### - [ ] 580. The burst clock never catches up on handler lateness (Low)
+### - [ ] 587. Some 1.4.5 tests only pin constants, and the unit and assemble logs are empty (Low)
 
 - **Status:** Open
-- **Found:** 2026-12-26, review cycle 26 (1.4.4 validation)
+- **Found:** 2026-12-26, review cycle 27 (1.4.5 validation)
 
-`ReelmarkBurstClock.slot`: the runnable fires at or after its time, so the slot is nearly always the fire time and small delays add up; the rate reached sits a little under the rate set.
+`Release145Test (#575, #576), build/r48_unit.txt, r48_asm.txt`: reverting PhotoMode's stop-before-clear order or the setBackingAlpha call fails no test (burstRefusal ignores its argument; popoverAlpha is a constant pair); the #583 revert reverts topRow, not the branch's wiring; r48_unit.txt and r48_asm.txt are 0 bytes.
 
-**Fix:** allow a small catch-up: slot = fired > last + 1.5 x interval ? fired : last + interval. **Test:** fires 0, 103, 206, 309 at 100 ms give slots 0, 100, 200, 300.
+**Fix:** pull the refuse sequence into a pure step list and the opaque-over-column decision into a function of (r0, rb, room); revert the call sites; capture the test output into the build log. **Test:** the step order [stop camera burst, clear flag, idle]; alpha 0xFF exactly when moved over the column; non-empty logs.
 
-### - [ ] 581. The #569 clock pill test doesn't fail on the old code (Low)
-
-- **Status:** Open
-- **Found:** 2026-12-26, review cycle 26 (1.4.4 validation)
-
-`Release144Test.theClockPillFitsANarrowPicture`: it tests the old pillFit with fixed numbers, passes on 1.4.3 and isn't in the revert script.
-
-**Fix:** move the pill's room and dp size into a pure LayoutRules function used by CineActivity, and test that. **Test:** 540x1200 at font scale 2.0: the pill no wider than the picture; in the revert script.
-
-### - [ ] 582. The narrow sideways sound meter is jumbled (Low)
+### - [ ] 588. The dB scale is gone from the normal sideways column (Medium)
 
 - **Status:** Open
-- **Found:** 2026-12-26, review cycle 26 (1.4.4 validation)
+- **Found:** 2026-12-26, review cycle 27 (1.4.5 validation)
 
-`the sideways left column at 1200x540 (meter strip, histogram)`: the channel labels 1 and 2 overlap, the scale numbers touch the bar and the histogram is squashed to about 10 px (side_video_*_1200x540).
+`ControlRules.meterAcross (scale only from 40 dp), landscapeInfoRows meter row (about 38 dp)`: at 1080x2400 the meter strip is 34-38 dp tall, under the 40 dp threshold, so the -48..0 numbers are hidden on the standard phone (compare docs/images/layout-sideways.png); the test checks 60 dp, not the real row.
 
-**Fix:** below a minimum height give the meter strip its own height with the labels beside the bars (or drop them), and give the histogram a minimum height or hide it. **Test:** a pure rule for the meter strip at 1200x540 with no overlap; the narrow shot.
+**Fix:** fit the threshold to the real row (from about 32 dp, thinner bars) or give the row the dp it needs. **Test:** meterAcross of the real landscapeInfoRows meter row at 2400x1080 / 420 dpi keeps the scale; a sideways screenshot with the numbers.
 
-### - [ ] 583. The other upright layout branch doesn't use the narrow top-row rule (Low)
+### - [ ] 589. In the landscape-clip upright branch the storage chip can overlap the timecode, and the narrow timecode is small (Low)
 
 - **Status:** Open
-- **Found:** 2026-12-26, review cycle 26 (1.4.4 validation)
+- **Found:** 2026-12-26, review cycle 27 (1.4.5 validation)
 
-`CineActivity upright layout when frameVertical() is false`: the timecode is still left+104dp..right-104dp and the pill's room the screen width less 32 dp there, so a narrow screen may keep the old sizes (not confirmed it is reached).
+`CineActivity upright branch with frameVertical() false`: with the card dropped at about 411 dp (split screen) the chip spans up to 124 dp while the timecode starts at left+104 dp; at 540 px the symmetric 72 dp margins leave the timecode about 114 px wide, smaller than the vertical branch.
 
-**Fix:** use ControlRules.topRow there too. **Test:** a narrow shot of that state.
+**Fix:** when the chip shows, start the timecode after it (as the vertical branch's tl) instead of symmetric margins. **Test:** chip and timecode rects don't overlap for 300-420 dp; at 540 px the timecode at least as wide as the vertical branch's.
+
+### - [ ] 590. Stale burst-clock comments and two constants with one name (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-26, review cycle 27 (1.4.5 validation)
+
+`ReelmarkBurstClock.java class doc, CameraController2 near the slot call, ControlRules.LAND_HIST_MIN_DP vs LayoutRules.LAND_HIST_MIN_DP`: the comments still describe the 1.4.4 slot rule; ControlRules.LAND_HIST_MIN_DP = 18 and LayoutRules.LAND_HIST_MIN_DP = 30 share a name.
+
+**Fix:** update the comments and rename the new constant (e.g. LAND_HIST_DROP_DP). **Test:** none beyond the existing #580 and #582 tests.

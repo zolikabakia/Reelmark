@@ -34,8 +34,11 @@ and `ControlRules` and are unit-tested (`Release140Test`).
    bands about 21 px wide), it opens over the left readout column instead (1.4.4), made narrower to fit
    the column where it must be, and centred on its control down the column. This was the slimmest of
    the choices: the picture keeps its size and place, and the record button and tools stay clear,
-   which they would not over the control column. Only where even the column is too narrow (under
-   120 dp) does a popover lie over the picture. (`LayoutRules.popover`, `popoverSize`, `clearOf`,
+   which they would not over the control column. Over the column a popover is opaque, so the
+   readouts don't show through, and it stops 6 dp above the rotate and hide buttons at the column's
+   foot (1.4.5). With the controls turned by Reelmark, the bands and the column room are worked out
+   against the picture where it really is (the screen's own box, seen in the person's frame; 1.4.5).
+   Only where even the column is too narrow (under 110 dp) does a popover lie over the picture. (`LayoutRules.popover`, `popoverSize`, `clearOf`,
    `popoverColumn`, `freeBands`, `popoverInBand`, `popoverOverColumn`)
 5. **Only the controls turn.** With the system's auto-rotate off (or the screen kept still), Reelmark
    turns its controls to face the person. The picture keeps the box the screen's own layout gives a
@@ -75,7 +78,12 @@ and `ControlRules` and are unit-tested (`Release140Test`).
 - **The top bar upright** (1.4.4): under 300 dp wide the round buttons are 30 dp and the storage chip
   short ('3h44', its icon only where it fits), so the timecode keeps its room. The clock pill and the
   resolution badge are sized in dp, and the pill is fitted to the picture's width.
-  (`ControlRules.topRow`, `chipFit`)
+  (`ControlRules.topRow`, `chipFit`) The same top-bar rule applies with a landscape clip held upright
+  (1.4.5). There, on a short screen, the panel's room under the tools gives way first, then the storage
+  card (a short chip at the top bar's left instead), so the picture keeps its height (`ControlRules.uprightRows`).
+- **A short sideways column** (1.4.5): a histogram that would be under 18 dp is left out, and the sound
+  meter keeps its bars, dropping the channel labels and the dB scale where they don't fit
+  (`ControlRules.landscapeInfoRows`, `meterAcross`).
 - **Upright:** the storage chip, the clock and battery, the timecode and the round buttons in the top
   bar, with the readouts under it. Then the picture, then the tools, the histogram, the record button
   and the meters, and the modes at the foot.

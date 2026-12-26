@@ -23,8 +23,8 @@ android {
         // throughout (#27); Android 8-10 would need a second code path for each.
         minSdk 30
         targetSdk 35
-        versionCode 38
-        versionName '1.4.4'   // the 1.4.3 validation: popovers off the picture, the zoom pill's size, the meter's calibration, narrow top bar
+        versionCode 39
+        versionName '1.4.5'   // the 1.4.4 validation: opaque popovers over the column, turned layouts, the burst's stop and clock, short screens
         // JPEG XL stills: libjxl (vendored in third_party/libjxl) built by ndk-build for phones
         // (arm64, 32-bit armeabi-v7a) and the emulator (x86_64); no CMake and no download needed
         externalNativeBuild {

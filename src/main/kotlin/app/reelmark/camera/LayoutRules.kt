@@ -193,6 +193,37 @@ object LayoutRules {
         return pill to tabs
     }
 
+    /** The room over the left readout column for a popover (1.4.4, #561; 1.4.5, #577): from the safe area's left edge to
+     *  6 dp short of the picture's left edge [picLeft], and from the safe top to 6 dp above the rotate and hide buttons at
+     *  the column's foot ([buttonsTop]; 1.4.4 ran to the safe bottom, and a tall popover lay over them). Pure; unit-tested. */
+    fun columnRoom(safe: FloatArray, picLeft: Float, buttonsTop: Float, d: Float): FloatArray =
+            floatArrayOf(safe[0], safe[1], picLeft - 6 * d, minOf(safe[3], buttonsTop - 6 * d))
+
+    /** A popover's backing alpha (0-255, 1.4.5, #576): opaque over the readout column, where the readouts' values showed
+     *  through the nearly opaque backing; nearly opaque elsewhere (1.4.1, #539). Pure; unit-tested. */
+    fun popoverAlpha(overColumn: Boolean): Int = if (overColumn) 0xFF else 0xF2
+
+    /** A box (left, top, right, bottom) on the [scrW] x [scrH] screen as the person's frame turned [turn] degrees sees it
+     *  (1.4.5, #578: the turned layouts' picture, for the popovers' bands and room; 1.4.4 did this for the zoom pill).
+     *  Pure; unit-tested. */
+    fun personBox(box: FloatArray, turn: Int, scrW: Float, scrH: Float): FloatArray {
+        val a = ControlRules.toPerson(box[0], box[1], turn, scrW, scrH)
+        val b = ControlRules.toPerson(box[2], box[3], turn, scrW, scrH)
+        return floatArrayOf(minOf(a[0], b[0]), minOf(a[1], b[1]), maxOf(a[0], b[0]), maxOf(a[1], b[1]))
+    }
+
+    /** The clock pill's words' size (px, 1.4.4, #569; 1.4.5, #581): 12 dp at the screen's [density], whatever the system's
+     *  [fontScale] (at 2.0 the sp-sized pill grew wider than a narrow picture); it is fitted to its room after. Pure;
+     *  unit-tested. */
+    @Suppress("UNUSED_PARAMETER")
+    fun pillTextPx(density: Float, fontScale: Float): Float = PILL_TEXT_DP * density
+
+    const val PILL_TEXT_DP = 12f
+
+    /** The upright clock pill's room (1.4.4, #569; 1.4.5, #581): the picture's width [picL]..[picR] less 8 dp (1.4.3 gave it
+     *  the screen's width). Pure; unit-tested. */
+    fun uprightPillRoom(picL: Float, picR: Float, d: Float): Float = picR - picL - 8 * d
+
     /** A Photo mode tab's height sideways (1.4.4, #562). */
     const val PHOTO_TAB_DP = 58f
 

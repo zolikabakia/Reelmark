@@ -10,9 +10,13 @@ public final class ReelmarkBurstClock {
     private ReelmarkBurstClock() {
     }
 
-    /** This capture's slot: max(the last slot + the interval, when its runnable fired). */
+    /** This capture's slot (1.4.5, #580): the last slot + the interval, so a runnable that fires a little late (the
+     *  handler's lateness) is caught up on by the next wait; but when it fired more than 1.5 intervals after the last slot
+     *  (a real wait, for the save queue or the camera), the fire time, so the next capture still comes a whole interval
+     *  later and two never bunch up. (1.4.4 took max(last + interval, fired): the fire time nearly every time, so small
+     *  delays added up and the rate sat under the rate set.) */
     public static long slot(long lastSlot, long intervalMs, long firedMs) {
-        return Math.max(lastSlot + intervalMs, firedMs);
+        return firedMs > lastSlot + intervalMs * 3 / 2 ? firedMs : lastSlot + intervalMs;
     }
 
     /** How long to wait (ms) from [nowMs] for the next capture, one interval after [slot]; never negative. */

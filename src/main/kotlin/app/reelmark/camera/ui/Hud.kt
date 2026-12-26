@@ -316,11 +316,15 @@ object Hud {
         }
 
         private fun drawAcross(c: Canvas, width: Float, height: Float) {
-            val pad = Theme.dp(6f)
-            val l = pad + Theme.dp(12f)
+            // a short strip keeps its bars and leaves out what doesn't fit (1.4.5, #582: at 1200x540 the labels overlapped
+            // and the scale touched the bars)
+            val ma = app.reelmark.camera.ControlRules.meterAcross(height, Theme.dp(1f))
+            val pad = ma[0]
+            val labels = ma[2] > 0f
+            val scale = ma[3] > 0f
+            val l = pad + if (labels) Theme.dp(12f) else 0f
             val w = width - l - pad - Theme.dp(4f)
-            val scaleH = Theme.dp(13f)
-            val barH = (height - pad * 2 - scaleH - Theme.dp(4f)) / 2f
+            val barH = ma[1]
             if (shader == null || shaderW != w) {
                 shaderW = w
                 val refX = (reference + 48) / 48f
@@ -331,14 +335,14 @@ object Hud {
             }
             for (i in 0..1) {
                 val top = pad + i * (barH + Theme.dp(3f))
-                c.drawText((i + 1).toString(), pad + Theme.dp(5f), baseline(num, top + barH / 2), num)
+                if (labels) c.drawText((i + 1).toString(), pad + Theme.dp(5f), baseline(num, top + barH / 2), num)
                 c.drawRect(l, top, l + w, top + barH, dim)
                 c.drawRect(l, top, x(level[i], l, w), top + barH, seg)
                 val px = x(peak[i], l, w)
                 c.drawRect(px - Theme.dp(1f), top, px + Theme.dp(1f), top + barH, peakP)
             }
             val sy = height - pad - Theme.dp(2f)
-            for (db in SCALE)
+            if (scale) for (db in SCALE)
                 c.drawText(db.toString(), x(db.toFloat(), l, w), sy, txt)
             // reference level (-18 or -20 dBFS): a small amber mark under the bars
             val rx = x(reference.toFloat(), l, w)
@@ -518,8 +522,10 @@ object Hud {
             fillP.color = if (rec) Theme.REC else Theme.ACCENT
             r.set(l, by, l + (rr - l) * maxOf(0.02f, used), by + Theme.dp(4f))
             c.drawRoundRect(r, Theme.dp(2f), Theme.dp(2f), fillP)
-            c.drawText("${(used * 100).roundToInt()}% used", l, h * 0.86f, small)
-            c.drawText(free, rr - small.measureText(free), h * 0.86f, small)
+            val u = "${(used * 100).roundToInt()}% used"
+            c.drawText(u, l, h * 0.86f, small)
+            // the free space only where it doesn't run into the used share (1.4.5, with #583: '53 GB free' over '% used')
+            if (l + small.measureText(u) + Theme.dp(6f) + small.measureText(free) <= rr) c.drawText(free, rr - small.measureText(free), h * 0.86f, small)
         }
     }
 

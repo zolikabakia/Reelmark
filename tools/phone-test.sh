@@ -429,6 +429,16 @@ ratio_check() {
     check ratio-video 0 "no size for the 2.39:1 take"
   fi
 }
+# >>> meter_source_verdict (1.4.5, #574): the source check's line ends in a fixed token: result=kept passes, result=none
+# fails (the person talked, so the two sources should have been compared), no line or no token is a skip
+meter_source_verdict() {
+  case "$1" in
+    *"; result=kept") echo 1;;
+    *"; result=none") echo 0;;
+    *) echo skip;;
+  esac
+}
+# <<< meter_source_verdict
 check() {  # name, ok (0/1/skip), what
   case "$2" in
     1) echo "PASS $1: $3";;
@@ -666,14 +676,7 @@ adb shell am start -n $PKG/.CineActivity --ez meter_source_check true --es captu
 sleep 10
 echo ">>> You can stop talking."
 srcl=$(log_from "$OUT/logcat-reelmark.txt" "$n_src" | grep -F "meter source check (#565)" | tail -1 | sed 's/.*: meter source/meter source/')
-if [ -z "$srcl" ]; then
-  check meter-source skip "no source check line (an older APK, or the meter is off)"
-else
-  case "$srcl" in
-    *kept*) check meter-source 1 "$srcl";;
-    *) check meter-source skip "$srcl";;
-  esac
-fi
+check meter-source "$(meter_source_verdict "$srcl")" "${srcl:-no source check line (an older APK, or the meter is off)}"
 # the labels turned (#413, #433): Reelmark's rotate button keeps its screen upright (no phone
 # setting changes), and you hold the phone sideways by hand
 adb shell am force-stop $PKG

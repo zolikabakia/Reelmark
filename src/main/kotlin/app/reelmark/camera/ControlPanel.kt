@@ -89,15 +89,26 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         landscape = l
         // a popover on its own rounded backing, sideways and upright (1.4.0, #535), nearly opaque with an edge so it shows
         // over the black margin too (1.4.1, #539: the translucent scrim vanished there and its chips seemed to float)
-        box.background = android.graphics.drawable.GradientDrawable().apply {
-            setColor(POPOVER_ALPHA or (Theme.PANEL and 0xFFFFFF))
+        backing = android.graphics.drawable.GradientDrawable().apply {
+            setColor((backingAlpha shl 24) or (Theme.PANEL and 0xFFFFFF))
             cornerRadius = Theme.dp(12f)
             setStroke(maxOf(1, (Theme.dp(1f) * Theme.strokeScale).roundToInt()), Theme.TEXT_OFF)
         }
+        box.background = backing
         ruler.setVertical(l)
         chips.setVertical(l)
         sub.setVertical(l)
         box.requestLayout()
+    }
+
+    private var backing: android.graphics.drawable.GradientDrawable? = null
+    private var backingAlpha = POPOVER_ALPHA ushr 24
+
+    /** The backing's alpha, 0-255 (1.4.5, #576: opaque over the readout column). Only repaints: safe inside a layout. */
+    fun setBackingAlpha(alpha: Int) {
+        if (alpha == backingAlpha) return
+        backingAlpha = alpha
+        backing?.setColor((alpha shl 24) or (Theme.PANEL and 0xFFFFFF))
     }
 
     val isOpen get() = mode != Mode.NONE

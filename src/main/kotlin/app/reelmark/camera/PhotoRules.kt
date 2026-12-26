@@ -118,8 +118,21 @@ object PhotoRules {
     /** Whether a held burst's continuous capture was refused (1.4.4, #571): it was asked for ([burstOn]) and no picture
      *  has come, and either the camera isn't taking a picture 300 ms on ([takingPhoto]: the press was turned away) or
      *  3 s have passed. Pure; unit-tested. */
-    fun burstRefused(burstOn: Boolean, arrived: Int, takingPhoto: Boolean, sinceMs: Long): Boolean =
-            burstOn && arrived == 0 && ((!takingPhoto && sinceMs >= 300) || sinceMs >= 3000)
+    fun burstRefused(burstOn: Boolean, arrived: Int, takingPhoto: Boolean, sinceMs: Long, exposureMs: Long = 0): Boolean =
+            burstOn && arrived == 0 && ((!takingPhoto && sinceMs >= 300) || sinceMs >= burstStartLimitMs(exposureMs))
+
+    /** How long a held burst's first picture may take (1.4.5, #575): 3 s and twice the exposure time [exposureMs], so a long
+     *  shutter isn't taken for a refusal. Pure; unit-tested. */
+    fun burstStartLimitMs(exposureMs: Long): Long = 3000L + 2 * exposureMs.coerceAtLeast(0)
+
+    /** What a refused held burst does (1.4.5, #575). */
+    data class BurstRefusal(val stopCameraBurst: Boolean, val shutterIdle: Boolean)
+
+    /** The refusal's plan: the camera's continuous burst is stopped first, whether or not it is still taking a picture
+     *  ([takingPhoto]: 1.4.4 cleared the burst's flag first, so a burst still capturing was never stopped and went on
+     *  without end), then the shutter is idle again. Pure; unit-tested. */
+    @Suppress("UNUSED_PARAMETER")
+    fun burstRefusal(takingPhoto: Boolean): BurstRefusal = BurstRefusal(stopCameraBurst = true, shutterIdle = true)
 
     /** The most pictures of a held burst waiting to be saved (1.4.3, #557): the camera's next capture waits above it,
      *  so a slow save (a crop or HEIC) lowers the rate instead of filling the memory. */

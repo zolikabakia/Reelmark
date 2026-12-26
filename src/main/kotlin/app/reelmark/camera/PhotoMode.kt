@@ -542,12 +542,19 @@ internal class PhotoMode(private val a: CineActivity) {
 
     @Volatile private var holdBurstAskedMs = 0L
 
+    /** The exposure time now (ms; 0 unknown): the last capture result's, else the manual one (1.4.5, #575). */
+    private fun exposureMs(): Long {
+        val cc = a.preview.cameraController ?: return 0L
+        val ns = if (cc.captureResultHasExposureTime()) cc.captureResultExposureTime() else cc.exposureTime
+        return (ns / 1_000_000L).coerceAtLeast(0L)
+    }
+
     /** Watches the continuous burst's start (1.4.4, #571): a start the camera turned away brings no picture and no
      *  completion, which left the shutter busy and counted the next picture as the burst's. */
     private val burstStartCheck = object : Runnable {
         override fun run() {
             if (!holdBurstOn || holdArrived > 0) return
-            if (PhotoRules.burstRefused(holdBurstOn, holdArrived, a.preview.isTakingPhoto, SystemClock.uptimeMillis() - holdBurstAskedMs))
+            if (PhotoRules.burstRefused(holdBurstOn, holdArrived, a.preview.isTakingPhoto, SystemClock.uptimeMillis() - holdBurstAskedMs, exposureMs()))
                 refuseHoldBurst("the camera didn't start it")
             else a.ui.postDelayed(this, 100)
         }
@@ -555,9 +562,12 @@ internal class PhotoMode(private val a: CineActivity) {
 
     /** The continuous burst didn't start: the burst ends and the shutter is free again. */
     private fun refuseHoldBurst(why: String) {
+        // the camera's burst stopped before the flag is cleared (1.4.5, #575: endHold stops it only while the flag is on)
+        val plan = PhotoRules.burstRefusal(a.preview.isTakingPhoto)
+        if (plan.stopCameraBurst) a.preview.cameraController?.stopContinuousBurst()
         holdBurstOn = false
         a.ui.removeCallbacks(burstStartCheck)
-        if (state == State.CAPTURING) state = State.IDLE
+        if (plan.shutterIdle && state == State.CAPTURING) state = State.IDLE
         presses.done()
         endHold("the continuous burst was refused: $why (#571)")
         a.showToast("The burst couldn't start")

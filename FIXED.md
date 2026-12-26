@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(70).md](ISSUES(70).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(77).md](ISSUES(77).md); the rules for
 both lists are there.
 
 
@@ -532,3 +532,4 @@ both lists are there.
 | 593 | Tests | The #584 engine wiring is unguarded (Low) | 2026-12-26 | 2026-12-26 | Cycle 29 (1.4.7 validation): the wiring test reads CameraController2 for the startRunning assignment, the clear in takePicture and the set in stopContinuousBurst; both reverts fail. |
 | 594 | Docs | The meterAcross doc comment is stale (Low) | 2026-12-26 | 2026-12-26 | Cycle 29 (1.4.7 validation): the meterAcross comment gives 36 dp and a 7 dp bar. |
 | 595 | Tests | Nothing tests that freeShutter really frees the shutter (Low) | 2026-12-26 | 2026-12-26 | Cycle 30 (1.4.8 validation): RefuseOps.freeShutter is abstract, every implementer overrides it (the build passes); the wiring test checks PhotoMode's body sets IDLE and calls presses.done(); emptying the body or dropping presses.done() fails (build/r51_revert.txt). |
+

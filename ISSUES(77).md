@@ -11,10 +11,10 @@ themselves; a separate review or the person checks the proof and moves it.
 
 | | Count |
 |---|---|
-| Open | 2 |
+| Open | 9 |
 | Fixed in part | 2 |
 | Fixed, not yet verified by a separate check | 66 |
-| Total here | 70 |
+| Total here | 77 |
 
 Review cycle 1 (2026-12-22, four medium-depth reviews of Reelmark's own code, its engine changes, tools and build; see [REVIEW.md](REVIEW.md)) added #27-#74: 4 High, 19 Medium, 25 Low.
 
@@ -281,6 +281,8 @@ Review cycle 29 (1.4.7 validation) (2026-12-26) verified 4 fixes (moved to FIXED
 
 Review cycle 30 (1.4.8 validation) (2026-12-26) verified 1 fix (#595, moved to FIXED.md), found 0 fixed only in part, and added nothing new.
 
+Review cycle 31 (code review of 1.4.3-1.4.8) (2026-12-26), a medium-effort code review of the changes since 1.4.2, added #596-#602: 0 High, 3 Medium, 4 Low.
+
 ## Work list
 
 | # | Area | Finding | Status |
@@ -355,6 +357,13 @@ Review cycle 30 (1.4.8 validation) (2026-12-26) verified 1 fix (#595, moved to F
 | 487 | Layout | In the column layout a toast lies over an open panel's top chips (Low). Found 2026-12-24, review cycle 20 (1.2.1 validation). | Fixed 2026-12-24 (1.2.2): in the column layout a message lies over the timecode while a panel is open (one line, cut short), above the panel, and under the timecode otherwise. To verify: Release122Test aMessageClearsAnOpenPanelInTheColumn (fails with the message under the timecode again, build/r35_revert.py, output in build/r35_revert.txt); emulator 2026-12-24 (build/r35_toast.py at 1080x2400 / 420 dpi turned once): over the timecode, clear of each open panel's chips, the app logging 378x91 px, one line (local sheet shots/r35/toast/). **Fixed in part, see #501** (cycle 20 (1.2.2 validation)). Fixed again 2026-12-25 by #501 (1.3.0; not yet verified). |
 | 502 | Layout | The camera screen can go black with the rotate button locked sideways the other way and the level on (Medium). Found 2026-12-24, review cycle 20 (1.2.2 validation). | Open (2026-12-25, needs the test phone): not reproduced on the emulator in 60 frames with the 1.3.0 build: rotate_to 3 with the level on, the phone in its four poses five times (build/r36_black.py, build/r36_black_before.txt: 0 black of 20) and the whole 1.2.2 Video orientation sheet again (build/r36_orient_check.txt: 0 black of 40), so the logs show no race to fix. The 1.2.2 frames were black over the whole display, the status-bar strip included (0.0), which an app's own window can't do: that points to the emulator's display or capture, and the same emulator session later lost its whole display (the home screen too). Left open until the test phone shows it or shows it doesn't. |
 | 542 | Recording | Check the direction lock's arrow against what the clip holds (Low). Found 2026-12-25, review cycle 22 (1.4.0 validation). | Fixed 2026-12-25 (1.4.1): checked on the emulator; no fix needed. With the system's auto-rotate off, takes were made held upright and each way sideways without the lock, then held upright locked each sideways way, and held sideways locked upright (build/r43_lock.py, output in build/r43_lock.txt; HEVC in MP4). Each locked take's still is the view the phone had, turned so that the arrow's direction is up: mean differences of 4.7, 1.6 and 2.2 (0-255), against 39.2, 38.9 and 67.7 turned the other way. The sizes are the ones the lock asks for (1280x720 locked sideways, 720x1280 locked upright). The app now logs where the arrow points ('lock mark (#542)'). **Test phone only:** the final check by eye, a take locked each way checked in Media. Cycle 23 (1.4.1 validation): not verified: emulator stills agree with the arrow (from the logged recLockUp); the take by eye in Media needs the test phone. |
+| 596 | Photo | Letting go of the shutter during autofocus doesn't stop the held burst (Medium). Found 2026-12-26, review cycle 31 (code review of 1.4.3-1.4.8). | Open |
+| 597 | Sound | With a Bluetooth or voice source the meter reads a different microphone from the clip (Medium). Found 2026-12-26, review cycle 31 (code review of 1.4.3-1.4.8). | Open |
+| 598 | Sound | The source check can measure a different source from the one the meter reads (Low). Found 2026-12-26, review cycle 31 (code review of 1.4.3-1.4.8). | Open |
+| 599 | Sound | The meter source check can fail because the meter's own microphone is still open (Low). Found 2026-12-26, review cycle 31 (code review of 1.4.3-1.4.8). | Open |
+| 600 | Layout | After a narrow upright layout the sideways storage chip keeps its short form (Low). Found 2026-12-26, review cycle 31 (code review of 1.4.3-1.4.8). | Open |
+| 601 | Photo | During a continuous held burst the picture count doesn't go up (Low). Found 2026-12-26, review cycle 31 (code review of 1.4.3-1.4.8). | Open |
+| 602 | Tests | phone-test's VP9 meter checks grade the reader-off take (Medium). Found 2026-12-26, review cycle 31 (code review of 1.4.3-1.4.8). | Open |
 
 ## Reference folder
 
@@ -949,3 +958,68 @@ The 1.3.5 phone test's screenshots (local phone-results/orient-20261225-151823, 
 ## Review cycle 28 (1.4.6 validation) findings in full
 
 ## Review cycle 29 (1.4.7 validation) findings in full
+
+## Review cycle 31 (code review of 1.4.3-1.4.8) findings in full
+
+### - [ ] 596. Letting go of the shutter during autofocus doesn't stop the held burst (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-26, review cycle 31 (code review of 1.4.3-1.4.8)
+
+`CameraController2.takePicture (reelmark_burst_stop_asked = false at its top), PhotoMode.startHoldBurst`: Preview.takePhoto runs autoFocus first and calls takePicture afterwards, so the clear at the top of takePicture wipes a stopContinuousBurst that arrived during focus; the burst then starts and runs to HOLD_MAX (up to 100) after the hold ended.
+
+**Fix:** clear the flag where the press begins (before Preview's autofocus, e.g. from PhotoMode.startHoldBurst before takeOne), not in takePicture. **Test:** a test that a stop between the press and takePicture survives; on the phone, a quick release with continuous AF takes at most a couple of pictures.
+
+### - [ ] 597. With a Bluetooth or voice source the meter reads a different microphone from the clip (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-26, review cycle 31 (code review of 1.4.3-1.4.8)
+
+`AudioMeter (MeterChain.meterSources order)`: the reader opens voice performance, unprocessed or voice recognition before the recording's own source; with AUDIO_SRC voice (VOICE_COMMUNICATION, the headset route) or a chosen external device, the meter reads the built-in mic while the clip records the headset.
+
+**Fix:** use the recording's own source when it decides routing (VOICE_COMMUNICATION, a chosen external or Bluetooth device); swap in a low-latency source only for the built-in mic sources (CAMCORDER, MIC, DEFAULT). **Test:** a unit test of the source list for each AUDIO_SRC and device choice.
+
+### - [ ] 598. The source check can measure a different source from the one the meter reads (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-26, review cycle 31 (code review of 1.4.3-1.4.8)
+
+`AudioMeter.compareSources vs open()`: compareSources takes the first meterSources entry that differs from the recording's and returns null if it won't open (min*4 buffer); the meter opens the first that works (min buffer) and looks up the offset by its own source, so the offset is saved under one source and read under another, or the check gives up needlessly.
+
+**Fix:** share one source-picking function between the two and save the offset under the source that actually opened. **Test:** a unit test with a fake opener where the first source fails: the check and the meter pick the same source.
+
+### - [ ] 599. The meter source check can fail because the meter's own microphone is still open (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-26, review cycle 31 (code review of 1.4.3-1.4.8)
+
+`CineActivity meter_source_check (audio.stop then compareSources)`: audio.stop() returns at once and the meter thread releases its AudioRecord later; compareSources opens two more straight away, one may fail to initialise and the check logs result=none.
+
+**Fix:** wait for the meter's run to end (join, or a latch from stop()) before compareSources. **Test:** the debug meter_source_check launch logs result=kept with sound on the emulator or the phone.
+
+### - [ ] 600. After a narrow upright layout the sideways storage chip keeps its short form (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-26, review cycle 31 (code review of 1.4.3-1.4.8)
+
+`CineActivity layout (storage.setNarrow)`: setNarrow(true) is set by the narrow upright top bars; the sideways layouts never set it back, so the column chip shows '3h46' instead of the full time after turning.
+
+**Fix:** reset setNarrow(false) at the top of layoutAll or in the sideways layout. **Test:** a narrow upright then sideways sequence: the chip in its full form.
+
+### - [ ] 601. During a continuous held burst the picture count doesn't go up (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-26, review cycle 31 (code review of 1.4.3-1.4.8)
+
+`PhotoMode.onJpeg (holdBurstOn branch), holdTick`: holdTaken goes up per picture but nothing redraws the banner: refreshShutter isn't called and holdTick no longer reposts in continuous mode, so the count is frozen until release.
+
+**Fix:** post a.refreshShutter() after holdTaken++ in onJpeg's burst branch. **Test:** a wiring check, and a held burst on the emulator with the count rising in screenshots.
+
+### - [ ] 602. phone-test's VP9 meter checks grade the reader-off take (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-26, review cycle 31 (code review of 1.4.3-1.4.8)
+
+`tools/phone-test.sh (meter-vp9-off before check_meter_log)`: the new meter-vp9-off take runs inside the same log window before check_meter_log, which takes the last VP9 chain and WebM lag lines (tail -1), so meter-chain-vp9 grades the reader-off take and the #551 reader-on result is never checked.
+
+**Fix:** run the reader-off take after check_meter_log, or end the window at the meter-vp9 take. **Test:** bash -n, and a dry run on a saved log where the right take's line is picked.

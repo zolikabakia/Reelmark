@@ -9,6 +9,21 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.4.9 (2026-12-26)
+
+Fixes from a code review of 1.4.3-1.4.8:
+
+- **Letting go of the shutter while the camera focuses stops a held burst** (`#596`). Before, the burst
+  could run on to its most pictures.
+- **With a Bluetooth headset or a voice source, the meter reads what the clip records** (`#597`). The
+  faster meter source is used only for the built-in microphone.
+- **The meter's source check measures the source the meter really uses** (`#598`), and it waits for the
+  meter's own microphone to close first (`#599`).
+- **After a narrow upright screen, the sideways storage chip shows the full time again** (`#600`).
+- **The picture count on the shutter rises during a held burst** (`#601`).
+- **Phone test:** the VP9 meter checks now grade the take with the meter's reader on, not the
+  reader-off take recorded after it (`#602`).
+
 ## 1.4.8 (2026-12-26)
 
 From the check of 1.4.7:

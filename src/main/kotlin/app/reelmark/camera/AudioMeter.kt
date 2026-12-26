@@ -138,6 +138,19 @@ internal class AudioMeter(
     /** When the newest sample the meter read was captured (ns, -1 unknown; 1.3.0, #499). */
     fun newestCaptureNs(): Long = run?.mic?.newestCaptureNs() ?: -1L
 
+    /** Stops the run and waits up to [timeoutMs] for its thread to have released the microphone (1.4.9, #599: the source
+     *  check opened two more readers while the meter's was still open). Off the screen's thread only. Whether it ended. */
+    fun stopAndJoin(timeoutMs: Long): Boolean {
+        val t = synchronized(this) { run?.thread }
+        stop()
+        if (t != null && t !== Thread.currentThread()) try {
+            t.join(timeoutMs)
+        } catch (_: InterruptedException) {
+            return false
+        }
+        return t?.isAlive != true
+    }
+
     /** Stops the run without waiting: the run's thread releases the microphone. */
     @Synchronized
     fun stop() {
@@ -180,18 +193,22 @@ internal class AudioMeter(
          *  meter source, its rms level and the recording source's (dBFS), or null when the two couldn't be opened
          *  together. Blocks: run it off the screen's thread, with the meter stopped. */
         @SuppressLint("MissingPermission")
-        fun compareSources(recSource: Int, ms: Long): FloatArray? {
+        fun compareSources(recSource: Int, ms: Long, external: Boolean = false): FloatArray? {
             val cfg = AudioFormat.CHANNEL_IN_MONO
             val min = AudioRecord.getMinBufferSize(RATE, cfg, AudioFormat.ENCODING_PCM_16BIT)
             if (min <= 0) return null
-            fun open(s: Int): AudioRecord? = try {
-                AudioRecord(s, RATE, cfg, AudioFormat.ENCODING_PCM_16BIT, min * 4).takeIf { it.state == AudioRecord.STATE_INITIALIZED }
-            } catch (_: Exception) {
-                null
+            // the meter's own source, picked as the meter picks it (1.4.9, #598: the same list, the same opener and buffer)
+            var opened: AudioRecord? = null
+            val ms0 = MeterChain.pickSource(MeterChain.meterSources(recSource, android.os.Build.VERSION.SDK_INT, external)) { s ->
+                openRecord(s, cfg, MeterChain.meterBufferBytes(min))?.also { opened = it } != null
+            } ?: return null
+            val ar = opened ?: return null
+            if (ms0 == recSource) {   // the meter reads the recording's own source: nothing to compare
+                ar.release()
+                return floatArrayOf(ms0.toFloat(), 0f, 0f)
             }
-            val ms0 = MeterChain.meterSources(recSource, android.os.Build.VERSION.SDK_INT).firstOrNull { it != recSource } ?: return null
-            val a = open(ms0) ?: return null
-            val b = open(recSource) ?: run { a.release(); return null }
+            val b = openRecord(recSource, cfg, MeterChain.meterBufferBytes(min)) ?: run { ar.release(); return null }
+            val a = ar
             return try {
                 a.startRecording()
                 b.startRecording()
@@ -268,6 +285,15 @@ internal class AudioMeter(
             }
         }
 
+        /** An AudioRecord of [source] with [buffer] bytes, or null when it won't open (released then). */
+        @SuppressLint("MissingPermission")
+        private fun openRecord(source: Int, cfg: Int, buffer: Int): AudioRecord? = try {
+            val r = AudioRecord(source, RATE, cfg, AudioFormat.ENCODING_PCM_16BIT, buffer)
+            if (r.state == AudioRecord.STATE_INITIALIZED) r else { r.release(); null }
+        } catch (_: Exception) {
+            null
+        }
+
         @SuppressLint("MissingPermission")
         private fun openAudioRecord(channels: Int, source: Int, device: AudioDeviceInfo?): Mic? {
             val cfg = if (channels == 1) AudioFormat.CHANNEL_IN_MONO else AudioFormat.CHANNEL_IN_STEREO
@@ -278,28 +304,18 @@ internal class AudioMeter(
             // allows (MeterChain.meterSources, meterBufferBytes). On the test phone the recording's source (the tuned
             // camera microphone) handed its sound over ~165 ms after it was captured, which was most of the meter's
             // ~190 ms chain; the recording itself keeps the source chosen
+            // (1.4.9, #597: the recording's own source where it decides the route, a chosen external device too; #598: picked
+            // by the same rule as the source check)
+            val external = device != null && device.type != AudioDeviceInfo.TYPE_BUILTIN_MIC
             var found: AudioRecord? = null
-            for (s in MeterChain.meterSources(source, android.os.Build.VERSION.SDK_INT)) {
-                val r = try {
-                    AudioRecord(s, RATE, cfg, AudioFormat.ENCODING_PCM_16BIT, MeterChain.meterBufferBytes(min))
-                } catch (_: Exception) {
-                    null
-                } ?: continue
-                if (r.state == AudioRecord.STATE_INITIALIZED) {
-                    found = r
-                    try {
-                        Log.i("AudioMeter", "meter reader (#551): source $s (the recording's $source), buffer $min bytes")
-                    } catch (_: RuntimeException) {
-                        // no Android log (unit tests)
-                    }
-                    break
-                }
-                r.release()
+            val s = MeterChain.pickSource(MeterChain.meterSources(source, android.os.Build.VERSION.SDK_INT, external)) { cand ->
+                openRecord(cand, cfg, MeterChain.meterBufferBytes(min))?.also { found = it } != null
             }
             val rec = found ?: return null
+            note("meter reader (#551): source $s (the recording's $source), buffer $min bytes")
             if (device != null)
                 rec.setPreferredDevice(device)
-            val chosen = MeterChain.meterSources(source, android.os.Build.VERSION.SDK_INT).firstOrNull { s -> s == rec.audioSource } ?: rec.audioSource
+            val chosen = s ?: rec.audioSource
             return object : Mic {
                 override val source: Int = chosen
                 @Volatile private var framesRead = 0L

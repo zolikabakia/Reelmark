@@ -65,10 +65,13 @@ class Release147Test {
         }
         val cc = read("src/main/java/net/sourceforge/opencamera/cameracontroller/CameraController2.java")
         assertTrue("the burst starts only if no stop was asked (#584, #593)",
-                cc.contains("continuous_burst_in_progress = ReelmarkBurstClock.startRunning(reelmark_burst_stop_asked);"))
+                cc.contains("continuous_burst_in_progress = ReelmarkBurstClock.startRunning(reelmark_burst_stop.asked());"))
+        // (1.4.9, #596) the stop is cleared where the press begins, not in takePicture (which runs after the autofocus)
         val take = cc.substring(cc.indexOf("public void takePicture(final PictureCallback picture, final ErrorCallback error) {")).substringBefore("\n    }")
-        assertTrue("a new picture request clears the stop (#593)", take.contains("reelmark_burst_stop_asked = false;"))
+        assertFalse("takePicture leaves the stop alone (#596)", take.contains("reelmark_burst_stop"))
+        val begin = cc.substring(cc.indexOf("public void reelmarkBeginBurstPress() {")).substringBefore("\n    }")
+        assertTrue("the press's begin clears it", begin.contains("reelmark_burst_stop.begin();"))
         val stop = cc.substring(cc.indexOf("public void stopContinuousBurst() {")).substringBefore("\n    }")
-        assertTrue("the stop is remembered", stop.contains("reelmark_burst_stop_asked = true;"))
+        assertTrue("the stop is remembered", stop.contains("reelmark_burst_stop.stop();"))
     }
 }

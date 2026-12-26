@@ -1184,12 +1184,15 @@ class CineActivity : Activity(), CineAppInterface.Listener {
      *  meter shows the recording's level. The meter is stopped meanwhile and started again after. */
     private fun meterSourceCheck() {
         if (isRecording || checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
-        audio.stop()
         val rec = audioSource()
+        val external = Microphones.chosen(this)?.let { it.type != android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC } ?: false
         Thread({
-            val r = AudioMeter.compareSources(rec, 3000)
+            // the meter's own reader closed first (1.4.9, #599), then the two read side by side, the meter's picked as it picks it
+            if (!audio.stopAndJoin(2000)) Log.w(TAG, "meter source check (#565): the meter's reader didn't close in 2 s")
+            val r = AudioMeter.compareSources(rec, 3000, external)
             ui.post {
                 if (r == null) Log.i(TAG, "meter source check (#565): the two sources couldn't be read together; result=none")
+                else if (r[0].toInt() == rec) Log.i(TAG, "meter source check (#565): the meter reads the recording's own source $rec; result=kept")
                 else {
                     val m = r[0].toInt()
                     val off = MeterChain.sourceOffset(r[1], r[2])
@@ -4485,6 +4488,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             bandPic = null   // set again by the sideways layout (1.4.3, #553)
             bands = emptyList()
             colRoom = null   // (1.4.4, #561)
+            storage.setNarrow(false)   // set again by a narrow upright top bar only (1.4.9, #600: it stuck after turning)
             place(tabBack, 0f, 0f, 0f, 0f, m)   // only sideways (#566)
             // the person's frame (1.2.2): with the controls turned a quarter the screen is laid out for
             // the other shape, and each view turned onto the screen as it is placed (put)

@@ -294,6 +294,7 @@ internal class PhotoMode(private val a: CineActivity) {
             if (holdArrived++ == 0) holdFirstMs = now
             holdArriveMs = now
             burstName = hold.next(holdBase, holdTaken)
+            a.ui.post { a.refreshShutter() }   // the count on the shutter goes up with each picture (1.4.9, #601)
             if (holdTaken >= max) stopHoldBurst()
         }
         val f = PhotoRules.jpegFormat(sh, hold.burstPicture, holdFmt)
@@ -551,6 +552,8 @@ internal class PhotoMode(private val a: CineActivity) {
         state = State.CAPTURING
         Log.i(TAG, "burst held: the camera's continuous burst, a capture every $ms ms (#557)")
         holdBurstAskedMs = SystemClock.uptimeMillis()
+        // the press begins: no stop asked yet (1.4.9, #596: before Preview's autofocus, so a release during it still counts)
+        (a.preview.cameraController as? net.sourceforge.opencamera.cameracontroller.CameraController2)?.reelmarkBeginBurstPress()
         if (!takeOne(continuous = true)) refuseHoldBurst("no camera")
         else a.ui.postDelayed(burstStartCheck, 100)
         a.refreshShutter()

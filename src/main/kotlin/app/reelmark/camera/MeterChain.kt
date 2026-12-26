@@ -67,8 +67,23 @@ class MeterChain(private val what: String, private val everyNs: Long = 5_000_000
          *  path that keeps the delay least), unprocessed, voice recognition (no noise or echo processing), then the
          *  recording's own ([recording]). The tuned camera microphone the recording uses by default handed its sound
          *  over ~165 ms after capture on the test phone. Pure; unit-tested. */
-        fun meterSources(recording: Int, sdk: Int): IntArray =
-                (listOfNotNull(if (sdk >= 29) VOICE_PERFORMANCE else null, UNPROCESSED, VOICE_RECOGNITION) + recording).distinct().toIntArray()
+        fun meterSources(recording: Int, sdk: Int, external: Boolean = false): IntArray =
+                if (external || recording !in BUILT_IN_SOURCES) intArrayOf(recording)   // (1.4.9, #597) the recording's own
+                else (listOfNotNull(if (sdk >= 29) VOICE_PERFORMANCE else null, UNPROCESSED, VOICE_RECOGNITION) + recording).distinct().toIntArray()
+
+        /** The recording sources that mean the built-in microphone (1.4.9, #597): the camera microphone, the microphone and
+         *  the default. Only for these does the meter read a low-latency source instead: a voice-call source (the
+         *  Bluetooth headset's route) or a chosen external device decides where the sound comes from, so the meter reads
+         *  the recording's own source there (1.4.3-1.4.8 read the built-in microphone while the clip recorded the headset). */
+        val BUILT_IN_SOURCES = setOf(CAMCORDER, MIC, DEFAULT)
+        const val CAMCORDER = 5
+        const val MIC = 1
+        const val DEFAULT = 0
+
+        /** The first of [candidates] that [opens] (1.4.9, #598): the meter's reader and the source check both pick their
+         *  source by this, from the same list, so the offset the check keeps is the one the meter looks up. Null when none
+         *  opens. Pure; unit-tested. */
+        fun pickSource(candidates: IntArray, opens: (Int) -> Boolean): Int? = candidates.firstOrNull(opens)
 
         /** The meter reader's buffer (1.4.3, #551): the smallest the phone allows ([min]), so no backlog can build in it
          *  (1.4.2 asked for at least 40 ms). Pure; unit-tested. */

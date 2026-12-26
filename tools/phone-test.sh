@@ -642,16 +642,17 @@ rec meter-mp4 "$MAIN" 12000 --es codec h264
 echo ">>> Now the VP9 take: clap twice again. Press Enter to start it."
 read -r _
 rec meter-vp9 "$MAIN" 12000 --es codec vp9
-# 1.4.4 (#565): the same VP9 take with no meter reader beside the recorder, so its sound can be compared with the one
-# above (the meter's own reader must neither silence nor degrade the clip's sound)
-echo ">>> One more VP9 take of 12 s, with the meter's reader off: clap twice again, as loud as before. Press Enter to start it."
-read -r _
-rec meter-vp9-off "$MAIN" 12000 --es codec vp9 --ez take_reader false
 echo ">>> Did the meter jump at once with each clap, in both takes? Type what you saw (e.g. mp4 ok, vp9 late):"
 read -r meter_seen
 echo "meter by hand: $meter_seen" | tee -a "$OUT/by-hand.txt"
 sleep 2
 check_meter_log "$OUT/logcat-reelmark.txt" "$n_meter" "$(took meter-vp9 codec_recorded)" "$OUT/meter-log.txt"
+# 1.4.4 (#565): the same VP9 take with no meter reader beside the recorder, so its sound can be compared with the one
+# above (the meter's own reader must neither silence nor degrade the clip's sound). 1.4.9 (#602): after the meter's checks,
+# which take the last VP9 lines of their window: before them, they graded this reader-off take
+echo ">>> One more VP9 take of 12 s, with the meter's reader off: clap twice again, as loud as before. Press Enter to start it."
+read -r _
+rec meter-vp9-off "$MAIN" 12000 --es codec vp9 --ez take_reader false
 # 1.4.4 (#565): the VP9 clip's sound with the meter's reader running against the one without it (ffmpeg volumedetect):
 # neither silent, their loudest moments (the claps) within 6 dB of each other
 vol() { ffmpeg -hide_banner -nostats -i "$1" -vn -af volumedetect -f null - 2>&1 | grep -oE "$2_volume: -?[0-9.]+" | grep -oE -- "-?[0-9.]+$" | head -1; }

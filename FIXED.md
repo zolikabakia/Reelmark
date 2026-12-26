@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(77).md](ISSUES(77).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(71).md](ISSUES(71).md); the rules for
 both lists are there.
 
 
@@ -532,4 +532,10 @@ both lists are there.
 | 593 | Tests | The #584 engine wiring is unguarded (Low) | 2026-12-26 | 2026-12-26 | Cycle 29 (1.4.7 validation): the wiring test reads CameraController2 for the startRunning assignment, the clear in takePicture and the set in stopContinuousBurst; both reverts fail. |
 | 594 | Docs | The meterAcross doc comment is stale (Low) | 2026-12-26 | 2026-12-26 | Cycle 29 (1.4.7 validation): the meterAcross comment gives 36 dp and a 7 dp bar. |
 | 595 | Tests | Nothing tests that freeShutter really frees the shutter (Low) | 2026-12-26 | 2026-12-26 | Cycle 30 (1.4.8 validation): RefuseOps.freeShutter is abstract, every implementer overrides it (the build passes); the wiring test checks PhotoMode's body sets IDLE and calls presses.done(); emptying the body or dropping presses.done() fails (build/r51_revert.txt). |
-
+| 596 | Photo | Letting go of the shutter during autofocus doesn't stop the held burst (Medium) | 2026-12-26 | 2026-12-26 | Cycle 32 (1.4.9 validation): ReelmarkBurstStop: the press clears the flag before takeOne, stopContinuousBurst sets it, the start honours it; the clear in takePicture is gone; #584 paths and single photos unaffected; the phone's quick release with continuous AF is left. |
+| 597 | Sound | With a Bluetooth or voice source the meter reads a different microphone from the clip (Medium) | 2026-12-26 | 2026-12-26 | Cycle 32 (1.4.9 validation): meterSources returns only the recording's source unless it is CAMCORDER, MIC or DEFAULT; 'voice' (7) and external devices keep their own. |
+| 598 | Sound | The source check can measure a different source from the one the meter reads (Low) | 2026-12-26 | 2026-12-26 | Cycle 32 (1.4.9 validation): the meter and the check share MeterChain.pickSource with the same opener and buffer; the offset is keyed by the source that opened (the chosen microphone is a new item). |
+| 599 | Sound | The meter source check can fail because the meter's own microphone is still open (Low) | 2026-12-26 | 2026-12-26 | Cycle 32 (1.4.9 validation): stopAndJoin(2000) on the check's own thread before compareSources; no deadlock; three emulator runs without the warning. |
+| 600 | Layout | After a narrow upright layout the sideways storage chip keeps its short form (Low) | 2026-12-26 | 2026-12-26 | Cycle 32 (1.4.9 validation): setNarrow(false) at the top of layoutAll; the sideways chip shows the full time after a 540-wide upright bar. |
+| 601 | Photo | During a continuous held burst the picture count doesn't go up (Low) | 2026-12-26 | 2026-12-26 | Cycle 32 (1.4.9 validation): refreshShutter posted after holdTaken++ in onJpeg's burst branch; the shutter reads 1, 2, 7 ... 35 during a held burst. |
+| 602 | Tests | phone-test's VP9 meter checks grade the reader-off take (Medium) | 2026-12-26 | 2026-12-26 | Cycle 32 (1.4.9 validation): the reader-off take runs after check_meter_log; the dry run grades the reader-on take (62 ms) and the old order the wrong one. |

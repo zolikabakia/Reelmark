@@ -4186,12 +4186,18 @@ public class CameraController2 extends CameraController {
         if( MyDebug.LOG )
             Log.d(TAG, "stopContinuousBurst");
         continuous_burst_in_progress = false;
-        reelmark_burst_stop_asked = true; // Reelmark (1.4.6, #584): a stop before the burst has started cancels it too
+        reelmark_burst_stop.stop(); // Reelmark (1.4.6, #584): a stop before the burst has started cancels it too
     }
 
-    /** Reelmark (1.4.6, #584): a stop was asked for since the last takePicture(), so a continuous burst that starts after
-     *  it (once the precapture or the focus is done) doesn't run. */
-    private volatile boolean reelmark_burst_stop_asked;
+    /** Reelmark (1.4.6, #584; 1.4.9, #596): a stop asked for since the burst's press began, so a continuous burst that
+     *  starts after it (once the precapture or the focus is done) doesn't run. */
+    private final ReelmarkBurstStop reelmark_burst_stop = new ReelmarkBurstStop();
+
+    /** Reelmark (1.4.9, #596): the press that asks for a continuous burst begins (before Preview's autofocus): no stop
+     *  asked yet. (1.4.6 cleared the stop in takePicture, after the focus, wiping a stop that came during it.) */
+    public void reelmarkBeginBurstPress() {
+        reelmark_burst_stop.begin();
+    }
 
     @Override
     public void stopFocusBracketingBurst() {
@@ -7463,7 +7469,7 @@ public class CameraController2 extends CameraController {
                     else {
                         if( MyDebug.LOG )
                             Log.d(TAG, "start continuous burst");
-                        continuous_burst_in_progress = ReelmarkBurstClock.startRunning(reelmark_burst_stop_asked); // Reelmark (#584): was true
+                        continuous_burst_in_progress = ReelmarkBurstClock.startRunning(reelmark_burst_stop.asked()); // Reelmark (#584, #596): was true
                         n_burst = 1;
                         n_burst_taken = 0;
                         reelmark_burst_fire_ms = android.os.SystemClock.uptimeMillis(); // Reelmark (#557, #572)
@@ -7808,7 +7814,6 @@ public class CameraController2 extends CameraController {
     public void takePicture(final PictureCallback picture, final ErrorCallback error) {
         if( MyDebug.LOG )
             Log.d(TAG, "takePicture");
-        reelmark_burst_stop_asked = false; // Reelmark (1.4.6, #584): a new picture request starts with no stop asked
         long debug_time = 0;
         if( MyDebug.LOG ) {
             debug_time = System.currentTimeMillis();

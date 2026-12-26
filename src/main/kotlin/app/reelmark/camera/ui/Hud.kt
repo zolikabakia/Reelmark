@@ -335,13 +335,17 @@ object Hud {
             }
             for (i in 0..1) {
                 val top = pad + i * (barH + Theme.dp(3f))
-                if (labels) c.drawText((i + 1).toString(), pad + Theme.dp(5f), baseline(num, top + barH / 2), num)
+                if (labels) {
+                    num.textSize = minOf(Theme.dp(10f), barH + Theme.dp(3f))   // never taller than the bar and its gap (#588)
+                    c.drawText((i + 1).toString(), pad + Theme.dp(5f), baseline(num, top + barH / 2), num)
+                }
                 c.drawRect(l, top, l + w, top + barH, dim)
                 c.drawRect(l, top, x(level[i], l, w), top + barH, seg)
                 val px = x(peak[i], l, w)
                 c.drawRect(px - Theme.dp(1f), top, px + Theme.dp(1f), top + barH, peakP)
             }
             val sy = height - pad - Theme.dp(2f)
+            txt.textSize = Theme.dp(9.5f)
             if (scale) for (db in SCALE)
                 c.drawText(db.toString(), x(db.toFloat(), l, w), sy, txt)
             // reference level (-18 or -20 dBFS): a small amber mark under the bars

@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(77).md](ISSUES(77).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(74).md](ISSUES(74).md); the rules for
 both lists are there.
 
 
@@ -520,3 +520,10 @@ both lists are there.
 | 581 | Tests | The #569 clock pill test doesn't fail on the old code (Low) | 2026-12-26 | 2026-12-26 | Cycle 27 (1.4.5 validation): LayoutRules.pillTextPx and uprightPillRoom wired into CineActivity and in the revert script. |
 | 582 | Layout | The narrow sideways sound meter is jumbled (Low) | 2026-12-26 | 2026-12-26 | Cycle 27 (1.4.5 validation): the histogram drops under 18 dp and meterAcross gates labels and scale; 1200x540 clean (the scale lost at full size is a new item). |
 | 583 | Layout | The other upright layout branch doesn't use the narrow top-row rule (Low) | 2026-12-26 | 2026-12-26 | Cycle 27 (1.4.5 validation): the landscape-clip upright branch uses ControlRules.topRow; 540x1200 top row whole. |
+| 584 | Photo | A burst refused during precapture or focus still runs forever (Medium) | 2026-12-26 | 2026-12-26 | Cycle 28 (1.4.6 validation): stopContinuousBurst sets a sticky flag that takePicture clears; the start honours it (startRunning), so a refused burst ends; a late picture is dropped and the burst stopped again; the phone's slow focus is left. |
+| 585 | Photo | After a refusal the last capture is saved as an ordinary photo and its completion can end the next press (Low) | 2026-12-26 | 2026-12-26 | Cycle 28 (1.4.6 validation): RefusalGate keeps the shutter busy until the completion or the timeout; the last capture is not saved; the completion touches nothing else. |
+| 586 | Layout | The turned-layout popover tour covers only landscape clips (Low) | 2026-12-26 | 2026-12-26 | Cycle 28 (1.4.6 validation): columnRoom runs to the picture's edge and the turned picture is unmirrored; all six turned tours 0 over the picture. |
+| 587 | Tests | Some 1.4.5 tests only pin constants, and the unit and assemble logs are empty (Low) | 2026-12-26 | 2026-12-26 | Cycle 28 (1.4.6 validation): runRefusal, popoverBackingAlpha and uprightLandscapeTop used at the call sites; the call sites reverted fail; logs non-empty (engine wiring is a new item). |
+| 588 | Layout | The dB scale is gone from the normal sideways column (Medium) | 2026-12-26 | 2026-12-26 | Cycle 28 (1.4.6 validation): LAND_METER_DP 44, scale from 36 dp, labels from a 7 dp bar; the -48..0 scale under the bars at 1080x2400 sideways. |
+| 589 | Layout | In the landscape-clip upright branch the storage chip can overlap the timecode, and the narrow timecode is small (Low) | 2026-12-26 | 2026-12-26 | Cycle 28 (1.4.6 validation): uprightLandscapeTop starts the timecode after the chip; no overlap in the shots. |
+| 590 | Docs | Stale burst-clock comments and two constants with one name (Low) | 2026-12-26 | 2026-12-26 | Cycle 28 (1.4.6 validation): burst-clock comments describe the 1.4.5 rule; LAND_HIST_DROP_DP renamed. |

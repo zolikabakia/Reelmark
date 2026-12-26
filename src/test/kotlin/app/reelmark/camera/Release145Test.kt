@@ -109,8 +109,8 @@ class Release145Test {
         assertEquals("the histogram left out", 0f, rows[5] - rows[4], 0.01f)
         val mh = rows[7] - rows[6]
         val ma = ControlRules.meterAcross(mh, d)
-        if (ma[2] > 0f) assertTrue("labels only where a bar holds them", ma[1] >= 9 * d)
-        val used = ma[0] * 2 + ma[1] * 2 + 3 * d + (if (ma[3] > 0f) 17 * d else 0f)
+        if (ma[2] > 0f) assertTrue("labels only where a bar holds them (7 dp since 1.4.6, #588)", ma[1] >= 7 * d)
+        val used = ma[0] * 2 + ma[1] * 2 + 3 * d + (if (ma[3] > 0f) ControlRules.METER_SCALE_DP * d else 0f)
         assertTrue("nothing runs past the strip", used <= mh + 0.5f)
         // a low strip: no labels, no scale
         val low = ControlRules.meterAcross(20 * d, d)

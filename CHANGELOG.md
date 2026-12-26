@@ -9,6 +9,26 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.4.6 (2026-12-26)
+
+Fixes from the check of 1.4.5:
+
+- **A held burst the camera refuses always ends** (`#584`), even when the camera was still focusing or
+  metering. A stop asked before the burst has started now cancels it, and a picture that still
+  arrives stops it again.
+- **After a refused burst the shutter waits for the camera's last capture** (`#585`). That capture is
+  not saved as a stray photo, and its completion can no longer end your next press.
+- **With the controls turned by Reelmark**, menus open over the readout column every way round
+  (`#586`): both turn directions, a vertical clip, and left-handed.
+- **The sideways sound meter shows its dB scale again** on a phone, with the channel labels (`#588`).
+- **Upright with a landscape clip on a short screen**, the timecode starts after the storage chip
+  (`#589`).
+- **Tests and tidying** (`#587`, `#590`):
+  - The tests now check that the burst refusal, the solid menu backing and the top bar are really
+    wired in.
+  - The test and build logs are saved.
+  - Stale comments are updated, and a constant is renamed.
+
 ## 1.4.5 (2026-12-26)
 
 Fixes from the check of 1.4.4:

@@ -38,6 +38,8 @@ and `ControlRules` and are unit-tested (`Release140Test`).
    readouts don't show through, and it stops 6 dp above the rotate and hide buttons at the column's
    foot (1.4.5). With the controls turned by Reelmark, the bands and the column room are worked out
    against the picture where it really is (the screen's own box, seen in the person's frame; 1.4.5).
+   Where the picture reaches under the column itself (turned some ways round, or left-handed), the room
+   runs to the column's own edge, so a popover covers only what the column already covers (1.4.6).
    Only where even the column is too narrow (under 110 dp) does a popover lie over the picture. (`LayoutRules.popover`, `popoverSize`, `clearOf`,
    `popoverColumn`, `freeBands`, `popoverInBand`, `popoverOverColumn`)
 5. **Only the controls turn.** With the system's auto-rotate off (or the screen kept still), Reelmark
@@ -83,7 +85,8 @@ and `ControlRules` and are unit-tested (`Release140Test`).
   card (a short chip at the top bar's left instead), so the picture keeps its height (`ControlRules.uprightRows`).
 - **A short sideways column** (1.4.5): a histogram that would be under 18 dp is left out, and the sound
   meter keeps its bars, dropping the channel labels and the dB scale where they don't fit
-  (`ControlRules.landscapeInfoRows`, `meterAcross`).
+  (`ControlRules.landscapeInfoRows`, `meterAcross`). On a phone the meters' row is 44 dp (1.4.6), so the
+  strip keeps both its labels and the -48..0 scale (from 36 dp, in a 14 dp band).
 - **Upright:** the storage chip, the clock and battery, the timecode and the round buttons in the top
   bar, with the readouts under it. Then the picture, then the tools, the histogram, the record button
   and the meters, and the modes at the foot.

@@ -11,10 +11,10 @@ themselves; a separate review or the person checks the proof and moves it.
 
 | | Count |
 |---|---|
-| Open | 9 |
+| Open | 6 |
 | Fixed in part | 2 |
 | Fixed, not yet verified by a separate check | 66 |
-| Total here | 77 |
+| Total here | 74 |
 
 Review cycle 1 (2026-12-22, four medium-depth reviews of Reelmark's own code, its engine changes, tools and build; see [REVIEW.md](REVIEW.md)) added #27-#74: 4 High, 19 Medium, 25 Low.
 
@@ -269,6 +269,10 @@ Review cycle 26 (1.4.4 validation) (2026-12-26) verified 13 fixes (moved to FIXE
 
 Review cycle 27 (1.4.5 validation) (2026-12-26) verified 12 fixes (moved to FIXED.md), found 0 fixed only in part, and added #584-#590: 0 High, 2 Medium, 5 Low.
 
+1.4.6 (2026-12-26, the validation of 1.4.5): the whole list: #584 (the engine's stop is sticky; a picture after a refusal stops the burst again), #585 (the shutter waits for the refused burst's last capture, whose completion is its own), #586 (the turned popover tour both ways round, vertical clip and left-handed: two poses fell back over the picture and now stay over the column), #587 (the call sites guarded and reverted; the unit and assemble logs captured), #588 (the phone's meter strip keeps its dB scale), #589 (the landscape-clip timecode after the chip) and #590 (comments and a rename). #25, #502 and #542 need the test phone. Unit tests: Release146Test (13 reverts fail, the call sites included, build/r49_revert.txt); logs: build/r49_unit.txt, build/r49_asm.txt; emulator: build/r49_turned.txt, build/r49_bands.txt; screenshots of every pose at 1080x2400, the turned tours, and 540x1200 / 1200x540. Counted by each row's latest status (a 'fixed in part, see #N' note whose #N have all left this list is history): 2 open (#25, #502), 2 fixed in part (#151, #157), 73 fixed but not verified. Version 1.4.6 (code 40). **Test phone:** a burst refused during a slow focus (#584); #542 by eye in Media, #502.
+
+Review cycle 28 (1.4.6 validation) (2026-12-26) verified 7 fixes (moved to FIXED.md), found 0 fixed only in part, and added #591-#594: 0 High, 2 Medium, 2 Low.
+
 ## Work list
 
 | # | Area | Finding | Status |
@@ -343,13 +347,10 @@ Review cycle 27 (1.4.5 validation) (2026-12-26) verified 12 fixes (moved to FIXE
 | 487 | Layout | In the column layout a toast lies over an open panel's top chips (Low). Found 2026-12-24, review cycle 20 (1.2.1 validation). | Fixed 2026-12-24 (1.2.2): in the column layout a message lies over the timecode while a panel is open (one line, cut short), above the panel, and under the timecode otherwise. To verify: Release122Test aMessageClearsAnOpenPanelInTheColumn (fails with the message under the timecode again, build/r35_revert.py, output in build/r35_revert.txt); emulator 2026-12-24 (build/r35_toast.py at 1080x2400 / 420 dpi turned once): over the timecode, clear of each open panel's chips, the app logging 378x91 px, one line (local sheet shots/r35/toast/). **Fixed in part, see #501** (cycle 20 (1.2.2 validation)). Fixed again 2026-12-25 by #501 (1.3.0; not yet verified). |
 | 502 | Layout | The camera screen can go black with the rotate button locked sideways the other way and the level on (Medium). Found 2026-12-24, review cycle 20 (1.2.2 validation). | Open (2026-12-25, needs the test phone): not reproduced on the emulator in 60 frames with the 1.3.0 build: rotate_to 3 with the level on, the phone in its four poses five times (build/r36_black.py, build/r36_black_before.txt: 0 black of 20) and the whole 1.2.2 Video orientation sheet again (build/r36_orient_check.txt: 0 black of 40), so the logs show no race to fix. The 1.2.2 frames were black over the whole display, the status-bar strip included (0.0), which an app's own window can't do: that points to the emulator's display or capture, and the same emulator session later lost its whole display (the home screen too). Left open until the test phone shows it or shows it doesn't. |
 | 542 | Recording | Check the direction lock's arrow against what the clip holds (Low). Found 2026-12-25, review cycle 22 (1.4.0 validation). | Fixed 2026-12-25 (1.4.1): checked on the emulator; no fix needed. With the system's auto-rotate off, takes were made held upright and each way sideways without the lock, then held upright locked each sideways way, and held sideways locked upright (build/r43_lock.py, output in build/r43_lock.txt; HEVC in MP4). Each locked take's still is the view the phone had, turned so that the arrow's direction is up: mean differences of 4.7, 1.6 and 2.2 (0-255), against 39.2, 38.9 and 67.7 turned the other way. The sizes are the ones the lock asks for (1280x720 locked sideways, 720x1280 locked upright). The app now logs where the arrow points ('lock mark (#542)'). **Test phone only:** the final check by eye, a take locked each way checked in Media. Cycle 23 (1.4.1 validation): not verified: emulator stills agree with the arrow (from the logged recLockUp); the take by eye in Media needs the test phone. |
-| 584 | Photo | A burst refused during precapture or focus still runs forever (Medium). Found 2026-12-26, review cycle 27 (1.4.5 validation). | Open |
-| 585 | Photo | After a refusal the last capture is saved as an ordinary photo and its completion can end the next press (Low). Found 2026-12-26, review cycle 27 (1.4.5 validation). | Open |
-| 586 | Layout | The turned-layout popover tour covers only landscape clips (Low). Found 2026-12-26, review cycle 27 (1.4.5 validation). | Open |
-| 587 | Tests | Some 1.4.5 tests only pin constants, and the unit and assemble logs are empty (Low). Found 2026-12-26, review cycle 27 (1.4.5 validation). | Open |
-| 588 | Layout | The dB scale is gone from the normal sideways column (Medium). Found 2026-12-26, review cycle 27 (1.4.5 validation). | Open |
-| 589 | Layout | In the landscape-clip upright branch the storage chip can overlap the timecode, and the narrow timecode is small (Low). Found 2026-12-26, review cycle 27 (1.4.5 validation). | Open |
-| 590 | Docs | Stale burst-clock comments and two constants with one name (Low). Found 2026-12-26, review cycle 27 (1.4.5 validation). | Open |
+| 591 | Photo | A turned-away burst now freezes the shutter for 3 s or more (Medium). Found 2026-12-26, review cycle 28 (1.4.6 validation). | Open |
+| 592 | Photo | onError and onCameraClosed leave the refusal gate pending (Medium). Found 2026-12-26, review cycle 28 (1.4.6 validation). | Open |
+| 593 | Tests | The #584 engine wiring is unguarded (Low). Found 2026-12-26, review cycle 28 (1.4.6 validation). | Open |
+| 594 | Docs | The meterAcross doc comment is stale (Low). Found 2026-12-26, review cycle 28 (1.4.6 validation). | Open |
 
 ## Reference folder
 
@@ -941,65 +942,40 @@ The 1.3.5 phone test's screenshots (local phone-results/orient-20261225-151823, 
 
 ## Review cycle 27 (1.4.5 validation) findings in full
 
-### - [ ] 584. A burst refused during precapture or focus still runs forever (Medium)
+## Review cycle 28 (1.4.6 validation) findings in full
+
+### - [ ] 591. A turned-away burst now freezes the shutter for 3 s or more (Medium)
 
 - **Status:** Open
-- **Found:** 2026-12-26, review cycle 27 (1.4.5 validation)
+- **Found:** 2026-12-26, review cycle 28 (1.4.6 validation)
 
-`PhotoMode.refuseHoldBurst, CameraController2 continuous_burst_in_progress`: continuous_burst_in_progress is set only in takePictureAfterPrecapture; if the limit expires during precapture or focus, stopContinuousBurst does nothing and the burst then starts with holdBurstOn false, capturing without end.
+`PhotoMode.waitForLastCapture, PhotoRules.burstRefused`: when the camera turned the press away (not taking a photo after 300 ms) or there is no camera, no picture or completion will come, yet the shutter stays CAPTURING until 3 s + 2x exposure; 1.4.5 freed it at once. BurstRefusal / burstRefusal are now unused.
 
-**Fix:** remember the refusal and stop the camera's burst when a picture arrives after it, or make the engine's stop sticky so a stop before the start cancels it (marked Reelmark). **Test:** a pure rule 'a picture after a refusal stops the burst'; emulator with a forced slow precapture: no files after the refusal.
+**Fix:** wait only when the camera is taking a photo (or a burst is in progress), otherwise free the shutter at once; delete burstRefusal. **Test:** a refusal rule with takingPhoto false returning no wait step, plus a wiring check.
 
-### - [ ] 585. After a refusal the last capture is saved as an ordinary photo and its completion can end the next press (Low)
-
-- **Status:** Open
-- **Found:** 2026-12-26, review cycle 27 (1.4.5 validation)
-
-`PhotoMode.refuseHoldBurst / onJpeg / onCompleted`: the engine takes one last capture after the stop; it is saved under nameNow and counted, and its onCompleted sets IDLE and presses.done() again, possibly during a new press.
-
-**Fix:** keep the shutter busy until that completion or a short timeout, or ignore one completion after a refusal. **Test:** a pure plan: refuse then a late completion leaves a new press's state alone.
-
-### - [ ] 586. The turned-layout popover tour covers only landscape clips (Low)
+### - [ ] 592. onError and onCameraClosed leave the refusal gate pending (Medium)
 
 - **Status:** Open
-- **Found:** 2026-12-26, review cycle 27 (1.4.5 validation)
+- **Found:** 2026-12-26, review cycle 28 (1.4.6 validation)
 
-`CineActivity bands / colRoom in the turned pose, build/r48_shots.py`: a vertical clip, left-handed, or the other turn direction may leave under 110 dp on the column side and the popover falls back over the picture; nothing shows whether it does.
+`PhotoMode onError / onCameraClosed, RefusalGate`: if the refused burst's last capture errors or the camera closes inside the window, the state goes IDLE but the gate stays pending: a new press's picture is dropped as late, its completion taken as the refused one's, or the stale timeout ends the new press.
 
-**Fix:** extend the turned tour and fix any overlap it shows. **Test:** the turned tour with a vertical clip, left-handed and both turn directions: no popover over the picture.
+**Fix:** add RefusalGate.cancel() and call it, with removeCallbacks(refusalTimeout), in onError and onCameraClosed. **Test:** after refused then cancel, latePicture and completion return false; a wiring check that both handlers call it.
 
-### - [ ] 587. Some 1.4.5 tests only pin constants, and the unit and assemble logs are empty (Low)
-
-- **Status:** Open
-- **Found:** 2026-12-26, review cycle 27 (1.4.5 validation)
-
-`Release145Test (#575, #576), build/r48_unit.txt, r48_asm.txt`: reverting PhotoMode's stop-before-clear order or the setBackingAlpha call fails no test (burstRefusal ignores its argument; popoverAlpha is a constant pair); the #583 revert reverts topRow, not the branch's wiring; r48_unit.txt and r48_asm.txt are 0 bytes.
-
-**Fix:** pull the refuse sequence into a pure step list and the opaque-over-column decision into a function of (r0, rb, room); revert the call sites; capture the test output into the build log. **Test:** the step order [stop camera burst, clear flag, idle]; alpha 0xFF exactly when moved over the column; non-empty logs.
-
-### - [ ] 588. The dB scale is gone from the normal sideways column (Medium)
+### - [ ] 593. The #584 engine wiring is unguarded (Low)
 
 - **Status:** Open
-- **Found:** 2026-12-26, review cycle 27 (1.4.5 validation)
+- **Found:** 2026-12-26, review cycle 28 (1.4.6 validation)
 
-`ControlRules.meterAcross (scale only from 40 dp), landscapeInfoRows meter row (about 38 dp)`: at 1080x2400 the meter strip is 34-38 dp tall, under the 40 dp threshold, so the -48..0 numbers are hidden on the standard phone (compare docs/images/layout-sideways.png); the test checks 60 dp, not the real row.
+`CameraController2 startRunning call, the flag clear in takePicture, stopContinuousBurst; Release146Test.theCallSitesUseTheTestedRules`: no test fails if the startRunning call or the clear in takePicture is removed.
 
-**Fix:** fit the threshold to the real row (from about 32 dp, thinner bars) or give the row the dp it needs. **Test:** meterAcross of the real landscapeInfoRows meter row at 2400x1080 / 420 dpi keeps the scale; a sideways screenshot with the numbers.
+**Fix:** extend the wiring test to read CameraController2.java for both, and add those reverts to the revert script. **Test:** the two reverts fail.
 
-### - [ ] 589. In the landscape-clip upright branch the storage chip can overlap the timecode, and the narrow timecode is small (Low)
-
-- **Status:** Open
-- **Found:** 2026-12-26, review cycle 27 (1.4.5 validation)
-
-`CineActivity upright branch with frameVertical() false`: with the card dropped at about 411 dp (split screen) the chip spans up to 124 dp while the timecode starts at left+104 dp; at 540 px the symmetric 72 dp margins leave the timecode about 114 px wide, smaller than the vertical branch.
-
-**Fix:** when the chip shows, start the timecode after it (as the vertical branch's tl) instead of symmetric margins. **Test:** chip and timecode rects don't overlap for 300-420 dp; at 540 px the timecode at least as wide as the vertical branch's.
-
-### - [ ] 590. Stale burst-clock comments and two constants with one name (Low)
+### - [ ] 594. The meterAcross doc comment is stale (Low)
 
 - **Status:** Open
-- **Found:** 2026-12-26, review cycle 27 (1.4.5 validation)
+- **Found:** 2026-12-26, review cycle 28 (1.4.6 validation)
 
-`ReelmarkBurstClock.java class doc, CameraController2 near the slot call, ControlRules.LAND_HIST_MIN_DP vs LayoutRules.LAND_HIST_MIN_DP`: the comments still describe the 1.4.4 slot rule; ControlRules.LAND_HIST_MIN_DP = 18 and LayoutRules.LAND_HIST_MIN_DP = 30 share a name.
+`ControlRules.meterAcross`: it still says the scale shows from 40 dp and labels from a 9 dp bar; the code uses 36 dp and 7 dp.
 
-**Fix:** update the comments and rename the new constant (e.g. LAND_HIST_DROP_DP). **Test:** none beyond the existing #580 and #582 tests.
+**Fix:** update the comment. **Test:** none.

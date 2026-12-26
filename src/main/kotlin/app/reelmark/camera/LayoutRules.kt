@@ -195,13 +195,44 @@ object LayoutRules {
 
     /** The room over the left readout column for a popover (1.4.4, #561; 1.4.5, #577): from the safe area's left edge to
      *  6 dp short of the picture's left edge [picLeft], and from the safe top to 6 dp above the rotate and hide buttons at
-     *  the column's foot ([buttonsTop]; 1.4.4 ran to the safe bottom, and a tall popover lay over them). Pure; unit-tested. */
-    fun columnRoom(safe: FloatArray, picLeft: Float, buttonsTop: Float, d: Float): FloatArray =
-            floatArrayOf(safe[0], safe[1], picLeft - 6 * d, minOf(safe[3], buttonsTop - 6 * d))
+     *  the column's foot ([buttonsTop]; 1.4.4 ran to the safe bottom, and a tall popover lay over them). Where the picture
+     *  reaches under the column itself (the controls turned by Reelmark, some ways round: 1.4.6, #586), the room runs to
+     *  the column's own right edge [columnRight]: a popover there covers only what the column already covers. Pure;
+     *  unit-tested. */
+    fun columnRoom(safe: FloatArray, picLeft: Float, buttonsTop: Float, d: Float, columnRight: Float = 0f): FloatArray =
+            floatArrayOf(safe[0], safe[1], maxOf(picLeft - 6 * d, columnRight), minOf(safe[3], buttonsTop - 6 * d))
 
     /** A popover's backing alpha (0-255, 1.4.5, #576): opaque over the readout column, where the readouts' values showed
      *  through the nearly opaque backing; nearly opaque elsewhere (1.4.1, #539). Pure; unit-tested. */
     fun popoverAlpha(overColumn: Boolean): Int = if (overColumn) 0xFF else 0xF2
+
+    /** The popover's backing alpha from where it was placed (1.4.6, #587): opaque when it was moved over the readout
+     *  column, that is [placed] differs from where it would have gone ([beside]) and lies inside the column's [room];
+     *  else nearly opaque ([popoverAlpha]). Pure; unit-tested. */
+    fun popoverBackingAlpha(placed: FloatArray, beside: FloatArray, room: FloatArray?): Int =
+            popoverAlpha(room != null && !placed.contentEquals(beside) && placed[0] >= room[0] - 0.5f && placed[2] <= room[2] + 0.5f &&
+                    placed[1] >= room[1] - 0.5f && placed[3] <= room[3] + 0.5f)
+
+    /** The upright top bar with a landscape clip (1.4.5, #583; 1.4.6, #589): the storage chip (when [chip], the card left
+     *  out on a short screen), the timecode, and the rotate and hide buttons, for [left]..[right] from [top] (rects: left,
+     *  top, right, bottom; the chip empty when not shown). With the chip the timecode starts after it, as in the vertical
+     *  clip's top bar (1.4.5's symmetric margins let a wide chip run under the timecode and left it small); without, it is
+     *  centred between margins as wide as the buttons. Pure; unit-tested. */
+    class TopBar(val chip: FloatArray, val timecode: FloatArray, val rotate: FloatArray, val hide: FloatArray)
+
+    fun uprightLandscapeTop(left: Float, right: Float, top: Float, chip: Boolean, d: Float): TopBar {
+        val tb = ControlRules.topRow(right - left, d)
+        val bs = tb.button
+        val by = top + 10 * d + bs / 2
+        val tcH = UP_TC_DP * d
+        val tcR = right - tb.edge - 2 * tb.gap - 2 * bs
+        val margin = tb.edge + 2 * tb.gap + 2 * bs
+        val chipR = if (chip) floatArrayOf(left + tb.edge, by - 13 * d, left + tb.edge + tb.chip, by + 13 * d) else floatArrayOf(0f, 0f, 0f, 0f)
+        val tc = if (chip) floatArrayOf(chipR[2] + tb.gap, top, tcR, top + tcH) else floatArrayOf(left + margin, top, right - margin, top + tcH)
+        return TopBar(chipR, tc,
+                floatArrayOf(right - tb.edge - tb.gap - 2 * bs, top + 10 * d, right - tb.edge - tb.gap - bs, top + 10 * d + bs),
+                floatArrayOf(right - tb.edge - bs, top + 10 * d, right - tb.edge, top + 10 * d + bs))
+    }
 
     /** A box (left, top, right, bottom) on the [scrW] x [scrH] screen as the person's frame turned [turn] degrees sees it
      *  (1.4.5, #578: the turned layouts' picture, for the popovers' bands and room; 1.4.4 did this for the zoom pill).
@@ -211,6 +242,11 @@ object LayoutRules {
         val b = ControlRules.toPerson(box[2], box[3], turn, scrW, scrH)
         return floatArrayOf(minOf(a[0], b[0]), minOf(a[1], b[1]), maxOf(a[0], b[0]), maxOf(a[1], b[1]))
     }
+
+    /** [box] in the layout's unmirrored frame (1.4.6, #586): left-handed the layout is mirrored about [mirrorW] as it is
+     *  placed, so a box read off the screen is mirrored back; [mirrorW] 0: as it is. Pure; unit-tested. */
+    fun unmirror(box: FloatArray, mirrorW: Float): FloatArray =
+            if (mirrorW <= 0f) box else floatArrayOf(mirrorW - box[2], box[1], mirrorW - box[0], box[3])
 
     /** The clock pill's words' size (px, 1.4.4, #569; 1.4.5, #581): 12 dp at the screen's [density], whatever the system's
      *  [fontScale] (at 2.0 the sp-sized pill grew wider than a narrow picture); it is fitted to its room after. Pure;

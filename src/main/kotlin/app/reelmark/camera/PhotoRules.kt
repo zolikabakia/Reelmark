@@ -125,6 +125,66 @@ object PhotoRules {
      *  shutter isn't taken for a refusal. Pure; unit-tested. */
     fun burstStartLimitMs(exposureMs: Long): Long = 3000L + 2 * exposureMs.coerceAtLeast(0)
 
+    /** A refused held burst's steps, in this order (1.4.6, #587): the camera's burst stopped first (endHold stops it only
+     *  while the burst's flag is on, #575), then the flag cleared, then the shutter kept busy until the camera's last
+     *  capture has completed (#585), then the hold ended. */
+    enum class RefuseStep { STOP_CAMERA_BURST, CLEAR_BURST_FLAG, WAIT_FOR_LAST_CAPTURE, END_HOLD }
+
+    val REFUSE_STEPS = listOf(RefuseStep.STOP_CAMERA_BURST, RefuseStep.CLEAR_BURST_FLAG, RefuseStep.WAIT_FOR_LAST_CAPTURE, RefuseStep.END_HOLD)
+
+    /** What each step does (PhotoMode's, or a test's recorder). */
+    interface RefuseOps {
+        fun stopCameraBurst()
+        fun clearBurstFlag()
+        fun waitForLastCapture()
+        fun endHold()
+    }
+
+    /** Runs a refusal's steps in [REFUSE_STEPS]' order (1.4.6, #587: PhotoMode's sequence, which the tests can now see).
+     *  Unit-tested. */
+    fun runRefusal(ops: RefuseOps) {
+        for (s in REFUSE_STEPS) when (s) {
+            RefuseStep.STOP_CAMERA_BURST -> ops.stopCameraBurst()
+            RefuseStep.CLEAR_BURST_FLAG -> ops.clearBurstFlag()
+            RefuseStep.WAIT_FOR_LAST_CAPTURE -> ops.waitForLastCapture()
+            RefuseStep.END_HOLD -> ops.endHold()
+        }
+    }
+
+    /** After a refusal (1.4.6, #584, #585): the camera still takes one last capture after the stop, and a burst that started
+     *  late (after a precapture or focus) may bring pictures. Until that capture's completion, or [limitMs], the shutter
+     *  stays busy, a picture that comes is the refused burst's (dropped, and the camera's burst stopped again), and the
+     *  completion is the refused burst's (it frees the shutter; 1.4.5 saved the picture as an ordinary photo, and the
+     *  completion could end a new press). Unit-tested. */
+    class RefusalGate {
+        @Volatile private var pending = false
+        @Volatile private var untilMs = 0L
+
+        fun refused(nowMs: Long, limitMs: Long) {
+            pending = true
+            untilMs = nowMs + limitMs
+        }
+
+        fun busy(nowMs: Long): Boolean = pending && nowMs < untilMs
+
+        /** A picture now: whether it is the refused burst's. */
+        fun latePicture(nowMs: Long): Boolean = busy(nowMs)
+
+        /** A completion now: whether it is the refused burst's (it ends the wait). */
+        fun completion(nowMs: Long): Boolean {
+            val mine = busy(nowMs)
+            if (mine) pending = false
+            return mine
+        }
+
+        /** The wait is over without a completion: whether it was still pending (the shutter is freed then). */
+        fun timedOut(nowMs: Long): Boolean {
+            val was = pending && nowMs >= untilMs
+            if (was) pending = false
+            return was
+        }
+    }
+
     /** What a refused held burst does (1.4.5, #575). */
     data class BurstRefusal(val stopCameraBurst: Boolean, val shutterIdle: Boolean)
 

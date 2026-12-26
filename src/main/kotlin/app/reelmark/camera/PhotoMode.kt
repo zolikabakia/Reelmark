@@ -271,6 +271,13 @@ internal class PhotoMode(private val a: CineActivity) {
 
     /** One JPEG from the camera. */
     fun onJpeg(data: ByteArray) {
+        // the refused burst's picture (1.4.6, #584, #585): not saved as an ordinary photo, and the camera's burst stopped
+        // again (it may have started after the refusal, once a precapture or focus was done)
+        if (refusal.latePicture(SystemClock.uptimeMillis())) {
+            a.preview.cameraController?.stopContinuousBurst()
+            Log.i(TAG, "burst held: a picture after the refusal not kept; the camera's burst stopped again (#584)")
+            return
+        }
         gotPicture()
         val sh = shapeNow()
         var burstName: String? = null
@@ -371,6 +378,15 @@ internal class PhotoMode(private val a: CineActivity) {
 
     /** Every callback of one press has come (the engine's onPictureCompleted). */
     fun onCompleted() = a.ui.post {
+        // the refused burst's completion frees the shutter, and touches nothing else (1.4.6, #585: it could end a new press)
+        if (refusal.completion(SystemClock.uptimeMillis())) {
+            a.ui.removeCallbacks(refusalTimeout)
+            if (state == State.CAPTURING) state = State.IDLE
+            presses.done()
+            Log.i(TAG, "burst held: the refused burst's last capture is in; the shutter is free again (#585)")
+            a.refreshShutter()
+            return@post
+        }
         intervalCapturing = false
         if (state == State.INTERVAL) {
             intervalTaken++
@@ -562,16 +578,45 @@ internal class PhotoMode(private val a: CineActivity) {
 
     /** The continuous burst didn't start: the burst ends and the shutter is free again. */
     private fun refuseHoldBurst(why: String) {
-        // the camera's burst stopped before the flag is cleared (1.4.5, #575: endHold stops it only while the flag is on)
-        val plan = PhotoRules.burstRefusal(a.preview.isTakingPhoto)
-        if (plan.stopCameraBurst) a.preview.cameraController?.stopContinuousBurst()
-        holdBurstOn = false
-        a.ui.removeCallbacks(burstStartCheck)
-        if (plan.shutterIdle && state == State.CAPTURING) state = State.IDLE
-        presses.done()
-        endHold("the continuous burst was refused: $why (#571)")
-        a.showToast("The burst couldn't start")
-        a.refreshShutter()
+        // in PhotoRules' order (1.4.6, #587): the camera's burst stopped before the flag is cleared (#575), then the shutter
+        // kept busy until the camera's last capture is in (#585), then the hold ended
+        PhotoRules.runRefusal(object : PhotoRules.RefuseOps {
+            override fun stopCameraBurst() {
+                a.preview.cameraController?.stopContinuousBurst()
+            }
+
+            override fun clearBurstFlag() {
+                holdBurstOn = false
+                a.ui.removeCallbacks(burstStartCheck)
+            }
+
+            override fun waitForLastCapture() {
+                val limit = PhotoRules.burstStartLimitMs(exposureMs())
+                refusal.refused(SystemClock.uptimeMillis(), limit)
+                state = State.CAPTURING   // busy: no new press until the camera's last capture is in
+                a.ui.removeCallbacks(refusalTimeout)
+                a.ui.postDelayed(refusalTimeout, limit)
+            }
+
+            override fun endHold() {
+                endHold("the continuous burst was refused: $why (#571)")
+                a.showToast("The burst couldn't start")
+                a.refreshShutter()
+            }
+        })
+    }
+
+    /** The refused burst's last capture and its completion (1.4.6, #584, #585). */
+    private val refusal = PhotoRules.RefusalGate()
+
+    /** No completion came for the refused burst in time: the shutter is free again. */
+    private val refusalTimeout = Runnable {
+        if (refusal.timedOut(SystemClock.uptimeMillis())) {
+            Log.i(TAG, "burst held: no completion after the refusal; the shutter is free again (#585)")
+            if (state == State.CAPTURING) state = State.IDLE
+            presses.done()
+            a.refreshShutter()
+        }
     }
 
     /** The shutter takes a press again (1.3.1, #495): when, after the press. */

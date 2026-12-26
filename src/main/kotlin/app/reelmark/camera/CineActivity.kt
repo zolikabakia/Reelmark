@@ -754,6 +754,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         intent.getStringExtra("layout_clip_shape")?.let { Prefs.put(Prefs.CLIP_SHAPE, ClipShape.Mode.of(it).key) }
         // any launch (1.3.1, #494): the video frame (16:9, 2.39, 1.85, 4:3, 1:1, custom), its custom ratio, the custom photo shape
         for (k in listOf(Prefs.VIDEO_FRAME, Prefs.VIDEO_FRAME_CUSTOM, Prefs.PHOTO_CUSTOM_RATIO)) intent.getStringExtra(k)?.let { Prefs.put(k, it) }
+        // debug (1.4.6, #586): left-handed on or off, for the turned popover tour
+        if (BuildConfig.DEBUG && intent.hasExtra("left_handed")) Prefs.put(Prefs.LEFT_HANDED, intent.getBooleanExtra("left_handed", false))
         // the photo shape for any test, not only a photo test (1.4.3, #558: phone-test's baseline resets it)
         intent.getStringExtra("photo_aspect")?.let { Prefs.put(Prefs.PHOTO_ASPECT, PhotoRules.Aspect.of(it).key) }
         // any launch (1.3.2, #505): what the volume keys do (off, system, shutter, zoom, exposure, iso, focus)
@@ -4543,10 +4545,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 // Placed here, after the vertical clip's own layout has returned: placed before it
                 // too, the timecode and battery moved and moved back in every pass, and each move
                 // was an accessibility change (#275)
-                // (1.4.5, #583: the narrow rule here too; at full width the margin is 104 dp as before)
+                // (1.4.5, #583: the narrow rule here too; 1.4.6, #589: the timecode after the storage chip when it shows; the
+                // bar's rects from LayoutRules.uprightLandscapeTop)
                 val tb = ControlRules.topRow(right - left, d)
-                val tcm = tb.edge + 2 * tb.gap + 2 * tb.button
-                place(timecode, left + tcm, top, right - tcm, top + tcH, m)
+                val card = LayoutRules.uprightLandscapeRows(top, contentBottom, left, right, frameRatio(), panel.isOpen, d).getOrElse(5) { 1f } > 0f
+                val bar = LayoutRules.uprightLandscapeTop(left, right, top, !card, d)
+                place(timecode, bar.timecode[0], bar.timecode[1], bar.timecode[2], bar.timecode[3], m)
                 // the clock and battery pill under the timecode, centred, clear of its digits (1.4.0, #527)
                 placePill((left + right) / 2, top + tcH + 2 * d, right - left - 32 * d, m)
                 // the preview layout (#300, #387): full screen fills the whole area behind the controls
@@ -4576,8 +4580,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 // 0.5.1: rotate and hide at the right of the timecode row, pause beside record
                 val bs = 40 * d
                 val tbs = tb.button
-                place(rotateBtn, right - tb.edge - tb.gap - 2 * tbs, top + 10 * d, right - tb.edge - tb.gap - tbs, top + 10 * d + tbs, m)
-                place(hideBtn, right - tb.edge - tbs, top + 10 * d, right - tb.edge, top + 10 * d + tbs, m)
+                place(rotateBtn, bar.rotate[0], bar.rotate[1], bar.rotate[2], bar.rotate[3], m)
+                place(hideBtn, bar.hide[0], bar.hide[1], bar.hide[2], bar.hide[3], m)
                 val pcx = (left + right) / 2 - rb / 2 - 16 * d - bs / 2
                 place(pauseBtn, pcx - bs / 2, y + (statusH - bs) / 2, pcx + bs / 2, y + (statusH + bs) / 2, m)
                 y += statusH
@@ -4599,12 +4603,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 val sw = minOf(220 * d, (right - left) * 0.6f)
                 val sy = rows[3] + 6 * d
                 // a screen too short for the card (1.4.5, #583): a short chip at the top bar's left instead
-                val card = rows.getOrElse(5) { 1f } > 0f
                 storage.setChip(!card)
                 storage.setNarrow(!card && tb.narrow)
                 // the open panel covers the card's place: the card steps aside, not drawn through it (#432)
                 if (!card)
-                    place(storage, left + tb.edge, top + 10 * d + tbs / 2 - 13 * d, left + tb.edge + tb.chip, top + 10 * d + tbs / 2 + 13 * d, m)
+                    place(storage, bar.chip[0], bar.chip[1], bar.chip[2], bar.chip[3], m)
                 else if (panel.isOpen || sy + storH > contentBottom - 4 * d)
                     place(storage, 0f, 0f, 0f, 0f, m)
                 else
@@ -4675,7 +4678,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 // the free bands beside the picture, for the popovers (1.4.3, #553); unturned only (turned, the picture is
                 // the screen's own box)
                 // turned (1.4.5, #578), the picture is the screen's own box, seen in the person's frame
-                val picNow = if (turnNow == 0) land.pic else LayoutRules.personBox(unturnedPicture(sw.toFloat(), sh.toFloat(), d), turnNow, scrW, scrH)
+                // (1.4.6, #586: left-handed, the layout is worked out unmirrored and flipped as it is placed: the screen's
+                // picture box is mirrored back first)
+                val picNow = if (turnNow == 0) land.pic
+                else LayoutRules.unmirror(LayoutRules.personBox(unturnedPicture(sw.toFloat(), sh.toFloat(), d), turnNow, scrW, scrH), mirrorW)
                 bandPic = if (!fill) picNow else null
                 // (the strips' layout: between the strip above the picture and the one below it, not over them)
                 bands = if (!fill) LayoutRules.freeBands(picNow, safe,
@@ -4684,7 +4690,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 // the room over the left readout column, for a column popover no band holds (1.4.4, #561)
                 // (1.4.5, #577: ending 6 dp above the rotate and hide buttons at the column's foot; #578: turned layouts too)
                 colRoom = if (!fill && land.side) LayoutRules.columnRoom(safe, picNow[0],
-                        ControlRules.landscapeInfoRows(land.info[1] + 12 * d, land.info[3] - 12 * d, d)[10], d) else null
+                        ControlRules.landscapeInfoRows(land.info[1] + 12 * d, land.info[3] - 12 * d, d)[10], d,
+                        land.info[2] - ControlRules.LAND_INSET_DP * d) else null   // (#586: to the column's edge at least)
                 if (land.side) layoutLandSide(land, backC, d, m, toolR, safe) else layoutLandStrips(land, backC, d, m, toolR, safe)
             }
             // only the controls turn (1.4.0, #537): with them turned, the picture keeps the box the screen's own layout
@@ -4757,7 +4764,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             val r0 = if (bp != null && room != null && LayoutRules.overlaps(rb, bp))
                 LayoutRules.popoverOverColumn(rb, opener ?: fallback, room, 110 * d) ?: rb else rb
             // opaque over the readouts, whose values showed through (1.4.5, #576)
-            panel.setBackingAlpha(LayoutRules.popoverAlpha(r0 !== rb))
+            panel.setBackingAlpha(LayoutRules.popoverBackingAlpha(r0, rb, room))   // (1.4.6, #587: from where it went)
             // clear of the clock and battery pill (1.4.1, #539); where it can't be, the pill steps aside meanwhile
             val r = LayoutRules.clearOf(r0, pillRect, safe, 6 * d) ?: r0.also { place(battery, 0f, 0f, 0f, 0f, m) }
             if (BuildConfig.DEBUG && !m && r.contentEquals(lastPopover).not()) {
@@ -4772,7 +4779,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                                 LayoutRules.overlaps(r0, bp) -> ", over the picture: no band holds it (#553)"
                                 else -> ", beside the picture (#553)"
                             }
-                        })
+                        } + (bandPic?.let { p -> String.format(Locale.US, " [picture %.0f,%.0f-%.0f,%.0f, column room %s, turn %d, mirror %.0f]",
+                                p[0], p[1], p[2], p[3], colRoom?.joinToString(",") { "%.0f".format(Locale.US, it) } ?: "none", turnNow, mirrorW) } ?: ""))
             }
             place(panel.view(), r[0], r[1], r[2], r[3], m)
         }

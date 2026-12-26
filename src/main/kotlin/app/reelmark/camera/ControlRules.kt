@@ -562,12 +562,13 @@ object ControlRules {
     fun landscapeInfoRows(top: Float, bottom: Float, d: Float): FloatArray {
         // on a short column (split screen) every row shrinks alike, so none runs off the bottom
         // (1.2.1, #484)
-        val full = floatArrayOf(28f, 152f, LAND_HIST_DP, 38f, 26f, 36f).map { it * d }
+        // (1.4.6, #588: the meters' row 44 dp, from 38, so the strip keeps its dB scale and its labels on a phone)
+        val full = floatArrayOf(28f, 152f, LAND_HIST_DP, LAND_METER_DP, 26f, 36f).map { it * d }
         val n = full.size
         var k = minOf(1f, maxOf(0f, bottom - top - (n - 1) * 2 * d) / full.sum())
         // 1.4.5 (#582): a histogram that would come out under 18 dp is left out and its room goes to the other rows (at
         // 1200x540 it was ~10 px high and the meter strip under it too low for its labels)
-        val dropHist = full[2] * k < LAND_HIST_MIN_DP * d
+        val dropHist = full[2] * k < LAND_HIST_DROP_DP * d
         if (dropHist) k = minOf(1f, maxOf(0f, bottom - top - (n - 1) * 2 * d) / (full.sum() - full[2]))
         val heights = full.mapIndexed { i, v -> if (i == 2 && dropHist) 0f else v * k }.toMutableList()
         // 1.4.0 (#531): the gaps take up to 6 dp each, then the histogram grows with the height left, up to
@@ -588,20 +589,29 @@ object ControlRules {
         return out
     }
 
-    /** The smallest histogram worth showing in the sideways column (1.4.5, #582). */
-    const val LAND_HIST_MIN_DP = 18f
+    /** Below this the sideways column's histogram is left out (1.4.5, #582; renamed in 1.4.6, #590: it shared its name
+     *  with LayoutRules.LAND_HIST_MIN_DP, the histogram's least height when shown). */
+    const val LAND_HIST_DROP_DP = 18f
+
+    /** The sideways column's meters row (1.4.6, #588). */
+    const val LAND_METER_DP = 44f
 
     /** The level meter's strip across a box [h] px tall (1.4.5, #582): its padding, each bar's height, and whether the
      *  channel labels and the dB scale fit (1 / 0). The scale shows from 40 dp, the labels where a bar is at least 9 dp;
      *  below that they are left out rather than drawn over each other. Returns pad, bar, labels, scale. Pure; unit-tested. */
     fun meterAcross(h: Float, d: Float): FloatArray {
-        val pad = minOf(6 * d, h * 0.12f)
-        val scale = h >= 40 * d
-        val scaleH = if (scale) 13 * d + 4 * d else 0f
+        // (1.4.6, #588: the scale from 36 dp in a 14 dp band, the labels where a bar is 7 dp; at 40 dp the phone's 38 dp
+        // strip had lost its scale)
+        val pad = minOf(5 * d, h * 0.12f)
+        val scale = h >= 36 * d
+        val scaleH = if (scale) METER_SCALE_DP * d else 0f
         val bar = maxOf(1f, (h - pad * 2 - scaleH - 3 * d) / 2f)
-        val labels = bar >= 9 * d
+        val labels = bar >= 7 * d
         return floatArrayOf(pad, bar, if (labels) 1f else 0f, if (scale) 1f else 0f)
     }
+
+    /** The meter strip's dB scale band (1.4.6, #588). */
+    const val METER_SCALE_DP = 14f
 
     /** The box (left, top, right, bottom) of the [k]th shown cell of [count] in a grid of [cols]
      *  columns filling [w] x [h], row by row (1.2.0, #479: the readouts as a grid in the left column).

@@ -128,9 +128,16 @@ object PhotoRules {
     /** A refused held burst's steps, in this order (1.4.6, #587): the camera's burst stopped first (endHold stops it only
      *  while the burst's flag is on, #575), then the flag cleared, then the shutter kept busy until the camera's last
      *  capture has completed (#585), then the hold ended. */
-    enum class RefuseStep { STOP_CAMERA_BURST, CLEAR_BURST_FLAG, WAIT_FOR_LAST_CAPTURE, END_HOLD }
+    enum class RefuseStep { STOP_CAMERA_BURST, CLEAR_BURST_FLAG, WAIT_FOR_LAST_CAPTURE, FREE_SHUTTER, END_HOLD }
 
     val REFUSE_STEPS = listOf(RefuseStep.STOP_CAMERA_BURST, RefuseStep.CLEAR_BURST_FLAG, RefuseStep.WAIT_FOR_LAST_CAPTURE, RefuseStep.END_HOLD)
+
+    /** A refusal's steps for a camera that is [cameraBusy] (taking a picture, or its burst running) or not (1.4.7, #591):
+     *  only a busy camera has a last capture to wait for; a press the camera turned away, or no camera, brings no picture
+     *  and no completion, so the shutter is freed at once (1.4.6 kept it busy for 3 s and more). Pure; unit-tested. */
+    fun refuseSteps(cameraBusy: Boolean): List<RefuseStep> =
+            if (cameraBusy) REFUSE_STEPS
+            else listOf(RefuseStep.STOP_CAMERA_BURST, RefuseStep.CLEAR_BURST_FLAG, RefuseStep.FREE_SHUTTER, RefuseStep.END_HOLD)
 
     /** What each step does (PhotoMode's, or a test's recorder). */
     interface RefuseOps {
@@ -138,15 +145,19 @@ object PhotoRules {
         fun clearBurstFlag()
         fun waitForLastCapture()
         fun endHold()
+
+        /** The shutter free again at once (1.4.7, #591). */
+        fun freeShutter() {}
     }
 
     /** Runs a refusal's steps in [REFUSE_STEPS]' order (1.4.6, #587: PhotoMode's sequence, which the tests can now see).
      *  Unit-tested. */
-    fun runRefusal(ops: RefuseOps) {
-        for (s in REFUSE_STEPS) when (s) {
+    fun runRefusal(ops: RefuseOps, cameraBusy: Boolean = true) {
+        for (s in refuseSteps(cameraBusy)) when (s) {
             RefuseStep.STOP_CAMERA_BURST -> ops.stopCameraBurst()
             RefuseStep.CLEAR_BURST_FLAG -> ops.clearBurstFlag()
             RefuseStep.WAIT_FOR_LAST_CAPTURE -> ops.waitForLastCapture()
+            RefuseStep.FREE_SHUTTER -> ops.freeShutter()
             RefuseStep.END_HOLD -> ops.endHold()
         }
     }
@@ -177,6 +188,12 @@ object PhotoRules {
             return mine
         }
 
+        /** The wait is given up (1.4.7, #592: an error or the camera closing inside it left it pending, so a new press's
+         *  picture could be dropped, its completion taken for the refused one's, or the stale timeout end it). */
+        fun cancel() {
+            pending = false
+        }
+
         /** The wait is over without a completion: whether it was still pending (the shutter is freed then). */
         fun timedOut(nowMs: Long): Boolean {
             val was = pending && nowMs >= untilMs
@@ -184,15 +201,6 @@ object PhotoRules {
             return was
         }
     }
-
-    /** What a refused held burst does (1.4.5, #575). */
-    data class BurstRefusal(val stopCameraBurst: Boolean, val shutterIdle: Boolean)
-
-    /** The refusal's plan: the camera's continuous burst is stopped first, whether or not it is still taking a picture
-     *  ([takingPhoto]: 1.4.4 cleared the burst's flag first, so a burst still capturing was never stopped and went on
-     *  without end), then the shutter is idle again. Pure; unit-tested. */
-    @Suppress("UNUSED_PARAMETER")
-    fun burstRefusal(takingPhoto: Boolean): BurstRefusal = BurstRefusal(stopCameraBurst = true, shutterIdle = true)
 
     /** The most pictures of a held burst waiting to be saved (1.4.3, #557): the camera's next capture waits above it,
      *  so a slow save (a crop or HEIC) lowers the rate instead of filling the memory. */

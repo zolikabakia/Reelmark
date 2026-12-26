@@ -9,6 +9,17 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.4.7 (2026-12-26)
+
+Fixes from the check of 1.4.6:
+
+- **A burst the camera turns away frees the shutter at once again** (`#591`). Only when the camera is
+  still taking a picture does the shutter wait for its last capture.
+- **An error or the camera closing ends that wait** (`#592`), so it can't drop your next picture or
+  end your next press.
+- **Tests** (`#593`, `#594`): the engine's side of the burst stop is now checked too, and a stale comment
+  is updated.
+
 ## 1.4.6 (2026-12-26)
 
 Fixes from the check of 1.4.5:

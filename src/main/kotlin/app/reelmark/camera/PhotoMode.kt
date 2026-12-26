@@ -598,12 +598,23 @@ internal class PhotoMode(private val a: CineActivity) {
                 a.ui.postDelayed(refusalTimeout, limit)
             }
 
+            override fun freeShutter() {
+                if (state == State.CAPTURING) state = State.IDLE
+                presses.done()
+            }
+
             override fun endHold() {
                 endHold("the continuous burst was refused: $why (#571)")
                 a.showToast("The burst couldn't start")
                 a.refreshShutter()
             }
-        })
+        }, cameraBusy())   // (1.4.7, #591: a last capture to wait for only when the camera is busy)
+    }
+
+    /** Whether the camera is taking a picture or running its burst (1.4.7, #591). */
+    private fun cameraBusy(): Boolean {
+        val cc = a.preview.cameraController ?: return false
+        return a.preview.isTakingPhoto || cc.isContinuousBurstInProgress || cc.isCapturingBurst
     }
 
     /** The refused burst's last capture and its completion (1.4.6, #584, #585). */
@@ -631,6 +642,9 @@ internal class PhotoMode(private val a: CineActivity) {
      *  completion or error comes for it, so the press ends here; pictures already in hand are still
      *  saved. Without it the shutter stayed dead until the app was killed. */
     fun onCameraClosed() = a.ui.post {
+        // a refusal's wait ends with the camera (1.4.7, #592)
+        refusal.cancel()
+        a.ui.removeCallbacks(refusalTimeout)
         endHold("the camera closed")
         presses.done()   // no picture of the press comes now (1.3.4, #520)
         val before = state
@@ -662,6 +676,9 @@ internal class PhotoMode(private val a: CineActivity) {
     }
 
     fun onError() = a.ui.post {
+        // a refusal's wait ends with the error (1.4.7, #592)
+        refusal.cancel()
+        a.ui.removeCallbacks(refusalTimeout)
         Log.w(TAG, "photo: the camera didn't take the picture")
         a.showToast("The picture wasn't taken")
         if (state == State.CAPTURING || state == State.INTERVAL) state = State.IDLE

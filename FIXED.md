@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(74).md](ISSUES(74).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(71).md](ISSUES(71).md); the rules for
 both lists are there.
 
 
@@ -527,3 +527,7 @@ both lists are there.
 | 588 | Layout | The dB scale is gone from the normal sideways column (Medium) | 2026-12-26 | 2026-12-26 | Cycle 28 (1.4.6 validation): LAND_METER_DP 44, scale from 36 dp, labels from a 7 dp bar; the -48..0 scale under the bars at 1080x2400 sideways. |
 | 589 | Layout | In the landscape-clip upright branch the storage chip can overlap the timecode, and the narrow timecode is small (Low) | 2026-12-26 | 2026-12-26 | Cycle 28 (1.4.6 validation): uprightLandscapeTop starts the timecode after the chip; no overlap in the shots. |
 | 590 | Docs | Stale burst-clock comments and two constants with one name (Low) | 2026-12-26 | 2026-12-26 | Cycle 28 (1.4.6 validation): burst-clock comments describe the 1.4.5 rule; LAND_HIST_DROP_DP renamed. |
+| 591 | Photo | A turned-away burst now freezes the shutter for 3 s or more (Medium) | 2026-12-26 | 2026-12-26 | Cycle 29 (1.4.7 validation): refuseSteps(cameraBusy): turned-away or no camera frees the shutter at once with no gate or timeout; a busy camera still stops its burst and waits; burstRefusal deleted; the phone check is left. |
+| 592 | Photo | onError and onCameraClosed leave the refusal gate pending (Medium) | 2026-12-26 | 2026-12-26 | Cycle 29 (1.4.7 validation): RefusalGate.cancel() with removeCallbacks(refusalTimeout) first in onError and onCameraClosed; a new press afterwards is handled normally. |
+| 593 | Tests | The #584 engine wiring is unguarded (Low) | 2026-12-26 | 2026-12-26 | Cycle 29 (1.4.7 validation): the wiring test reads CameraController2 for the startRunning assignment, the clear in takePicture and the set in stopContinuousBurst; both reverts fail. |
+| 594 | Docs | The meterAcross doc comment is stale (Low) | 2026-12-26 | 2026-12-26 | Cycle 29 (1.4.7 validation): the meterAcross comment gives 36 dp and a 7 dp bar. |

@@ -597,8 +597,9 @@ object ControlRules {
     const val LAND_METER_DP = 44f
 
     /** The level meter's strip across a box [h] px tall (1.4.5, #582): its padding, each bar's height, and whether the
-     *  channel labels and the dB scale fit (1 / 0). The scale shows from 40 dp, the labels where a bar is at least 9 dp;
-     *  below that they are left out rather than drawn over each other. Returns pad, bar, labels, scale. Pure; unit-tested. */
+     *  channel labels and the dB scale fit (1 / 0). The scale shows from 36 dp (in a [METER_SCALE_DP] band), the labels
+     *  where a bar is at least 7 dp (1.4.6, #588; 1.4.5 had 40 dp and 9 dp); below that they are left out rather than drawn
+     *  over each other. Returns pad, bar, labels, scale. Pure; unit-tested. */
     fun meterAcross(h: Float, d: Float): FloatArray {
         // (1.4.6, #588: the scale from 36 dp in a 14 dp band, the labels where a bar is 7 dp; at 40 dp the phone's 38 dp
         // strip had lost its scale)

@@ -17,8 +17,8 @@ class Release145Test {
 
     @Test
     fun aRefusedBurstStopsTheCamerasBurstAndWaitsForALongExposure() {
-        assertTrue("stopped even while a picture is being taken", PhotoRules.burstRefusal(takingPhoto = true).stopCameraBurst)
-        assertTrue(PhotoRules.burstRefusal(takingPhoto = true).shutterIdle)
+        // (the stop first, while a picture is being taken: PhotoRules.refuseSteps since 1.4.7, #591)
+        assertEquals(PhotoRules.RefuseStep.STOP_CAMERA_BURST, PhotoRules.refuseSteps(cameraBusy = true).first())
         assertEquals(11_000L, PhotoRules.burstStartLimitMs(4000))
         assertFalse("a 4 s exposure: not refused at 3 s", PhotoRules.burstRefused(true, 0, takingPhoto = true, sinceMs = 3000, exposureMs = 4000))
         assertTrue("nor long after it", PhotoRules.burstRefused(true, 0, takingPhoto = true, sinceMs = 11_000, exposureMs = 4000))

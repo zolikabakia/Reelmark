@@ -61,14 +61,14 @@ class Release149Test {
         assertEquals(MeterChain.UNPROCESSED, MeterChain.pickSource(list, opens))
         assertEquals(null, MeterChain.pickSource(list) { false })
         val am = read("src/main/kotlin/app/reelmark/camera/AudioMeter.kt")
-        val check = am.substring(am.indexOf("fun compareSources(")).substringBefore("\n        }\n")
+        val check = am.substring(am.indexOf("fun compareSources(")).substringBefore("/** The rms of [n] samples")
         val open = am.substring(am.indexOf("private fun openAudioRecord(")).substringBefore("return object : Mic")
         assertTrue("the source check picks as the meter does",
                 check.contains("MeterChain.pickSource(MeterChain.meterSources(recSource, android.os.Build.VERSION.SDK_INT, external))"))
-        assertTrue("with the meter's buffer", check.contains("openRecord(s, cfg, MeterChain.meterBufferBytes(min))"))
+        assertTrue("with the meter's buffer", check.contains("openRecord(s, cfg, MeterChain.meterBufferBytes(min), device)"))
         assertTrue("the meter picks by the same rule",
                 open.contains("MeterChain.pickSource(MeterChain.meterSources(source, android.os.Build.VERSION.SDK_INT, external))"))
-        assertTrue("with the same buffer", open.contains("openRecord(cand, cfg, MeterChain.meterBufferBytes(min))"))
+        assertTrue("with the same buffer", open.contains("openRecord(cand, cfg, MeterChain.meterBufferBytes(min), device)"))
     }
 
     // ---- #599 the check waits for the meter's reader to close ----

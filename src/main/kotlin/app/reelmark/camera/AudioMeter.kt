@@ -193,21 +193,22 @@ internal class AudioMeter(
          *  meter source, its rms level and the recording source's (dBFS), or null when the two couldn't be opened
          *  together. Blocks: run it off the screen's thread, with the meter stopped. */
         @SuppressLint("MissingPermission")
-        fun compareSources(recSource: Int, ms: Long, external: Boolean = false): FloatArray? {
+        fun compareSources(recSource: Int, ms: Long, device: AudioDeviceInfo?): FloatArray? {
+            val external = device != null && device.type != AudioDeviceInfo.TYPE_BUILTIN_MIC
             val cfg = AudioFormat.CHANNEL_IN_MONO
             val min = AudioRecord.getMinBufferSize(RATE, cfg, AudioFormat.ENCODING_PCM_16BIT)
             if (min <= 0) return null
             // the meter's own source, picked as the meter picks it (1.4.9, #598: the same list, the same opener and buffer)
             var opened: AudioRecord? = null
             val ms0 = MeterChain.pickSource(MeterChain.meterSources(recSource, android.os.Build.VERSION.SDK_INT, external)) { s ->
-                openRecord(s, cfg, MeterChain.meterBufferBytes(min))?.also { opened = it } != null
+                openRecord(s, cfg, MeterChain.meterBufferBytes(min), device)?.also { opened = it } != null
             } ?: return null
             val ar = opened ?: return null
             if (ms0 == recSource) {   // the meter reads the recording's own source: nothing to compare
                 ar.release()
                 return floatArrayOf(ms0.toFloat(), 0f, 0f)
             }
-            val b = openRecord(recSource, cfg, MeterChain.meterBufferBytes(min)) ?: run { ar.release(); return null }
+            val b = openRecord(recSource, cfg, MeterChain.meterBufferBytes(min), device) ?: run { ar.release(); return null }
             val a = ar
             return try {
                 a.startRecording()
@@ -285,11 +286,14 @@ internal class AudioMeter(
             }
         }
 
-        /** An AudioRecord of [source] with [buffer] bytes, or null when it won't open (released then). */
+        /** An AudioRecord of [source] with [buffer] bytes, routed to [device] (the chosen microphone; null: the system's),
+         *  or null when it won't open (released then). The one open-and-route step for the meter's reader and both of the
+         *  source check's readers (1.4.10, #603: the check's readers weren't routed, so with microphone 2 chosen its offset
+         *  belonged to another microphone). */
         @SuppressLint("MissingPermission")
-        private fun openRecord(source: Int, cfg: Int, buffer: Int): AudioRecord? = try {
+        private fun openRecord(source: Int, cfg: Int, buffer: Int, device: AudioDeviceInfo?): AudioRecord? = try {
             val r = AudioRecord(source, RATE, cfg, AudioFormat.ENCODING_PCM_16BIT, buffer)
-            if (r.state == AudioRecord.STATE_INITIALIZED) r else { r.release(); null }
+            if (r.state == AudioRecord.STATE_INITIALIZED) r.also { if (device != null) it.setPreferredDevice(device) } else { r.release(); null }
         } catch (_: Exception) {
             null
         }
@@ -309,12 +313,10 @@ internal class AudioMeter(
             val external = device != null && device.type != AudioDeviceInfo.TYPE_BUILTIN_MIC
             var found: AudioRecord? = null
             val s = MeterChain.pickSource(MeterChain.meterSources(source, android.os.Build.VERSION.SDK_INT, external)) { cand ->
-                openRecord(cand, cfg, MeterChain.meterBufferBytes(min))?.also { found = it } != null
+                openRecord(cand, cfg, MeterChain.meterBufferBytes(min), device)?.also { found = it } != null
             }
-            val rec = found ?: return null
+            val rec = found ?: return null   // routed to the chosen microphone by openRecord (#603)
             note("meter reader (#551): source $s (the recording's $source), buffer $min bytes")
-            if (device != null)
-                rec.setPreferredDevice(device)
             val chosen = s ?: rec.audioSource
             return object : Mic {
                 override val source: Int = chosen

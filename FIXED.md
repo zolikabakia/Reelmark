@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(71).md](ISSUES(71).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(70).md](ISSUES(70).md); the rules for
 both lists are there.
 
 
@@ -539,3 +539,4 @@ both lists are there.
 | 600 | Layout | After a narrow upright layout the sideways storage chip keeps its short form (Low) | 2026-12-26 | 2026-12-26 | Cycle 32 (1.4.9 validation): setNarrow(false) at the top of layoutAll; the sideways chip shows the full time after a 540-wide upright bar. |
 | 601 | Photo | During a continuous held burst the picture count doesn't go up (Low) | 2026-12-26 | 2026-12-26 | Cycle 32 (1.4.9 validation): refreshShutter posted after holdTaken++ in onJpeg's burst branch; the shutter reads 1, 2, 7 ... 35 during a held burst. |
 | 602 | Tests | phone-test's VP9 meter checks grade the reader-off take (Medium) | 2026-12-26 | 2026-12-26 | Cycle 32 (1.4.9 validation): the reader-off take runs after check_meter_log; the dry run grades the reader-on take (62 ms) and the old order the wrong one. |
+| 603 | Sound | The meter source check ignores the chosen built-in microphone (Low) | 2026-12-26 | 2026-12-26 | Cycle 33 (1.4.10 validation): one openRecord(source, cfg, buffer, device) routes the meter's reader and both of the check's readers to the chosen microphone; CineActivity passes Microphones.chosen(); 4 reverts fail (build/r53_revert.txt); the phone check with microphone 2 is left. |

@@ -1185,11 +1185,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private fun meterSourceCheck() {
         if (isRecording || checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
         val rec = audioSource()
-        val external = Microphones.chosen(this)?.let { it.type != android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC } ?: false
+        val mic = Microphones.chosen(this)   // both of the check's readers routed to it, as the meter and the recorder (#603)
         Thread({
             // the meter's own reader closed first (1.4.9, #599), then the two read side by side, the meter's picked as it picks it
             if (!audio.stopAndJoin(2000)) Log.w(TAG, "meter source check (#565): the meter's reader didn't close in 2 s")
-            val r = AudioMeter.compareSources(rec, 3000, external)
+            val r = AudioMeter.compareSources(rec, 3000, mic)
             ui.post {
                 if (r == null) Log.i(TAG, "meter source check (#565): the two sources couldn't be read together; result=none")
                 else if (r[0].toInt() == rec) Log.i(TAG, "meter source check (#565): the meter reads the recording's own source $rec; result=kept")

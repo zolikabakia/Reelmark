@@ -9,6 +9,14 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.4.10 (2026-12-26)
+
+From the check of 1.4.9:
+
+- **The meter's source check listens to the microphone you chose** (`#603`), as the meter and the
+  recording do. With a second built-in microphone chosen, the offset it keeps now belongs to that
+  microphone.
+
 ## 1.4.9 (2026-12-26)
 
 Fixes from a code review of 1.4.3-1.4.8:

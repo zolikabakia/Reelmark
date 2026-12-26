@@ -218,10 +218,11 @@ internal class PhotoMode(private val a: CineActivity) {
         a.refreshShutter()
     }
 
-    private fun takeOne(continuous: Boolean = false) {
+    /** Takes a picture (or starts the camera's continuous burst); false when there is no camera to ask. */
+    private fun takeOne(continuous: Boolean = false): Boolean {
         if (a.preview.cameraController == null) {
             state = State.IDLE
-            return
+            return false
         }
         name = hold.name ?: CineAppInterface.clipName()
         pressUptime = SystemClock.uptimeMillis()
@@ -241,6 +242,7 @@ internal class PhotoMode(private val a: CineActivity) {
         Log.i(TAG, "photo: ${sh.drive.title}, ${eff.format.title}" + (if (eff.format != chosenFormat()) " (${chosenFormat().title} chosen)" else "") +
                 ", ${sh.aspect.title}" + (if (sh.zoom > 1.001f) String.format(java.util.Locale.US, ", zoom %.1fx", sh.zoom) else ""))
         a.preview.takePicturePressed(false, continuous)
+        return true
     }
 
     /** The press whose pictures are coming: its zoom, aspect, format and drive (1.3.3, #515; 1.3.4, #520). */
@@ -532,7 +534,33 @@ internal class PhotoMode(private val a: CineActivity) {
         hold.next(holdBase, holdTaken + 1)
         state = State.CAPTURING
         Log.i(TAG, "burst held: the camera's continuous burst, a capture every $ms ms (#557)")
-        takeOne(continuous = true)
+        holdBurstAskedMs = SystemClock.uptimeMillis()
+        if (!takeOne(continuous = true)) refuseHoldBurst("no camera")
+        else a.ui.postDelayed(burstStartCheck, 100)
+        a.refreshShutter()
+    }
+
+    @Volatile private var holdBurstAskedMs = 0L
+
+    /** Watches the continuous burst's start (1.4.4, #571): a start the camera turned away brings no picture and no
+     *  completion, which left the shutter busy and counted the next picture as the burst's. */
+    private val burstStartCheck = object : Runnable {
+        override fun run() {
+            if (!holdBurstOn || holdArrived > 0) return
+            if (PhotoRules.burstRefused(holdBurstOn, holdArrived, a.preview.isTakingPhoto, SystemClock.uptimeMillis() - holdBurstAskedMs))
+                refuseHoldBurst("the camera didn't start it")
+            else a.ui.postDelayed(this, 100)
+        }
+    }
+
+    /** The continuous burst didn't start: the burst ends and the shutter is free again. */
+    private fun refuseHoldBurst(why: String) {
+        holdBurstOn = false
+        a.ui.removeCallbacks(burstStartCheck)
+        if (state == State.CAPTURING) state = State.IDLE
+        presses.done()
+        endHold("the continuous burst was refused: $why (#571)")
+        a.showToast("The burst couldn't start")
         a.refreshShutter()
     }
 

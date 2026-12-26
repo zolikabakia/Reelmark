@@ -115,6 +115,12 @@ object PhotoRules {
      *  second on the test phone): processed pictures only, the RAW rules pace a RAW burst. Pure; unit-tested. */
     fun continuousBurst(raw: Boolean, single: Boolean): Boolean = single && !raw
 
+    /** Whether a held burst's continuous capture was refused (1.4.4, #571): it was asked for ([burstOn]) and no picture
+     *  has come, and either the camera isn't taking a picture 300 ms on ([takingPhoto]: the press was turned away) or
+     *  3 s have passed. Pure; unit-tested. */
+    fun burstRefused(burstOn: Boolean, arrived: Int, takingPhoto: Boolean, sinceMs: Long): Boolean =
+            burstOn && arrived == 0 && ((!takingPhoto && sinceMs >= 300) || sinceMs >= 3000)
+
     /** The most pictures of a held burst waiting to be saved (1.4.3, #557): the camera's next capture waits above it,
      *  so a slow save (a crop or HEIC) lowers the rate instead of filling the memory. */
     const val HOLD_QUEUE_MAX = 12

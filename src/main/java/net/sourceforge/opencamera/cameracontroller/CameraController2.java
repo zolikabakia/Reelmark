@@ -7296,9 +7296,11 @@ public class CameraController2 extends CameraController {
     /** Reelmark (1.4.3, #557): a continuous burst's capture interval, set by the held burst's rate (upstream: always
      *  100 ms). */
     public static volatile int reelmark_continuous_burst_ms = 100;
-    /** Reelmark (1.4.3, #557): when the continuous burst's next capture is due, so the captures keep a steady rate (upstream
-     *  waited the whole interval after each, and the time spent building a request made the rate fall short). */
+    /** Reelmark (1.4.3, #557; 1.4.4, #572): the continuous burst's current capture slot and when its runnable fired, so
+     *  the captures keep a steady rate (upstream waited the whole interval after each, and the time spent building a
+     *  request made the rate fall short) and never bunch up after a wait (ReelmarkBurstClock). */
     private long reelmark_burst_due_ms;
+    private long reelmark_burst_fire_ms;
 
     private void doTakePhotoBurst(CaptureRequest request, CaptureRequest last_request) throws CameraAccessException {
         if( burst_type == BurstType.BURSTTYPE_CONTINUOUS ) {
@@ -7314,7 +7316,9 @@ public class CameraController2 extends CameraController {
                 final int continuous_burst_rate_ms = reelmark_continuous_burst_ms; // Reelmark (#557): was 100
                 // Reelmark (#557): the next capture at start + n x the interval, never bunched up after a wait
                 final long reelmark_now = android.os.SystemClock.uptimeMillis();
-                reelmark_burst_due_ms = Math.max(reelmark_burst_due_ms + continuous_burst_rate_ms, reelmark_now - continuous_burst_rate_ms / 2);
+                // (1.4.4, #572: this capture's slot is max(the last slot + the interval, when its runnable fired), so after a
+                // wait the next capture is a whole interval later; 1.4.3's now - interval / 2 bunched two together)
+                reelmark_burst_due_ms = ReelmarkBurstClock.slot(reelmark_burst_due_ms, continuous_burst_rate_ms, reelmark_burst_fire_ms);
                 // also take the next burst after a delay
                 handler.postDelayed(new Runnable() {
                     @Override
@@ -7348,10 +7352,11 @@ public class CameraController2 extends CameraController {
                             handler.postDelayed(this, continuous_burst_rate_ms);
                         }
                         else {
+                            reelmark_burst_fire_ms = android.os.SystemClock.uptimeMillis(); // Reelmark (#572): when this capture was due to go
                             takePictureBurst(true);
                         }
                     }
-                }, Math.max(0, reelmark_burst_due_ms - reelmark_now)); // Reelmark (#557): was continuous_burst_rate_ms
+                }, ReelmarkBurstClock.delayToNext(reelmark_burst_due_ms, continuous_burst_rate_ms, reelmark_now)); // Reelmark (#557, #572): was continuous_burst_rate_ms
             }
         }
         else {
@@ -7456,7 +7461,8 @@ public class CameraController2 extends CameraController {
                         continuous_burst_in_progress = true;
                         n_burst = 1;
                         n_burst_taken = 0;
-                        reelmark_burst_due_ms = android.os.SystemClock.uptimeMillis(); // Reelmark (#557)
+                        reelmark_burst_fire_ms = android.os.SystemClock.uptimeMillis(); // Reelmark (#557, #572)
+                        reelmark_burst_due_ms = reelmark_burst_fire_ms - reelmark_continuous_burst_ms;
                     }
                     if( MyDebug.LOG )
                         Log.d(TAG, "n_burst is now " + n_burst);

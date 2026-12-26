@@ -327,6 +327,10 @@ object ControlRules {
     /** The smallest a readout's caption is made (1.4.3, #560). */
     const val LABEL_MIN = 0.55f
 
+    /** One caption scale for a row of readouts (1.4.4, #570): the smallest any of its cells needs ([scales]), so the
+     *  captions in one row are one size. Pure; unit-tested. */
+    fun rowLabelScale(scales: List<Float>): Float = scales.minOrNull()?.coerceIn(LABEL_MIN, 1f) ?: 1f
+
     /** Below this caption scale the auto badge's boxed A gives way to a dot (1.4.3, #560). */
     const val BOX_BADGE_MIN = 0.85f
 
@@ -455,6 +459,41 @@ object ControlRules {
         90 -> floatArrayOf(scrW - y, x)
         180 -> floatArrayOf(scrW - x, scrH - y)
         270 -> floatArrayOf(y, scrH - x)
+        else -> floatArrayOf(x, y)
+    }
+
+    /** The upright top bar (1.4.4, #568): the storage chip's width, the round buttons' size, the edge margin and the gap
+     *  between parts, for a bar [width] px wide; below [TOP_NARROW_DP] it is [narrow]: the buttons smaller, the chip a
+     *  short one (no icon, the time without its seconds), so the timecode between them keeps a readable size (at 540 px
+     *  wide the chip read '3:4(' and the timecode was tiny). Pure; unit-tested. */
+    class TopRow(val narrow: Boolean, val chip: Float, val button: Float, val edge: Float, val gap: Float)
+
+    fun topRow(width: Float, d: Float): TopRow = if (width < TOP_NARROW_DP * d) TopRow(true, 48 * d, 30 * d, 6 * d, 3 * d)
+    else TopRow(false, minOf(116 * d, width * 0.28f), 40 * d, 8 * d, 8 * d)
+
+    const val TOP_NARROW_DP = 300f
+
+    /** The storage chip's words (1.4.4, #568): whether its icon shows and the words' scale, for a chip [w] x [h] whose time
+     *  is [textW] wide at full size: the icon goes first, then the words get smaller (to 60 %) so they are never cut.
+     *  Pure; unit-tested. */
+    fun chipFit(w: Float, h: Float, textW: Float): Pair<Boolean, Float> {
+        val pad = h * 0.42f
+        val iconRoom = h * 0.6f + h * 0.3f
+        if (pad + iconRoom + textW <= w - pad) return true to 1f
+        val room = w - 2 * pad
+        return false to if (textW <= room || textW <= 0f) 1f else (room / textW).coerceIn(0.6f, 1f)
+    }
+
+    /** The time left as the short chip shows it (1.4.4, #568): hours and minutes as '3h46' from an hour up, else mm:ss. */
+    fun shortRemaining(sec: Long): String = if (sec >= 3600) String.format(java.util.Locale.US, "%dh%02d", sec / 3600, sec / 60 % 60)
+    else String.format(java.util.Locale.US, "%02d:%02d", sec / 60, sec % 60)
+
+    /** The inverse of [toScreen] (1.4.4, #563): where a point ([x], [y]) of the [scrW] x [scrH] screen lies in the person's
+     *  frame turned [turn] degrees. Pure; unit-tested. */
+    fun toPerson(x: Float, y: Float, turn: Int, scrW: Float, scrH: Float): FloatArray = when (((turn % 360) + 360) % 360) {
+        90 -> floatArrayOf(y, scrW - x)
+        180 -> floatArrayOf(scrW - x, scrH - y)
+        270 -> floatArrayOf(scrH - y, x)
         else -> floatArrayOf(x, y)
     }
 

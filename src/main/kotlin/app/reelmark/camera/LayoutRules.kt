@@ -99,6 +99,19 @@ object LayoutRules {
         return Triple(minOf(widest * scale + pad, room), 2, scale)
     }
 
+    /** The zoom pill's size (px) for words [textW] wide at [textPx] (1.4.4, #563): 14 dp either side of the words, and at
+     *  least 40 dp tall (the words and 10 dp above and below). Returns width, height. Pure; unit-tested. */
+    fun zoomPillSize(textW: Float, textPx: Float, d: Float): FloatArray =
+            floatArrayOf(textW + 28 * d, maxOf(40 * d, textPx * 1.2f + 20 * d))
+
+    /** Where the zoom pill's centre goes over the picture [pic] (left, top, right, bottom, in the person's frame): above
+     *  its middle by 22 % of its shorter side, clear of the level line through the middle. Pure; unit-tested. */
+    fun zoomPillCentre(pic: FloatArray): FloatArray {
+        val w = pic[2] - pic[0]
+        val h = pic[3] - pic[1]
+        return floatArrayOf(pic[0] + w / 2, pic[1] + h / 2 - minOf(w, h) * 0.22f)
+    }
+
     /** The smallest the pill's words are made to fit (1.4.2, #549): 70 % of their size. */
     const val MIN_PILL_SCALE = 0.7f
 
@@ -145,6 +158,43 @@ object LayoutRules {
         }
         return best ?: r0
     }
+
+    /** A column popover [r0] that would cover the picture and that no free band holds, moved over the left readout
+     *  column's [room] (left, top, right, bottom: from the safe area's edge to just short of the picture), narrowed to the
+     *  room where it is wider, centred on its opener [anchor] down the column and kept inside it (1.4.4, #561: on 16:9 and
+     *  2.39 frames the bands beside the picture are 21 px wide, so every popover lay over the picture). Null when the
+     *  room is narrower than [minW]. Pure; unit-tested. */
+    fun popoverOverColumn(r0: FloatArray, anchor: FloatArray, room: FloatArray, minW: Float): FloatArray? {
+        val rw = room[2] - room[0]
+        val rh = room[3] - room[1]
+        if (rw < minW || rh <= 0f) return null
+        val w = minOf(r0[2] - r0[0], rw)
+        val h = minOf(r0[3] - r0[1], rh)
+        val l = room[2] - w   // against the picture's side of the room, the readouts' edge showing past it where it is narrow
+        val t = ((anchor[1] + anchor[3]) / 2 - h / 2).coerceIn(room[1], room[3] - h)
+        return floatArrayOf(l, t, l + w, t + h)
+    }
+
+    /** The sideways tab strip at the far edge (1.4.4, #567): the clock and battery pill [pillW] x [pillH] (0: none) at its
+     *  top, centred in the strip [stripL]..[stripR] from [top] + 4 dp, and the mode tabs under it to [bottom]; in Photo
+     *  ([photo]) the four tabs a tight group of [PHOTO_TAB_DP] each centred on the shutter at [midY] (1.4.4, #562: at
+     *  76 dp they left an empty band beside the shutter). Returns the pill's rect (left, top, right, bottom; empty when
+     *  none) and the tabs'. Pure; unit-tested. */
+    fun sidewaysStrip(stripL: Float, stripR: Float, top: Float, bottom: Float, pillW: Float, pillH: Float, photo: Boolean, midY: Float,
+                      d: Float): Pair<FloatArray, FloatArray> {
+        val cx = (stripL + stripR) / 2
+        val pill = if (pillW > 0f && pillH > 0f) floatArrayOf(cx - pillW / 2, top + 4 * d, cx + pillW / 2, top + 4 * d + pillH)
+        else floatArrayOf(0f, 0f, 0f, 0f)
+        val tabsTop = (if (pillH > 0f) pill[3] else top) + 4 * d
+        val tabs = if (photo) {
+            val g = tabGroup(midY, 4, PHOTO_TAB_DP * d, tabsTop, bottom)
+            floatArrayOf(stripL, g[0], stripR, g[1])
+        } else floatArrayOf(stripL, tabsTop, stripR, bottom)
+        return pill to tabs
+    }
+
+    /** A Photo mode tab's height sideways (1.4.4, #562). */
+    const val PHOTO_TAB_DP = 58f
 
     /** The mode tabs sideways in Photo (1.4.3, #554): a compact group of [n] tabs [slot] tall each, centred on the shutter
      *  at [midY] and kept within [top]..[bottom] (in Video they spread over the column, the pause button between them);

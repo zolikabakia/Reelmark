@@ -9,6 +9,30 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.4.4 (2026-12-26)
+
+Fixes from the check of 1.4.3:
+
+- **Sideways, menus open beside the picture, not over it** (`#561`). On 16:9 and 2.39 frames there
+  was no free room beside the picture, so each menu now opens over the left readout column, made a
+  little narrower where it must be. The picture and the record button stay clear.
+- **Photo sideways: the mode buttons hug the shutter** (`#562`), with Video and Media level with
+  it, and the strip has one even backing when Reelmark turns the controls (`#566`).
+- **The zoom pill shows at its full size**, at least 40 dp tall, upright too (`#563`).
+- **The meter drops to idle at the stop** even when a last level was on its way (`#564`).
+- **The meter can be calibrated to the recording** (`#565`). It reads a faster microphone source
+  than the recording, so Reelmark can compare the two side by side and keep their difference. The
+  phone test now checks that a VP9 clip sounds the same with the meter running as without it.
+- **On a narrow screen the top bar fits** (`#568`). The storage chip shows a short time ('3h44') and
+  drops its icon before the time is cut, and the timecode gets more room.
+- **The clock pill fits the picture** with large system text (`#569`), and so does the resolution
+  badge.
+- **Narrow readout labels are one size** across the row (`#570`).
+- **A burst the camera refuses to start ends cleanly** (`#571`). The shutter is free again and a
+  message says so. **After a wait, a burst's pictures stay evenly spaced** (`#572`).
+- **Phone test** (`#573`): the held burst's rate (at least 7 a second at 10) and whether the camera's
+  continuous burst ran are checked.
+
 ## 1.4.3 (2026-12-26)
 
 Fixes from the heavy phone test of 1.4.0:

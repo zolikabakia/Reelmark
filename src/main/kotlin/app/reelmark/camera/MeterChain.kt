@@ -78,5 +78,30 @@ class MeterChain(private val what: String, private val everyNs: Long = 5_000_000
          *  reader is silenced; so at the stop press it falls straight to the live, idle level (1.4.2 waited for the clip
          *  to be finished, about a second, holding the take's last level). Pure; unit-tested. */
         fun readerShows(takeMeterOn: Boolean, readerHeard: Boolean): Boolean = !takeMeterOn || readerHeard
+
+        /** Whether a take level waiting to be shown is shown (1.4.4, #564): only while the take's meter is on, so a level
+         *  posted just before the stop never lands after the meter has fallen to idle (recording is still true while the
+         *  take stops). Pure; unit-tested. */
+        fun takeLevelShows(recording: Boolean, takeMeterOn: Boolean, readerShowing: Boolean): Boolean =
+                recording && takeMeterOn && !readerShowing
+
+        /** A meter level (dBFS) moved by the meter source's offset from the recording's ([offsetDb], 1.4.4, #565: the
+         *  meter reads a low-latency source, which can hear louder or quieter than the recording's); silence stays
+         *  silence and nothing goes past full scale. Pure; unit-tested. */
+        fun calibrated(db: Float, offsetDb: Float): Float = if (db <= -89.9f) db else (db + offsetDb).coerceIn(-90f, 0f)
+
+        /** The offset that makes the meter source read as the recording's source (1.4.4, #565), from the two read side by
+         *  side: their rms levels [meterDb] and [recordingDb]; null when either heard too little to compare (below
+         *  [MIN_COMPARE_DB]) or the difference is beyond what a source's processing does (24 dB). Pure; unit-tested. */
+        fun sourceOffset(meterDb: Float, recordingDb: Float): Float? {
+            if (meterDb < MIN_COMPARE_DB || recordingDb < MIN_COMPARE_DB) return null
+            val d = recordingDb - meterDb
+            return if (kotlin.math.abs(d) > 24f) null else d
+        }
+
+        const val MIN_COMPARE_DB = -65f
+
+        /** Where the offset of the meter source [meter] from the recording's [recording] is kept. */
+        fun offsetKey(meter: Int, recording: Int): String = "meter_offset_${meter}_$recording"
     }
 }

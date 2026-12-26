@@ -68,39 +68,6 @@ class OverlayDrawer {
     private val levelOutline = Theme.stroke(0xB0000000.toInt(), 4f)
     private val levelDim = Theme.stroke(0x99FFFFFF.toInt(), 1.4f)
 
-    // ---- the zoom while it changes (1.4.3, #555) ----
-    @Volatile private var zoomText: String? = null
-    @Volatile private var zoomUntil = 0L
-    private val zoomPill = Theme.fill(0xC8000000.toInt())
-    private val zoomPaint = Theme.text(20f, Theme.TEXT, Theme.BOLD).apply { textAlign = android.graphics.Paint.Align.CENTER }
-    private val zoomBox = android.graphics.RectF()
-
-    /** Shows [text] over the picture for a moment. */
-    fun showZoom(text: String, ms: Long = 900) {
-        zoomText = text
-        zoomUntil = android.os.SystemClock.uptimeMillis() + ms
-    }
-
-    /** The zoom over the picture, above its middle as the person holds the phone (clear of the level and of the
-     *  readouts, which lie outside the picture or along its edge), on a dark pill. */
-    private fun drawZoom(c: Canvas, w: Int, h: Int) {
-        val t = zoomText ?: return
-        if (android.os.SystemClock.uptimeMillis() > zoomUntil) {
-            zoomText = null
-            return
-        }
-        val cx = w / 2f
-        val cy = h / 2f - minOf(w, h) * 0.22f
-        c.save()
-        c.rotate(turnTarget, w / 2f, h / 2f)
-        zoomPaint.textSize = Theme.dp(20f)   // here: the drawer is made before the screen's density is known
-        val tw = zoomPaint.measureText(t)
-        zoomBox.set(cx - tw / 2 - Theme.dp(14f), cy - zoomPaint.textSize * 0.95f, cx + tw / 2 + Theme.dp(14f), cy + zoomPaint.textSize * 0.55f)
-        c.drawRoundRect(zoomBox, Theme.dp(12f), Theme.dp(12f), zoomPill)
-        c.drawText(t, cx, cy, zoomPaint)
-        c.restore()
-    }
-
     /** The recording direction lock's mark (1.4.0, #536): the clip's up on the screen as degrees clockwise from the
      *  screen's up (null: not locked), and its words. */
     @Volatile var recLockUp: Float? = null
@@ -490,8 +457,7 @@ class OverlayDrawer {
             }
         }
         drawLevel(c, w, h)
-        drawRecLock(c, w, h)
-        drawZoom(c, w, h)
+        drawRecLock(c, w, h)   // (the zoom: a HUD view since 1.4.4, #563)
         drawBanner(c, w, h)
         // the tap marker (B11): drawn where the finger touched, for a moment, or held with its label
         // while focus and exposure are locked; its colour follows the focus (waiting, failed, found)

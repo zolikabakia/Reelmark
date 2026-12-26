@@ -63,6 +63,41 @@ object Hud {
         }
     }
 
+    /** The zoom while it changes (1.4.4, #563): its value on a dark pill, a HUD view of its own at the screen's own scale
+     *  (1.4.3 drew it into the camera picture's overlay). Shown and hidden by its alpha and set by invalidating only, so a
+     *  pinch never asks for a new layout. */
+    class ZoomPill(c: Context) : View(c) {
+        private val bg = Theme.fill(0xC8000000.toInt())
+        private val p = Theme.text(20f, Theme.TEXT, Theme.BOLD).apply { textAlign = Paint.Align.CENTER }
+        private val r = RectF()
+        private var text = ""
+
+        init {
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            alpha = 0f
+        }
+
+        fun set(t: String) {
+            if (t != text) {
+                text = t
+                invalidate()
+            }
+        }
+
+        /** Its size (px): wide enough for "10.0x" at 20 dp, and [app.reelmark.camera.LayoutRules.zoomPillSize] tall. */
+        fun size(): FloatArray {
+            p.textSize = Theme.dp(20f)
+            return app.reelmark.camera.LayoutRules.zoomPillSize(p.measureText("10.0x"), p.textSize, Theme.dp(1f))
+        }
+
+        override fun onDraw(c: Canvas) {
+            r.set(0f, 0f, width.toFloat(), height.toFloat())
+            c.drawRoundRect(r, height / 2f, height / 2f, bg)
+            p.textSize = Theme.dp(20f)
+            c.drawText(text, width / 2f, baseline(p, height / 2f), p)
+        }
+    }
+
     class Timecode(c: Context) : View(c) {
         private val p = Theme.text(38f, Theme.TEXT, Theme.MONO).apply {
             textAlign = Paint.Align.CENTER
@@ -346,6 +381,8 @@ object Hud {
         private val icon = Theme.stroke(Theme.TEXT, 1.6f)
         private val r = RectF()
         private var remaining = "--:--"
+        private var remainingShort = "--:--"
+        private var narrow = false
         private var used = 0f
         private var free = ""
         private var rec = false
@@ -357,6 +394,14 @@ object Hud {
 
         private var chip = false
         private val chipBg = Theme.fill(Theme.PANEL_HI)   // raised a little off the column's backing
+
+        /** A narrow top bar (1.4.4, #568): the short time, and the icon only where it fits. */
+        fun setNarrow(n: Boolean) {
+            if (n != narrow) {
+                narrow = n
+                invalidate()
+            }
+        }
 
         /** A small one-line chip instead of the card (1.2.0, #479: sideways the card was one of three
          *  big boxes over the picture). */
@@ -375,6 +420,7 @@ object Hud {
             val fr = if (freeBytes >= 1_000_000_000L) "${freeBytes / 1_000_000_000L} GB free" else "${freeBytes / 1_000_000L} MB free"
             if (rem != remaining || abs(usedFrac - used) > 0.001f || fr != free || rec != recording) {
                 remaining = rem
+                remainingShort = app.reelmark.camera.ControlRules.shortRemaining(remainingSec)
                 used = usedFrac
                 free = fr
                 rec = recording
@@ -403,11 +449,16 @@ object Hud {
         private fun drawChip(c: Canvas, w: Float, h: Float) {
             val pad = h * 0.42f
             val iconS = h * 0.6f
-            Icons.draw(c, Icons.STORAGE, pad + iconS / 2, h / 2, iconS, icon, turn = false)
-            val x = pad + iconS + h * 0.3f
             big.textSize = h * 0.5f
             small.textSize = h * 0.4f
-            c.drawText(remaining, x, baseline(big, h / 2), big)
+            // the icon only where the time fits beside it, the time smaller before it is cut (1.4.4, #568)
+            val t = if (narrow) remainingShort else remaining
+            val (withIcon, k) = app.reelmark.camera.ControlRules.chipFit(w, h, big.measureText(t))
+            if (withIcon) Icons.draw(c, Icons.STORAGE, pad + iconS / 2, h / 2, iconS, icon, turn = false)
+            val x = if (withIcon) pad + iconS + h * 0.3f else pad
+            big.textSize *= k
+            c.drawText(t, x, baseline(big, h / 2), big)
+            val remaining = t
             val fw = small.measureText(free)
             if (x + big.measureText(remaining) + h * 0.4f + fw < w - pad) c.drawText(free, w - pad - fw, baseline(small, h / 2), small)
             val by = h - Theme.dp(3f)
@@ -819,9 +870,39 @@ object Hud {
                     box.width() - pad * 1.5f) < app.reelmark.camera.ControlRules.BOX_BADGE_MIN
         }
 
+        /** How a cell's caption fits (#560, #570): the caption (or its short form), the room the lock or dot keeps, the
+         *  boxed A's width, the room for the words and the scale this cell alone would need. */
+        private class CaptionFit(val label: String, val fixedW: Float, val boxW: Float, val wordsRoom: Float, val scale: Float, val dot: Boolean)
+
+        /** [cell]'s caption fit in a box [x0]..[x1] wide and [h] tall, with [dots] for the auto mark; [lab] at its full size. */
+        private fun captionFit(cell: Cell, x0: Float, x1: Float, h: Float, dots: Boolean): CaptionFit {
+            lab.textSize = if (columns > 0) minOf(Theme.dp(12f), h * 0.28f) else minOf(Theme.dp(12f), h * 0.22f)
+            val pad = ((x1 - x0) * 0.08f).coerceIn(Theme.dp(3f), Theme.dp(6f))
+            val room = x1 - x0 - pad * 1.5f
+            val gap = Theme.dp(4f)
+            val dot = cell.auto && !cell.locked && dots
+            // the lock and the dot keep their size and take their room first; the boxed A shrinks with the words
+            val fixedW = when {
+                cell.locked -> gap + Theme.dp(12f)
+                dot -> Theme.dp(2f) + Theme.dp(4.5f)
+                else -> 0f
+            }
+            val boxW = if (cell.auto && !cell.locked && !dot) gap + lab.textSize * 1.05f else 0f
+            val wordsRoom = room - fixedW
+            // the short form where the whole caption won't fit even at the smallest size (SHUTTER: SHTR)
+            val label = if ((lab.measureText(cell.label) + boxW) * app.reelmark.camera.ControlRules.LABEL_MIN > wordsRoom)
+                app.reelmark.camera.ControlRules.shortLabel(cell.label) else cell.label
+            return CaptionFit(label, fixedW, boxW, wordsRoom, app.reelmark.camera.ControlRules.labelScale(lab.measureText(label), boxW, wordsRoom), dot)
+        }
+
         override fun onDraw(c: Canvas) {
             // the auto badge the same in every cell: dots for all where one cell has no room for the boxed A (#560)
             val dots = cells.withIndex().any { (i, cell) -> cellBox(i, box) && needsDot(i, cell) }
+            // one caption size for the whole row: the smallest any cell needs (1.4.4, #570: each cell scaled on its own,
+            // so IRIS and WB came out larger than LENS and ISO beside them)
+            val rowScale = app.reelmark.camera.ControlRules.rowLabelScale(cells.withIndex().mapNotNull { (i, cell) ->
+                if (cellBox(i, box)) captionFit(cell, box.left, box.right, box.height(), dots).scale else null
+            })
             for ((i, cell) in cells.withIndex()) {
                 if (!cellBox(i, box)) continue   // hidden (Settings > Readouts shown)
                 val x0 = box.left
@@ -858,22 +939,14 @@ object Hud {
                 val ly = h * 0.36f
                 // the caption and its badge made smaller to fit the cell, and shortened below the smallest size (1.4.3,
                 // #560: at 540 px wide with large text the captions ran into each other and TINT was cut)
-                val room = x1 - x0 - pad * 1.5f
                 val gap = Theme.dp(4f)
-                // auto: the boxed A where the caption fits beside it at 85 % of its size or more, else a dot in the accent
-                val dot = cell.auto && !cell.locked && dots
-                // the lock and the dot keep their size and take their room first; the boxed A shrinks with the words
-                val fixedW = when {
-                    cell.locked -> gap + Theme.dp(12f)
-                    dot -> Theme.dp(2f) + Theme.dp(4.5f)
-                    else -> 0f
-                }
-                val boxW = if (cell.auto && !cell.locked && !dot) gap + lab.textSize * 1.05f else 0f
-                val wordsRoom = room - fixedW
-                // the short form where the whole caption won't fit even at the smallest size (SHUTTER: SHTR)
-                val label = if ((lab.measureText(cell.label) + boxW) * app.reelmark.camera.ControlRules.LABEL_MIN > wordsRoom)
-                    app.reelmark.camera.ControlRules.shortLabel(cell.label) else cell.label
-                val ls = app.reelmark.camera.ControlRules.labelScale(lab.measureText(label), boxW, wordsRoom)
+                val fit = captionFit(cell, x0, x1, h, dots)   // sets lab to the caption's full size
+                val dot = fit.dot
+                val fixedW = fit.fixedW
+                val boxW = fit.boxW
+                val wordsRoom = fit.wordsRoom
+                val label = fit.label
+                val ls = rowScale   // the row's one scale (#570)
                 if (ls < 1f) lab.textSize *= ls
                 // (a pixel to spare: the scaled words measure a fraction wider than the scale says)
                 val keep = app.reelmark.camera.ControlRules.labelKeep(label.length, wordsRoom - boxW * ls + 1f, lab.measureText(label)) {

@@ -98,6 +98,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     private lateinit var infoBack: Hud.Backing
     private lateinit var infoBack2: Hud.Backing
     private lateinit var ctrlBack: Hud.Backing
+    private lateinit var zoomPill: Hud.ZoomPill
+    private lateinit var tabBack: Hud.Backing
     private lateinit var battery: TextView
     private lateinit var resBadge: TextView
     private lateinit var toast: TextView
@@ -382,6 +384,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         overlay.attach(preview)
         refreshRecLockMark()   // the recording direction lock's mark (1.4.0, #536)
         audio = AudioMeter({ l, r -> onMeterLevels(l, r) })
+        // the meter source's offset from the recording's, as the source check kept it (1.4.4, #565)
+        AudioMeter.sourceOffsetDb = { m, rec -> Prefs.flt(MeterChain.offsetKey(m, rec)) }
         SettingsScreen.applyOrientationLock(this)
         SettingsScreen.applyPreviewTransform(this)
 
@@ -664,6 +668,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 ui.postDelayed({ saveScreenshot("toast_test.png", null) }, 500)
             }, 6000)
         }
+        // debug (1.4.4, #565): a take with no second reader beside the recorder (to compare its sound with one that had it),
+        // and the meter's source read side by side with the recording's, their offset kept for the meter
+        if (BuildConfig.DEBUG) testTakeReaderOff = intent.hasExtra("take_reader") && !intent.getBooleanExtra("take_reader", true)
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("meter_source_check", false)) ui.postDelayed({ meterSourceCheck() }, 4000)
         // debug (1.3.0, #500): AE/AF lock in the middle of the picture 5 s after the start
         if (BuildConfig.DEBUG && intent.getBooleanExtra("aeaf_lock_test", false))
             ui.postDelayed({ lockAeAf(previewHost.width / 2f, previewHost.height / 2f) }, 5000)
@@ -934,6 +942,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         root.addView(infoBack)
         root.addView(infoBack2)
         root.addView(ctrlBack)
+        tabBack = Hud.Backing(this).apply { set(Theme.DEEP, 0f) }   // the sideways tab strip's own backing (1.4.4, #566)
+        root.addView(tabBack)
 
         timecode = Hud.Timecode(this)
         root.addView(timecode)
@@ -951,7 +961,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         battery.maxLines = 2
         battery.ellipsize = android.text.TextUtils.TruncateAt.END
         root.addView(battery)
+        zoomPill = Hud.ZoomPill(this)   // the zoom while it changes (1.4.4, #563)
+        root.addView(zoomPill)
         resBadge = label(11f).apply { gravity = android.view.Gravity.CENTER }
+        // in dp (1.4.4, with #569: at font scale 2.0 the badge grew over the frame rate and EV readouts in the column)
+        resBadge.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 11f)
         resBadge.setBackgroundColor(0xCC000000.toInt())
         resBadge.setPadding(Theme.dpi(5f), Theme.dpi(1f), Theme.dpi(5f), Theme.dpi(1f))
         root.addView(resBadge)
@@ -1130,7 +1144,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** Shows the newest level: one update waits at a time, so a busy screen never builds a queue. */
     private val showTakeLevel = Runnable {
         takeMeterPending.set(false)
-        if (isRecording && !tapShowing) {
+        if (MeterChain.takeLevelShows(isRecording, takeMeterOn, tapShowing)) {   // takeMeterOn: never after the stop (#564)
             meters.set(takeDb, takeDb)
             chainFrame(takeCapNs, takeReadNs)
         }
@@ -1159,6 +1173,31 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         if (!MeterChain.readerShows(takeMeterOn, tapShowing)) return   // the recorder's own level is shown instead
         meters.set(l, r)
         if (takeMeterOn) chainFrame(audio.newestCaptureNs(), -1L)
+    }
+
+    /** Debug (1.4.4, #565): the take records with no meter reader beside it. */
+    @Volatile private var testTakeReaderOff = false
+
+    /** Debug (1.4.4, #565): reads the meter's source and the recording's side by side for 3 s and keeps their offset, so the
+     *  meter shows the recording's level. The meter is stopped meanwhile and started again after. */
+    private fun meterSourceCheck() {
+        if (isRecording || checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        audio.stop()
+        val rec = audioSource()
+        Thread({
+            val r = AudioMeter.compareSources(rec, 3000)
+            ui.post {
+                if (r == null) Log.i(TAG, "meter source check (#565): the two sources couldn't be read together; no offset kept")
+                else {
+                    val m = r[0].toInt()
+                    val off = MeterChain.sourceOffset(r[1], r[2])
+                    if (off != null) Prefs.put(MeterChain.offsetKey(m, rec), off)
+                    Log.i(TAG, String.format(java.util.Locale.US, "meter source check (#565): source %d at %.1f dB, the recording's source %d at %.1f dB: %s",
+                            m, r[1], rec, r[2], if (off != null) String.format(java.util.Locale.US, "offset %+.1f dB kept", off) else "too little sound to compare; no offset kept"))
+                }
+                startAudio()
+            }
+        }, "rm-sourcecheck").apply { isDaemon = true }.start()
     }
 
     /** A take's meter is on (from the take's start to the stop press, 1.4.3, #551). */
@@ -1204,8 +1243,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         takeStartMs = SystemClock.uptimeMillis()
         // the meter's own reader alongside the recorder, where the phone lets it hear (#499), a VP9 take too (1.4.3,
         // #551: the VP9 recorder's own reader came ~165 ms after capture; the meter's has a low-latency source)
-        tapStarted = Prefs.bool(Prefs.SHOW_METERS) && Prefs.str(Prefs.AUDIO_SRC) != "none" &&
+        tapStarted = Prefs.bool(Prefs.SHOW_METERS) && Prefs.str(Prefs.AUDIO_SRC) != "none" && !testTakeReaderOff &&
                 checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (testTakeReaderOff) Log.i(TAG, "meter during the take: the meter's own reader is off for this test (#565)")
         tapShowing = tapStarted
         if (tapStarted) audio.start(if (Prefs.str(Prefs.CHANNELS) == "mono") 1 else 2, vuChosen, audioSource(), Microphones.chosen(this))
         else if (vuChosen && !webm) Log.i(TAG, "meter during the take: Peak (the recorder gives no average level, #431)")
@@ -3998,14 +4038,15 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** The zoom while it changes, over the picture's middle on a dark pill (1.4.3, #555: as a message it lay over the
      *  readouts at the top). */
     internal fun showZoomValue(ratio: Float) {
-        overlay.showZoom(String.format(Locale.US, "%.1fx", ratio), testZoomShowMs)
-        if (::preview.isInitialized) preview.view?.invalidate()
-        Log.i(TAG, String.format(Locale.US, "zoom %.1fx shown over the picture (#555)", ratio))
+        // a HUD view at the screen's own scale (1.4.4, #563: drawn into the picture's overlay it came out small)
+        zoomPill.set(String.format(Locale.US, "%.1fx", ratio))
+        zoomPill.alpha = 1f
+        Log.i(TAG, String.format(Locale.US, "zoom %.1fx shown over the picture (#555, #563)", ratio))
         ui.removeCallbacks(zoomGone)
-        ui.postDelayed(zoomGone, testZoomShowMs + 100)   // drawn once more after it has faded
+        ui.postDelayed(zoomGone, testZoomShowMs)
     }
 
-    private val zoomGone = Runnable { if (::preview.isInitialized) preview.view?.invalidate() }
+    private val zoomGone = Runnable { zoomPill.animate().alpha(0f).setDuration(200).start() }
 
     /** How long the zoom stays shown (debug, --el zoom_show_ms: long enough for a screenshot of the zoom_to test). */
     private var testZoomShowMs = 900L
@@ -4225,7 +4266,19 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         private fun place(v: View, l0: Float, t: Float, r0: Float, b: Float, measure: Boolean) {
             val l = if (mirrorW > 0) mirrorW - r0 else l0
             val r = if (mirrorW > 0) mirrorW - l0 else r0
+            if (v === previewHost) picPerson = floatArrayOf(l, t, r, b)
             put(v, l, t, r, b, measure)
+        }
+
+        /** The picture's box in the person's frame as laid out now, for the zoom pill (1.4.4, #563). */
+        private var picPerson: FloatArray? = null
+
+        /** The zoom pill over the picture's middle, a little above it, at its own size, turned with the controls. */
+        private fun placeZoomPill(m: Boolean) {
+            val pic = picPerson ?: return
+            val c = LayoutRules.zoomPillCentre(pic)
+            val s = zoomPill.size()
+            put(zoomPill, c[0] - s[0] / 2, c[1] - s[1] / 2, c[0] + s[0] / 2, c[1] + s[1] / 2, m)
         }
 
         /** Lays [v] out at [l]..[r] x [t]..[b] of the person's frame (1.2.2): a control at its own size
@@ -4334,15 +4387,19 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             // the timecode between them
             val bs = 40 * d
             val by = (u.top[1] + u.top[3]) / 2
-            place(hideBtn, right - 8 * d - bs, by - bs / 2, right - 8 * d, by + bs / 2, m)
-            place(rotateBtn, right - 16 * d - 2 * bs, by - bs / 2, right - 16 * d - bs, by + bs / 2, m)
-            val chipW = minOf(116 * d, (right - left) * 0.28f)
-            place(storage, left + 8 * d, by - 13 * d, left + 8 * d + chipW, by + 13 * d, m)
-            val tl = left + 16 * d + chipW
+            // a narrow bar keeps the timecode readable (1.4.4, #568): smaller buttons, a short chip
+            val tb = ControlRules.topRow(right - left, d)
+            val tbs = tb.button
+            place(hideBtn, right - tb.edge - tbs, by - tbs / 2, right - tb.edge, by + tbs / 2, m)
+            place(rotateBtn, right - tb.edge - tb.gap - 2 * tbs, by - tbs / 2, right - tb.edge - tb.gap - tbs, by + tbs / 2, m)
+            val chipW = tb.chip
+            storage.setNarrow(tb.narrow)
+            place(storage, left + tb.edge, by - 13 * d, left + tb.edge + chipW, by + 13 * d, m)
+            val tl = left + tb.edge + tb.gap + chipW
             // the clock and battery pill over the picture's top edge, sized to its words (1.4.1, #538: in the top bar it had
             // a fixed 64 dp box and lost the battery); in fill under the readouts
-            placePill((p[0] + p[2]) / 2, maxOf(p[1], u.read[3]) + 6 * d, right - left - 16 * d, m)   // the screen's width, past the picture if need be (1.4.2, #549)
-            place(timecode, tl, u.top[1] + 4 * d, right - 24 * d - 2 * bs, u.top[3] - 4 * d, m)
+            placePill((p[0] + p[2]) / 2, maxOf(p[1], u.read[3]) + 6 * d, p[2] - p[0] - 8 * d, m)   // within the picture (1.4.4, #569)
+            place(timecode, tl, u.top[1] + 4 * d, right - tb.edge - 2 * tb.gap - 2 * tbs, u.top[3] - 4 * d, m)
             place(resBadge, 0f, 0f, 0f, 0f, m)
             place(readouts, left + 4 * d, u.read[1], right - 4 * d, u.read[3], m)
             place(readoutsRight, 0f, 0f, 0f, 0f, m)
@@ -4375,8 +4432,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }
 
         /** The pill's own text size (12 sp) and a paint to measure its words at it (1.4.2, #549). */
-        private val pillBasePx = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics)
+        // in dp, not sp (1.4.4, #569: at font scale 2.0 the pill grew wider than the picture); it is fitted to the picture
+        private val pillBasePx = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_DIP, 12f, resources.displayMetrics)
         private val pillPaint = android.text.TextPaint()
+
+        /** Sideways with a left column: the room over it, from the safe edge to just short of the picture (1.4.4, #561). */
+        private var colRoom: FloatArray? = null
 
         /** Sideways: the picture and the free bands beside it, for the popovers (1.4.3, #553); null / empty upright. */
         private var bandPic: FloatArray? = null
@@ -4388,11 +4449,20 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         /** The clock and battery pill centred on [cx] from [top], sized to its words within [room] (1.4.1, #538): on one line
          *  when it fits, else the battery under the clock (LayoutRules.pillFit). */
         private fun placePill(cx: Float, top: Float, room: Float, m: Boolean) {
-            if (battery.visibility != View.VISIBLE || room <= 0f) {
+            val s = pillSize(room)
+            if (s == null) {
                 pillRect = null
                 place(battery, 0f, 0f, 0f, 0f, m)
                 return
             }
+            val r = floatArrayOf(cx - s[0] / 2, top, cx + s[0] / 2, top + s[1])
+            pillRect = r
+            place(battery, r[0], r[1], r[2], r[3], m)
+        }
+
+        /** The pill's width and height within [room] (null: not shown), its words' size set after this pass. */
+        private fun pillSize(room: Float): FloatArray? {
+            if (battery.visibility != View.VISIBLE || room <= 0f) return null
             val t = battery.text.toString()
             val parts = t.split("  ", limit = 2)
             // measured at the pill's own size, then made smaller where the room needs it (1.4.2, #549)
@@ -4405,14 +4475,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             // set after this pass, never inside it (a new text size asks for a layout)
             if (kotlin.math.abs(battery.textSize - want) > 0.5f) ui.post { battery.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, want) }
             val h = (pillPaint.fontSpacing * scale) * lines + battery.paddingTop + battery.paddingBottom.toFloat()
-            val r = floatArrayOf(cx - w / 2, top, cx + w / 2, top + h)
-            pillRect = r
-            place(battery, r[0], r[1], r[2], r[3], m)
+            return floatArrayOf(w, h)
         }
 
         private fun layoutAll(sw: Int, sh: Int, m: Boolean) {
             bandPic = null   // set again by the sideways layout (1.4.3, #553)
             bands = emptyList()
+            colRoom = null   // (1.4.4, #561)
+            place(tabBack, 0f, 0f, 0f, 0f, m)   // only sideways (#566)
             // the person's frame (1.2.2): with the controls turned a quarter the screen is laid out for
             // the other shape, and each view turned onto the screen as it is placed (put)
             turnNow = Math.round(glyphTarget)
@@ -4459,6 +4529,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 val avail = contentBottom - y - (statusH + readH + toolH + panelH + 12 * d)
                 if (frameVertical()) {
                     layoutUprightVertical(left, top, right, contentBottom, d, m)
+                    placeZoomPill(m)   // (1.4.4, #563: this branch returns before the end of the layout)
                     onboarding?.let { place(it.view(), 0f, 0f, w, h, m) }
                     return
                 }
@@ -4543,14 +4614,21 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 val midY0 = (top + bottom) / 2
                 // the clock and battery pill at the top of the tab strip, clear of the picture in every sideways layout
                 // (1.4.3, #552: over the picture's top middle it covered it), the battery under the clock where it must be
-                placePill((tr[0] + tr[1]) / 2, top + 4 * d, tr[1] - tr[0] - 4 * d, m)
-                val tabsTop = (pillRect?.get(3) ?: 0f) + 4 * d
-                if (photo.on) {
-                    // Photo: the tabs a compact group beside the shutter (1.4.3, #554: spread over the column, they left a
-                    // wide gap right of it, where Video's pause button goes during a take)
-                    val g = LayoutRules.tabGroup(midY0, 4, 76 * d, tabsTop, h)
-                    place(tabs, tr[0], g[0], tr[1], g[1], m)
-                } else place(tabs, tr[0], tabsTop, tr[1], h, m)
+                // (1.4.4, #567: the pill's and the tabs' rects from LayoutRules.sidewaysStrip; #562: in Photo the tabs a tight
+                // group of 58 dp each around the shutter, so the ones beside it sit level with it)
+                val ps = pillSize(tr[1] - tr[0] - 4 * d)
+                val (pr, tabsR) = LayoutRules.sidewaysStrip(tr[0], tr[1], top, h, ps?.get(0) ?: 0f, ps?.get(1) ?: 0f, photo.on, midY0, d)
+                if (ps != null) {
+                    pillRect = pr
+                    place(battery, pr[0], pr[1], pr[2], pr[3], m)
+                } else {
+                    pillRect = null
+                    place(battery, 0f, 0f, 0f, 0f, m)
+                }
+                place(tabs, tabsR[0], tabsR[1], tabsR[2], tabsR[3], m)
+                // one even backing down the whole strip, the tab group or not (1.4.4, #566: turned, past the group the
+                // control column's translucent scrim showed)
+                place(tabBack, tr[0], 0f, tr[1], h, m)
                 place(tabInset, tr[2], 0f, tr[3], h, m)
                 for (v in screens())
                     place(v, left, top, tr[0], bottom, m)
@@ -4588,6 +4666,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 bands = if (turnNow == 0 && !fill) LayoutRules.freeBands(land.pic, safe,
                         if (land.side) land.info[2] - ControlRules.LAND_INSET_DP * d else left, col[0],
                         if (land.side) safe[1] else land.info[3], if (land.side) safe[3] else land.info2[1]) else emptyList()
+                // the room over the left readout column, for a column popover no band holds (1.4.4, #561)
+                colRoom = if (turnNow == 0 && !fill && land.side) floatArrayOf(safe[0], safe[1], land.pic[0] - 6 * d, safe[3]) else null
                 if (land.side) layoutLandSide(land, backC, d, m, toolR, safe) else layoutLandStrips(land, backC, d, m, toolR, safe)
             }
             // only the controls turn (1.4.0, #537): with them turned, the picture keeps the box the screen's own layout
@@ -4595,9 +4675,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             if (turnNow != 0) {
                 val box = unturnedPicture(sw.toFloat(), sh.toFloat(), d)
                 putScreen(previewHost, box, m)
+                // the picture's screen box in the person's frame, for the zoom pill (#563)
+                val a = ControlRules.toPerson(box[0], box[1], turnNow, scrW, scrH)
+                val b = ControlRules.toPerson(box[2], box[3], turnNow, scrW, scrH)
+                picPerson = floatArrayOf(minOf(a[0], b[0]), minOf(a[1], b[1]), maxOf(a[0], b[0]), maxOf(a[1], b[1]))
                 if (ControlRules.PreviewLayout.of(Prefs.str(Prefs.PREVIEW_LAYOUT)) == ControlRules.PreviewLayout.FILL)
                     this@CineActivity.overlay.surroundRatio = if (LayoutRules.uprightOnScreen(frameVertical(), turnNow)) 1f / frameRatio() else frameRatio()
             }
+            placeZoomPill(m)
             onboarding?.let { place(it.view(), 0f, 0f, w, h, m) }
         }
 
@@ -4650,7 +4735,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             val size = panel.popoverSize(panel.isColumn, if (panel.isColumn) safe[3] - safe[1] else safe[2] - safe[0])
             val beside = LayoutRules.popover(opener ?: fallback, size[0], size[1], safe, side, 6 * d)
             // in a free band beside the picture where one holds it, over the picture only where none does (1.4.3, #553)
-            val r0 = bandPic?.let { LayoutRules.popoverInBand(beside, opener ?: fallback, it, bands, 6 * d) } ?: beside
+            val rb = bandPic?.let { LayoutRules.popoverInBand(beside, opener ?: fallback, it, bands, 6 * d) } ?: beside
+            // still over the picture: over the left readout column, narrowed to it where it must be (1.4.4, #561)
+            val bp = bandPic
+            val room = colRoom
+            val r0 = if (bp != null && room != null && LayoutRules.overlaps(rb, bp))
+                LayoutRules.popoverOverColumn(rb, opener ?: fallback, room, 120 * d) ?: rb else rb
             // clear of the clock and battery pill (1.4.1, #539); where it can't be, the pill steps aside meanwhile
             val r = LayoutRules.clearOf(r0, pillRect, safe, 6 * d) ?: r0.also { place(battery, 0f, 0f, 0f, 0f, m) }
             if (BuildConfig.DEBUG && !m && r.contentEquals(lastPopover).not()) {
@@ -4660,6 +4750,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                         bandPic.let { bp ->
                             when {
                                 bp == null -> ""
+                                r0 !== rb -> ", over the left readout column (#561)"
                                 r0 !== beside -> ", moved into the free band beside the picture (#553)"
                                 LayoutRules.overlaps(r0, bp) -> ", over the picture: no band holds it (#553)"
                                 else -> ", beside the picture (#553)"

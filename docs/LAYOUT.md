@@ -30,8 +30,13 @@ and `ControlRules` and are unit-tested (`Release140Test`).
    backing with an edge, so it shows over the black margin too. The readouts it belongs to stay in view.
    Its form (a column or a strip) is decided before the layout. Sideways (1.4.3), where the popover would
    cover the picture but fits in a free band beside it (left, right, above or below, between the strips),
-   it opens there, nearest its control; otherwise it opens over the picture. (`LayoutRules.popover`,
-   `popoverSize`, `clearOf`, `popoverColumn`, `freeBands`, `popoverInBand`)
+   it opens there, nearest its control. Where no band holds it (a 16:9 or 2.39 frame on a phone leaves
+   bands about 21 px wide), it opens over the left readout column instead (1.4.4), made narrower to fit
+   the column where it must be, and centred on its control down the column. This was the slimmest of
+   the choices: the picture keeps its size and place, and the record button and tools stay clear,
+   which they would not over the control column. Only where even the column is too narrow (under
+   120 dp) does a popover lie over the picture. (`LayoutRules.popover`, `popoverSize`, `clearOf`,
+   `popoverColumn`, `freeBands`, `popoverInBand`, `popoverOverColumn`)
 5. **Only the controls turn.** With the system's auto-rotate off (or the screen kept still), Reelmark
    turns its controls to face the person. The picture keeps the box the screen's own layout gives a
    picture of its shape on the screen, so it neither shrinks nor moves through the turn. The clip's
@@ -56,14 +61,21 @@ and `ControlRules` and are unit-tested (`Release140Test`).
   left column, with the rotate and hide buttons at its foot. The tools and the record button are in the
   right rail, with the modes at the far edge. The clock and battery pill sits at the top of the mode
   strip, clear of the picture (1.4.3). The picture is centred between the left column's backing and the
-  control column. In Photo the mode buttons sit as a group around the shutter, and the histogram fills
-  the left column.
+  control column. In Photo the mode buttons sit as a tight group of 58 dp each around the shutter (1.4.4),
+  two level with it, and the histogram fills the left column. The strip has one even backing down its
+  whole length (1.4.4). (`LayoutRules.sidewaysStrip`)
 - **Tools** (1.4.3): the torch has its own button beside focus in Video and Photo, upright and sideways.
   The focus button says AF or MF.
 - **The zoom** (1.4.3): while it changes, its value shows above the middle of the picture on a dark pill,
-  turned to face the person.
+  turned to face the person. Since 1.4.4 it is a HUD view at the screen's own scale, at least 40 dp tall.
+  (`LayoutRules.zoomPillSize`, `zoomPillCentre`)
 - **The readouts upright** (1.4.3): on a narrow screen the captions get smaller (to 55 %), SHUTTER
-  becomes SHTR, and every auto mark turns into a dot, so nothing overlaps or is cut.
+  becomes SHTR, and every auto mark turns into a dot, so nothing overlaps or is cut. The whole row shares
+  one caption size (1.4.4).
+- **The top bar upright** (1.4.4): under 300 dp wide the round buttons are 30 dp and the storage chip
+  short ('3h44', its icon only where it fits), so the timecode keeps its room. The clock pill and the
+  resolution badge are sized in dp, and the pill is fitted to the picture's width.
+  (`ControlRules.topRow`, `chipFit`)
 - **Upright:** the storage chip, the clock and battery, the timecode and the round buttons in the top
   bar, with the readouts under it. Then the picture, then the tools, the histogram, the record button
   and the meters, and the modes at the foot.

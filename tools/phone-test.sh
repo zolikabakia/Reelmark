@@ -552,11 +552,15 @@ check photo-timing "$([ -n "$pic" ] && [ "$pic" -ge 0 ] 2>/dev/null && echo 1 ||
 # the shutter held 2 s: a burst at up to 10 a second, one tile in Media
 photo hold --el hold_burst_ms 2000 --ei hold_rate 10 --ei hold_max 50 --es hold_format jpeg --es shutter_hold burst
 bt=$(jv hold burst_taken)
+br=$(jv hold burst_rate); bc=$(jv hold burst_continuous)   # 1.4.3 (#557): the rate reached and whether the camera's burst ran
 adb shell am force-stop $PKG
 adb shell am start -n $PKG/.CineActivity --es open_tab media >/dev/null
 sleep 6
 adb exec-out screencap -p > "$OUT/screens/media-burst.png" 2>>"$LOG"
 check burst-hold "$([ "${bt:-0}" -ge 3 ] 2>/dev/null && echo 1 || echo 0)" "${bt:-0} pictures in a 2 s hold, up to 10 a second (one 'Burst of' tile: screens/media-burst.png)"
+# 1.4.4 (#573): the camera's continuous burst ran and reached at least 7 a second of the 10 set
+check burst-rate "$(awk -v r="${br:-0}" -v c="${bc:-}" 'BEGIN { print (c == "true" && r + 0 >= 7) ? 1 : 0 }')" \
+  "the held burst reached ${br:-?} a second (set 10, want >= 7), the camera's continuous burst: ${bc:-?}"
 echo ">>> Hold the shutter in the Photo mode for about two seconds: did a burst run with a counter, and is it one tile in Media? Type what you saw:"
 read -r burst_seen
 echo "burst by hand: $burst_seen" | tee -a "$OUT/by-hand.txt"
@@ -628,11 +632,48 @@ rec meter-mp4 "$MAIN" 12000 --es codec h264
 echo ">>> Now the VP9 take: clap twice again. Press Enter to start it."
 read -r _
 rec meter-vp9 "$MAIN" 12000 --es codec vp9
+# 1.4.4 (#565): the same VP9 take with no meter reader beside the recorder, so its sound can be compared with the one
+# above (the meter's own reader must neither silence nor degrade the clip's sound)
+echo ">>> One more VP9 take of 12 s, with the meter's reader off: clap twice again, as loud as before. Press Enter to start it."
+read -r _
+rec meter-vp9-off "$MAIN" 12000 --es codec vp9 --ez take_reader false
 echo ">>> Did the meter jump at once with each clap, in both takes? Type what you saw (e.g. mp4 ok, vp9 late):"
 read -r meter_seen
 echo "meter by hand: $meter_seen" | tee -a "$OUT/by-hand.txt"
 sleep 2
 check_meter_log "$OUT/logcat-reelmark.txt" "$n_meter" "$(took meter-vp9 codec_recorded)" "$OUT/meter-log.txt"
+# 1.4.4 (#565): the VP9 clip's sound with the meter's reader running against the one without it (ffmpeg volumedetect):
+# neither silent, their loudest moments (the claps) within 6 dB of each other
+vol() { ffmpeg -hide_banner -nostats -i "$1" -vn -af volumedetect -f null - 2>&1 | grep -oE "$2_volume: -?[0-9.]+" | grep -oE -- "-?[0-9.]+$" | head -1; }
+von="$OUT/clips/rec-meter-vp9.webm"; voff="$OUT/clips/rec-meter-vp9-off.webm"
+if ! command -v ffmpeg >/dev/null; then
+  check vp9-sound-meter skip "no ffmpeg: the VP9 clips' sound isn't compared (dnf install ffmpeg-free)"
+elif [ -f "$von" ] && [ -f "$voff" ]; then
+  mon=$(vol "$von" mean); xon=$(vol "$von" max); moff=$(vol "$voff" mean); xoff=$(vol "$voff" max)
+  check vp9-sound-meter "$(awk -v a="${mon:--99}" -v b="${moff:--99}" -v c="${xon:--99}" -v d="${xoff:--99}" \
+    'BEGIN { x = c - d; if (x < 0) x = -x; print (a > -70 && b > -70 && x <= 6) ? 1 : 0 }')" \
+    "VP9 sound with the meter's reader: mean ${mon:-?} dB, loudest ${xon:-?} dB; without it: mean ${moff:-?} dB, loudest ${xoff:-?} dB (want neither below -70 dB, the loudest within 6 dB)"
+else
+  check vp9-sound-meter skip "no VP9 clips to compare (the encoder may be missing: $(took meter-vp9 codec_recorded))"
+fi
+# 1.4.4 (#565): the meter's low-latency source read side by side with the recording's for 3 s; the app keeps their offset,
+# so the meter shows the level the clip records
+echo ">>> The meter's source is compared with the recording's for 3 seconds: press Enter, then TALK near the phone until told to stop."
+read -r _
+n_src=$(log_lines "$OUT/logcat-reelmark.txt")
+adb shell am force-stop $PKG
+adb shell am start -n $PKG/.CineActivity --ez meter_source_check true --es capture_mode video --ez exposure_auto true >/dev/null
+sleep 10
+echo ">>> You can stop talking."
+srcl=$(log_from "$OUT/logcat-reelmark.txt" "$n_src" | grep -F "meter source check (#565)" | tail -1 | sed 's/.*: meter source/meter source/')
+if [ -z "$srcl" ]; then
+  check meter-source skip "no source check line (an older APK, or the meter is off)"
+else
+  case "$srcl" in
+    *kept*) check meter-source 1 "$srcl";;
+    *) check meter-source skip "$srcl";;
+  esac
+fi
 # the labels turned (#413, #433): Reelmark's rotate button keeps its screen upright (no phone
 # setting changes), and you hold the phone sideways by hand
 adb shell am force-stop $PKG

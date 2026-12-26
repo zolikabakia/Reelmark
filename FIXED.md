@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(85).md](ISSUES(85).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(82).md](ISSUES(82).md); the rules for
 both lists are there.
 
 
@@ -495,3 +495,16 @@ both lists are there.
 | 558 | Tests | phone-test.sh: the custom 2.39:1 frame leaks into later takes, and the skipped ffprobe checks aren't said (Low) | 2026-12-26 | 2026-12-26 | Cycle 25 (1.4.3 validation): BASE resets video_frame, video_frame_custom and photo_aspect; photo_aspect read on any launch; the ffprobe message once; bash -n passes. |
 | 559 | Layout | In the sideways FPS popover the amber value line pokes out 2 px left of the value box (Low) | 2026-12-26 | 2026-12-26 | Cycle 25 (1.4.3 validation): the line starts at the box's right edge and the box is drawn over it; no amber left of the box in the crop. |
 | 560 | Layout | At a small screen with large text, upright readout labels overlap and TINT is cut (Low) | 2026-12-26 | 2026-12-26 | Cycle 25 (1.4.3 validation): captions shrink, then SHTR, then ellipsis; uniform dots; at 540x1200 every caption whole at font scale 1.0-2.0. |
+| 553 | Layout | Sideways, popovers cover the picture though there is free room, and the picture isn't centred (Medium) | 2026-12-26 | 2026-12-26 | Cycle 26 (1.4.4 validation): completed by #561 (verified in cycle 26). |
+| 554 | Layout | Photo mode sideways: a big empty space right of the shutter (Low) | 2026-12-26 | 2026-12-26 | Cycle 26 (1.4.4 validation): completed by #562 (verified in cycle 26). |
+| 561 | Layout | Sideways on 16:9 and 2.39 frames, popovers still open over the picture (Medium) | 2026-12-26 | 2026-12-26 | Cycle 26 (1.4.4 validation): popoverOverColumn puts column popovers over the left readout column, narrowed to its room; every 16:9 and 2.39 popover in build/r47_bands.txt opens there, the picture clear (see-through backing is a new item). |
+| 562 | Layout | Photo sideways: still a tab-free gap beside the shutter (Low) | 2026-12-26 | 2026-12-26 | Cycle 26 (1.4.4 validation): PHOTO_TAB_DP 58 and the group centred on the shutter: tabs sit level with the shutter in Photo sideways both ways. |
+| 563 | Layout | The zoom pill is drawn at about 40 % of its size (Medium) | 2026-12-26 | 2026-12-26 | Cycle 26 (1.4.4 validation): the zoom pill is a HUD view at least 40 dp tall (about 114 px at 420 dpi), readable upright and sideways; a real pinch is for the phone. |
+| 564 | Sound | A last take level can stick on the meter after the stop (Low) | 2026-12-26 | 2026-12-26 | Cycle 26 (1.4.4 validation): showTakeLevel guarded by MeterChain.takeLevelShows including takeMeterOn; the stopping case tested. |
+| 566 | Layout | Photo with the controls turned by Reelmark: the tab strip's backing stops short (Low) | 2026-12-26 | 2026-12-26 | Cycle 26 (1.4.4 validation): tabBack spans the whole strip sideways; the turned Photo strip is one even band. |
+| 567 | Tests | The sideways pill and Photo tab placement have no wiring tests (Low) | 2026-12-26 | 2026-12-26 | Cycle 26 (1.4.4 validation): LayoutRules.sidewaysStrip is pure and CineActivity places pill, tabs and backing from it; tested at 1080x2400. |
+| 568 | Layout | At 540 px wide the storage chip and timecode are cut (Medium) | 2026-12-26 | 2026-12-26 | Cycle 26 (1.4.4 validation): ControlRules.topRow / chipFit / shortRemaining: at 540x1200 the chip reads '3h44' and the timecode is whole. |
+| 569 | Layout | With large text the clock pill grows wider than the picture (Low) | 2026-12-26 | 2026-12-26 | Cycle 26 (1.4.4 validation): the pill is sized in dp within the picture's width less 8 dp; at font scale 2.0 inside the picture (its test is weak, a new item). |
+| 570 | Layout | Narrow readout captions are different sizes in one row (Low) | 2026-12-26 | 2026-12-26 | Cycle 26 (1.4.4 validation): one caption scale (rowScale) across the readouts; one size at 540x1200. |
+| 572 | Photo | Two burst captures bunch up after a save-queue wait (Low) | 2026-12-26 | 2026-12-26 | Cycle 26 (1.4.4 validation): ReelmarkBurstClock: the next slot a full interval after a late fire, no bunching; emulator 9.0 a second at 10. |
+| 573 | Tests | phone-test does not check the burst rate (Low) | 2026-12-26 | 2026-12-26 | Cycle 26 (1.4.4 validation): phone-test prints burst_rate and burst_continuous and checks rate >= 7 with continuous true; bash -n passes. |

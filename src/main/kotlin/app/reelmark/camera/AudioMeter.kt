@@ -46,6 +46,9 @@ internal class AudioMeter(
     interface Mic : Reader {
         fun start()
 
+        /** The input it reads (a MediaRecorder.AudioSource; -1 unknown, a test's fake). */
+        val source: Int get() = -1
+
         /** Makes a blocked read() return; may be called from any thread. */
         fun stop()
 
@@ -111,7 +114,11 @@ internal class AudioMeter(
             if (!r.running)      // stopped while opening
                 return
             m.start()
-            loop(m, channels, vu, r) { l, rr -> post { out.onLevels(l, rr) } }
+            // the meter's source heard as the recording's (1.4.4, #565): its offset from the recording's source, measured
+            // side by side by the source check and kept per pair
+            val off = if (m.source >= 0 && m.source != source) sourceOffsetDb(m.source, source) else 0f
+            if (off != 0f) note(String.format(java.util.Locale.US, "meter reader (#565): source %d read %+.1f dB to match the recording's %d", m.source, off, source))
+            loop(m, channels, vu, r) { l, rr -> post { out.onLevels(MeterChain.calibrated(l, off), MeterChain.calibrated(rr, off)) } }
         } catch (e: Exception) {
             warn("meter stopped", e)
         } finally {
@@ -165,6 +172,56 @@ internal class AudioMeter(
     }
 
     companion object {
+        /** The meter source's offset (dB) from the recording's (meter source, recording source; 1.4.4, #565). Set by the
+         *  camera screen from what the source check kept; 0 until measured. */
+        @Volatile var sourceOffsetDb: (Int, Int) -> Float = { _, _ -> 0f }
+
+        /** Reads the meter's source and the recording's [recSource] side by side for [ms] (1.4.4, #565) and returns the
+         *  meter source, its rms level and the recording source's (dBFS), or null when the two couldn't be opened
+         *  together. Blocks: run it off the screen's thread, with the meter stopped. */
+        @SuppressLint("MissingPermission")
+        fun compareSources(recSource: Int, ms: Long): FloatArray? {
+            val cfg = AudioFormat.CHANNEL_IN_MONO
+            val min = AudioRecord.getMinBufferSize(RATE, cfg, AudioFormat.ENCODING_PCM_16BIT)
+            if (min <= 0) return null
+            fun open(s: Int): AudioRecord? = try {
+                AudioRecord(s, RATE, cfg, AudioFormat.ENCODING_PCM_16BIT, min * 4).takeIf { it.state == AudioRecord.STATE_INITIALIZED }
+            } catch (_: Exception) {
+                null
+            }
+            val ms0 = MeterChain.meterSources(recSource, android.os.Build.VERSION.SDK_INT).firstOrNull { it != recSource } ?: return null
+            val a = open(ms0) ?: return null
+            val b = open(recSource) ?: run { a.release(); return null }
+            return try {
+                a.startRecording()
+                b.startRecording()
+                val bufA = ShortArray(RATE / 100)
+                val bufB = ShortArray(RATE / 100)
+                var sa = 0.0
+                var sb = 0.0
+                var na = 0L
+                var nb = 0L
+                val end = android.os.SystemClock.uptimeMillis() + ms
+                while (android.os.SystemClock.uptimeMillis() < end) {
+                    val ga = a.read(bufA, 0, bufA.size)
+                    for (i in 0 until maxOf(0, ga)) { val v = bufA[i] / 32768.0; sa += v * v }
+                    na += maxOf(0, ga)
+                    val gb = b.read(bufB, 0, bufB.size)
+                    for (i in 0 until maxOf(0, gb)) { val v = bufB[i] / 32768.0; sb += v * v }
+                    nb += maxOf(0, gb)
+                }
+                fun db(s: Double, n: Long): Float { val r = rmsOf(s, n); return if (r <= 1e-5) -90f else (20 * log10(r)).toFloat() }
+                floatArrayOf(ms0.toFloat(), db(sa, na), db(sb, nb))
+            } catch (e: Exception) {
+                warn("source check failed", e)
+                null
+            } finally {
+                try { a.stop(); b.stop() } catch (_: Exception) { }
+                a.release()
+                b.release()
+            }
+        }
+
         /** The rms of [n] samples whose squares (0..1 full scale) add up to [sumSq] (#431). */
         fun rmsOf(sumSq: Double, n: Long): Double = if (n <= 0) 0.0 else Math.sqrt(sumSq / n)
 
@@ -242,7 +299,9 @@ internal class AudioMeter(
             val rec = found ?: return null
             if (device != null)
                 rec.setPreferredDevice(device)
+            val chosen = MeterChain.meterSources(source, android.os.Build.VERSION.SDK_INT).firstOrNull { s -> s == rec.audioSource } ?: rec.audioSource
             return object : Mic {
+                override val source: Int = chosen
                 @Volatile private var framesRead = 0L
                 private val ts = android.media.AudioTimestamp()
                 override fun start() = rec.startRecording()

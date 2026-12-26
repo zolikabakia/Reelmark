@@ -52,6 +52,7 @@ class Release146Test {
             override fun stopCameraBurst() { did += "stop camera burst" }
             override fun clearBurstFlag() { did += "clear flag" }
             override fun waitForLastCapture() { did += "wait for the last capture" }
+            override fun freeShutter() { did += "free shutter" }   // (abstract since 1.4.8, #595; not run when the camera is busy)
             override fun endHold() { did += "end hold" }
         })
         assertEquals(listOf("stop camera burst", "clear flag", "wait for the last capture", "end hold"), did)

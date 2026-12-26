@@ -54,6 +54,10 @@ class Release147Test {
         val refuse = pm.substring(pm.indexOf("private fun refuseHoldBurst"), pm.indexOf("private val refusal = "))
         assertTrue("the steps chosen by whether the camera is busy (#591)", refuse.contains("}, cameraBusy())"))
         assertTrue("the shutter freed in its step", refuse.contains("override fun freeShutter()"))
+        // (1.4.8, #595) its body really frees it: the state back to IDLE and the press forgotten
+        val free = refuse.substring(refuse.indexOf("override fun freeShutter() {")).substringBefore("\n            }")
+        assertTrue("freeShutter sets the state to IDLE", free.contains("state = State.IDLE"))
+        assertTrue("freeShutter calls presses.done()", free.contains("presses.done()"))
         for (h in listOf("fun onCameraClosed() = a.ui.post {", "fun onError() = a.ui.post {")) {
             val body = pm.substring(pm.indexOf(h)).substringBefore("\n    fun ")
             assertTrue("$h cancels the refusal's wait (#592)", body.contains("refusal.cancel()"))

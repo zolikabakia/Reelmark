@@ -146,8 +146,9 @@ object PhotoRules {
         fun waitForLastCapture()
         fun endHold()
 
-        /** The shutter free again at once (1.4.7, #591). */
-        fun freeShutter() {}
+        /** The shutter free again at once (1.4.7, #591; abstract since 1.4.8, #595: an empty default left a shutter that
+         *  was never freed unnoticed). */
+        fun freeShutter()
     }
 
     /** Runs a refusal's steps in [REFUSE_STEPS]' order (1.4.6, #587: PhotoMode's sequence, which the tests can now see).

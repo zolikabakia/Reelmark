@@ -11,10 +11,10 @@ themselves; a separate review or the person checks the proof and moves it.
 
 | | Count |
 |---|---|
-| Open | 3 |
+| Open | 2 |
 | Fixed in part | 2 |
 | Fixed, not yet verified by a separate check | 66 |
-| Total here | 71 |
+| Total here | 70 |
 
 Review cycle 1 (2026-12-22, four medium-depth reviews of Reelmark's own code, its engine changes, tools and build; see [REVIEW.md](REVIEW.md)) added #27-#74: 4 High, 19 Medium, 25 Low.
 
@@ -277,6 +277,10 @@ Review cycle 28 (1.4.6 validation) (2026-12-26) verified 7 fixes (moved to FIXED
 
 Review cycle 29 (1.4.7 validation) (2026-12-26) verified 4 fixes (moved to FIXED.md), found 0 fixed only in part, and added #595-#595: 0 High, 0 Medium, 1 Low.
 
+1.4.8 (2026-12-26, the validation of 1.4.7): #595: RefuseOps.freeShutter abstract and PhotoMode's freeShutter body checked (two reverts fail, build/r51_revert.txt). #25, #502 and #542 need the test phone. No behaviour changed. Counted by each row's latest status (a 'fixed in part, see #N' note whose #N have all left this list is history): 2 open (#25, #502), 2 fixed in part (#151, #157), 67 fixed but not verified. Version 1.4.8 (code 42). **Test phone:** #542 by eye in Media, #502.
+
+Review cycle 30 (1.4.8 validation) (2026-12-26) verified 1 fix (#595, moved to FIXED.md), found 0 fixed only in part, and added nothing new.
+
 ## Work list
 
 | # | Area | Finding | Status |
@@ -351,7 +355,6 @@ Review cycle 29 (1.4.7 validation) (2026-12-26) verified 4 fixes (moved to FIXED
 | 487 | Layout | In the column layout a toast lies over an open panel's top chips (Low). Found 2026-12-24, review cycle 20 (1.2.1 validation). | Fixed 2026-12-24 (1.2.2): in the column layout a message lies over the timecode while a panel is open (one line, cut short), above the panel, and under the timecode otherwise. To verify: Release122Test aMessageClearsAnOpenPanelInTheColumn (fails with the message under the timecode again, build/r35_revert.py, output in build/r35_revert.txt); emulator 2026-12-24 (build/r35_toast.py at 1080x2400 / 420 dpi turned once): over the timecode, clear of each open panel's chips, the app logging 378x91 px, one line (local sheet shots/r35/toast/). **Fixed in part, see #501** (cycle 20 (1.2.2 validation)). Fixed again 2026-12-25 by #501 (1.3.0; not yet verified). |
 | 502 | Layout | The camera screen can go black with the rotate button locked sideways the other way and the level on (Medium). Found 2026-12-24, review cycle 20 (1.2.2 validation). | Open (2026-12-25, needs the test phone): not reproduced on the emulator in 60 frames with the 1.3.0 build: rotate_to 3 with the level on, the phone in its four poses five times (build/r36_black.py, build/r36_black_before.txt: 0 black of 20) and the whole 1.2.2 Video orientation sheet again (build/r36_orient_check.txt: 0 black of 40), so the logs show no race to fix. The 1.2.2 frames were black over the whole display, the status-bar strip included (0.0), which an app's own window can't do: that points to the emulator's display or capture, and the same emulator session later lost its whole display (the home screen too). Left open until the test phone shows it or shows it doesn't. |
 | 542 | Recording | Check the direction lock's arrow against what the clip holds (Low). Found 2026-12-25, review cycle 22 (1.4.0 validation). | Fixed 2026-12-25 (1.4.1): checked on the emulator; no fix needed. With the system's auto-rotate off, takes were made held upright and each way sideways without the lock, then held upright locked each sideways way, and held sideways locked upright (build/r43_lock.py, output in build/r43_lock.txt; HEVC in MP4). Each locked take's still is the view the phone had, turned so that the arrow's direction is up: mean differences of 4.7, 1.6 and 2.2 (0-255), against 39.2, 38.9 and 67.7 turned the other way. The sizes are the ones the lock asks for (1280x720 locked sideways, 720x1280 locked upright). The app now logs where the arrow points ('lock mark (#542)'). **Test phone only:** the final check by eye, a take locked each way checked in Media. Cycle 23 (1.4.1 validation): not verified: emulator stills agree with the arrow (from the logged recLockUp); the take by eye in Media needs the test phone. |
-| 595 | Tests | Nothing tests that freeShutter really frees the shutter (Low). Found 2026-12-26, review cycle 29 (1.4.7 validation). | Open |
 
 ## Reference folder
 
@@ -946,12 +949,3 @@ The 1.3.5 phone test's screenshots (local phone-results/orient-20261225-151823, 
 ## Review cycle 28 (1.4.6 validation) findings in full
 
 ## Review cycle 29 (1.4.7 validation) findings in full
-
-### - [ ] 595. Nothing tests that freeShutter really frees the shutter (Low)
-
-- **Status:** Open
-- **Found:** 2026-12-26, review cycle 29 (1.4.7 validation)
-
-`PhotoRules.RefuseOps.freeShutter (empty default), Release147Test.theRefusalAndTheEngineAreWiredIn`: in the not-busy refusal no timeout is posted, so if freeShutter were not overridden or its body emptied the shutter would stay CAPTURING (the dead shutter of #571); no test would fail. The current code is correct.
-
-**Fix:** make freeShutter abstract, or have the wiring test check its body sets IDLE and calls presses.done(). **Test:** a revert that empties the freeShutter body in PhotoMode.kt fails.

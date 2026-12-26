@@ -9,6 +9,13 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.4.8 (2026-12-26)
+
+From the check of 1.4.7:
+
+- **Tests** (`#595`): a test now catches it if a refused burst ever fails to free the shutter. The app
+  itself behaves as in 1.4.7.
+
 ## 1.4.7 (2026-12-26)
 
 Fixes from the check of 1.4.6:

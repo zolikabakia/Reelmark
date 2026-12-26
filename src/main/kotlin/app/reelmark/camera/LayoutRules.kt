@@ -85,15 +85,22 @@ object LayoutRules {
 
     // ---- the clock and battery pill (1.4.1, #538) ----
 
-    /** The pill's width and lines for its text ([oneLine] wide on one line, the clock [clockW] and the battery [battW]
-     *  wide when stacked) with [pad] of padding in [room] (1.4.1, #538: upright it sat in a fixed 64 dp box on one line
-     *  and lost the battery): one line when it fits, else the battery under the clock, else stacked in all the room
-     *  there is (the words then made smaller to fit, never cut silently). Returns width, lines. */
-    fun pillFit(oneLine: Float, clockW: Float, battW: Float, pad: Float, room: Float): Pair<Float, Int> {
-        if (oneLine + pad <= room) return (oneLine + pad) to 1
-        val stacked = maxOf(clockW, battW) + pad
-        return minOf(stacked, room) to 2
+    /** The pill's width, lines and text scale for its words ([oneLine] wide on one line, the clock [clockW] and the battery
+     *  [battW] wide when stacked, all at the pill's own text size) with [pad] of padding in [room] (1.4.1, #538: upright it
+     *  sat in a fixed 64 dp box on one line and lost the battery): one line when it fits; else the battery under the clock;
+     *  else stacked and the words made smaller to fit, down to [MIN_PILL_SCALE] (1.4.2, #549: 1.4.1's note said so but
+     *  nothing shrank them, and a narrow room cut them with an ellipsis). Only below that are they cut, with an ellipsis.
+     *  Returns width, lines, scale. */
+    fun pillFit(oneLine: Float, clockW: Float, battW: Float, pad: Float, room: Float): Triple<Float, Int, Float> {
+        if (oneLine + pad <= room) return Triple(oneLine + pad, 1, 1f)
+        val widest = maxOf(clockW, battW)
+        if (widest + pad <= room) return Triple(widest + pad, 2, 1f)
+        val scale = if (widest > 0f) ((room - pad) / widest).coerceIn(MIN_PILL_SCALE, 1f) else 1f
+        return Triple(minOf(widest * scale + pad, room), 2, scale)
     }
+
+    /** The smallest the pill's words are made to fit (1.4.2, #549): 70 % of their size. */
+    const val MIN_PILL_SCALE = 0.7f
 
     // ---- popovers (1.4.1, #539, #543) ----
 

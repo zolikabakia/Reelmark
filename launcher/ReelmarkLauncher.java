@@ -236,8 +236,10 @@ public final class ReelmarkLauncher {
             return null;
         System.out.println("No device connected: starting the emulator " + avd + " (hidden window)...");
         // -writable-system: the extra front lenses live in a system overlay (docs/EMULATOR.md)
+        // software rendering (1.4.2): the host GPU path hung the emulator again and again (1.3.0), and every check since
+        // has run on -gpu swiftshader_indirect. A cold boot still takes minutes: the checks are run on a running emulator
         ProcessBuilder pb = new ProcessBuilder(exe.getPath(), "-avd", avd, "-writable-system",
-                "-qt-hide-window", "-no-boot-anim");
+                "-qt-hide-window", "-no-boot-anim", "-gpu", "swiftshader_indirect");
         pb.environment().put("ANDROID_HOME", sdk.getPath());   // in this process only
         pb.environment().put("ANDROID_SDK_ROOT", sdk.getPath());
         File log = new File(System.getProperty("java.io.tmpdir"), "reelmark-emulator.log");

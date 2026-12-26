@@ -16,11 +16,13 @@ class Release141Test {
     @Test
     fun thePillFitsItsWordsOrStacksThem() {
         // one line where it fits
-        assertEquals(130f to 1, LayoutRules.pillFit(110f, 50f, 40f, 20f, 300f))
+        assertEquals(Triple(130f, 1, 1f), LayoutRules.pillFit(110f, 50f, 40f, 20f, 300f))
         // no room for one line: the battery under the clock, as wide as the wider of the two
-        assertEquals(70f to 2, LayoutRules.pillFit(110f, 50f, 40f, 20f, 100f))
-        // not even that: stacked in all the room there is
-        assertEquals(60f to 2, LayoutRules.pillFit(110f, 50f, 40f, 20f, 60f))
+        assertEquals(Triple(70f, 2, 1f), LayoutRules.pillFit(110f, 50f, 40f, 20f, 100f))
+        // not even that: stacked in all the room there is, the words made smaller (1.4.2, #549)
+        val narrow = LayoutRules.pillFit(110f, 50f, 40f, 20f, 60f)
+        assertEquals(60f, narrow.first, 0.01f)
+        assertEquals(2, narrow.second)
         // the clock never breaks inside itself, only before the battery
         assertEquals("4:05\u00A0PM  82%", LayoutRules.statusLine("4:05 PM", 82, false))
     }

@@ -135,6 +135,8 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         val was = mode
         mode = m
         stabWhySaid = false
+        // the stabiliser popover's message goes with it (1.4.2, #548)
+        if (was == Mode.STAB && m != Mode.STAB) a.hideToastIf(STAB_NONE)
         subTool = -1
         refresh()
         // the pause button moves beside an open panel sideways (#339); the storage card steps aside
@@ -1243,7 +1245,8 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
             val share = if (cols.size > 1) (if (w < 200 * d) 0.34f else 0.3f) else 0.42f
             val chipW = if (hasRuler) minOf(w * share, 80 * d) else w / maxOf(1, cols.size)
             var x = if (hasRuler) w - chipW * cols.size else 0f
-            if (hasRuler) put(ruler, 0f, top, x, h, m) else put(ruler, 0f, 0f, 0f, 0f, m)
+            // the ruler (and its value box) inset by the popover's padding from its left edge (1.4.2, #550: flush on it)
+            if (hasRuler) put(ruler, RULER_INSET_DP * d, top, x, h, m) else put(ruler, 0f, 0f, 0f, 0f, m)
             for (c in listOf(chips, sub)) {
                 if (c.visibility != VISIBLE) {
                     put(c, 0f, 0f, 0f, 0f, m)
@@ -1255,8 +1258,9 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
         }
 
         override fun onDraw(c: Canvas) {
+            // the popover's edge is its rounded outline only (1.4.2, #547: a straight line was also drawn along the top,
+            // past the rounded corners)
             if (!landscape) {
-                c.drawLine(0f, 0f, width.toFloat(), 0f, divider)
                 if (ruler.visibility == VISIBLE)
                     c.drawLine(0f, ruler.top.toFloat(), ruler.right.toFloat(), ruler.top.toFloat(), divider)
             }
@@ -1269,6 +1273,9 @@ internal class ControlPanel(private val a: CineActivity) : RulerView.Listener {
     }
 
     companion object {
+        /** The sideways ruler's inset from the popover's left edge, dp (1.4.2, #550): LayoutRules.popoverSize's padding. */
+        const val RULER_INSET_DP = 8f
+
         /** What the stabiliser popover says when the lens can't stabilise video (1.4.1, #544). */
         const val STAB_NONE = "This lens has no video stabilisation: On is off"
 

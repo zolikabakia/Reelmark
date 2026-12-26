@@ -768,6 +768,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             for (k in listOf(Prefs.THEME, Prefs.LEVEL_COLOUR, Prefs.LEVEL_WEIGHT, Prefs.PREVIEW_LAYOUT, Prefs.LEVEL_STYLE)) intent.getStringExtra(k)?.let { Prefs.put(k, it) }
             if (intent.hasExtra("level_on")) Prefs.put(Prefs.LEVEL_ON, intent.getBooleanExtra("level_on", true))
             testCornerPx = intent.getIntExtra("test_corner_px", 0)
+            // 1.4.2 (#546): a popover opened once the camera is up, for the turn and layout-switch checks
+            if (intent.hasExtra("open_cell")) intent.getIntExtra("open_cell", -1).let { c -> ui.postDelayed({ if (c >= 0) panel.toggleCell(c) }, 4500) }
+            if (intent.hasExtra("open_tool")) intent.getIntExtra("open_tool", -1).let { t -> ui.postDelayed({ if (t >= 0) panel.toggleTool(t) }, 4500) }
         }
         // any test: exposure, white balance and focus automatic and no lock (phone-test's
         // baseline before every take, 0.5.1: a long press's lock kept run 2's takes dark)
@@ -1014,7 +1017,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         tabs.setCurrent(tabBar(TAB_CAMERA, photo.on))
 
         toast = label(14f)
-        toast.setBackgroundColor((0xE0 shl 24) or (Theme.PANEL and 0xFFFFFF))
+        // an opaque backing a shade lighter than the panels, with an edge, so it shows wherever it lies, the readouts
+        // included (1.4.2, #548: at 88 % of the panels' own colour it was lost over them)
+        toast.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(Theme.PANEL_HI)
+            cornerRadius = Theme.dp(10f)
+            setStroke(maxOf(1, (Theme.dp(1f) * Theme.strokeScale).roundToInt()), Theme.TEXT_OFF)
+        }
         toast.setPadding(Theme.dpi(14f), Theme.dpi(8f), Theme.dpi(14f), Theme.dpi(8f))
         toast.visibility = View.GONE
         root.addView(toast)
@@ -1072,6 +1081,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        applyPanelForm()   // a resized window may change the sideways layout under an open popover (1.4.2, #546)
         val l = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
         if (l != landscape) {
             landscape = l
@@ -1294,7 +1304,25 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** The open popover's form, a column or a strip, set before the layout (1.4.1, #543: 1.4.0 set it inside the layout
      *  pass, which could ask for another layout from inside one). */
     internal fun applyPanelForm() {
-        if (::panel.isInitialized) panel.setLandscape(LayoutRules.popoverColumn(layLand, lastLandSide, panel.openCell() >= 0))
+        if (::panel.isInitialized) panel.setLandscape(LayoutRules.popoverColumn(layLand, if (layLand) comingLandSide() else lastLandSide,
+                panel.openCell() >= 0))
+    }
+
+    /** Whether the coming sideways layout has the left column (else the strips), from the window's size now, the safe area
+     *  and the controls' turn (1.4.2, #546): a window resized with a popover open changes it before the layout pass sees
+     *  it, so the popover's form is set beforehand. */
+    private fun comingLandSide(): Boolean {
+        val b = windowManager.currentWindowMetrics.bounds
+        if (b.width() <= 0 || b.height() <= 0) return lastLandSide
+        val turn = Math.round(glyphTarget)
+        val quarter = turn % 180 != 0
+        val w = (if (quarter) b.height() else b.width()).toFloat()
+        val h = (if (quarter) b.width() else b.height()).toFloat()
+        val ins = ControlRules.personInsets(barInsets.left.toFloat(), barInsets.top.toFloat(), barInsets.right.toFloat(),
+                barInsets.bottom.toFloat(), turn)
+        val shape = if (frameVertical()) 1f / frameRatio() else frameRatio()
+        return ControlRules.landscapeLayout(ControlRules.PreviewLayout.of(Prefs.str(Prefs.PREVIEW_LAYOUT)), ins[0], ins[1], w - ins[2],
+                h - ins[3], shape, Theme.dp(1f)).side
     }
 
     /** The controls are turned from the screen now (1.4.0, #537): they lie over the picture's edges, on translucent backings. */
@@ -3932,6 +3960,15 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         readouts.alpha = 1f
     }
 
+    /** The message [msg] goes at once if it is the one showing (1.4.2, #548: the stabiliser popover's message outlived it). */
+    internal fun hideToastIf(msg: String) {
+        if (toast.visibility == View.VISIBLE && toast.text?.toString() == msg) {
+            ui.removeCallbacks(hideToast)
+            hideToast.run()
+            root.requestLayout()
+        }
+    }
+
     /** The message lies over the top strip's readouts (a panel open in the strip layout): they fade under it
      *  while it shows, so no words lie over words (1.3.0, #504). */
     private var toastOverReadouts = false
@@ -4249,7 +4286,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             val tl = left + 16 * d + chipW
             // the clock and battery pill over the picture's top edge, sized to its words (1.4.1, #538: in the top bar it had
             // a fixed 64 dp box and lost the battery); in fill under the readouts
-            placePill((p[0] + p[2]) / 2, maxOf(p[1], u.read[3]) + 6 * d, p[2] - p[0] - 24 * d, m)
+            placePill((p[0] + p[2]) / 2, maxOf(p[1], u.read[3]) + 6 * d, right - left - 16 * d, m)   // the screen's width, past the picture if need be (1.4.2, #549)
             place(timecode, tl, u.top[1] + 4 * d, right - 24 * d - 2 * bs, u.top[3] - 4 * d, m)
             place(resBadge, 0f, 0f, 0f, 0f, m)
             place(readouts, left + 4 * d, u.read[1], right - 4 * d, u.read[3], m)
@@ -4282,6 +4319,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             }
         }
 
+        /** The pill's own text size (12 sp) and a paint to measure its words at it (1.4.2, #549). */
+        private val pillBasePx = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics)
+        private val pillPaint = android.text.TextPaint()
+
         /** Where the clock and battery pill is in the person's frame (null: not shown), for the popovers to keep clear of. */
         private var pillRect: FloatArray? = null
 
@@ -4295,10 +4336,16 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             }
             val t = battery.text.toString()
             val parts = t.split("  ", limit = 2)
-            val p = battery.paint
+            // measured at the pill's own size, then made smaller where the room needs it (1.4.2, #549)
+            pillPaint.set(battery.paint)
+            pillPaint.textSize = pillBasePx
             val pad = (battery.paddingLeft + battery.paddingRight).toFloat() + 2f
-            val (w, lines) = LayoutRules.pillFit(p.measureText(t), p.measureText(parts[0]), p.measureText(parts.getOrElse(1) { "" }), pad, room)
-            val h = battery.lineHeight * lines + battery.paddingTop + battery.paddingBottom.toFloat()
+            val (w, lines, scale) = LayoutRules.pillFit(pillPaint.measureText(t), pillPaint.measureText(parts[0]),
+                    pillPaint.measureText(parts.getOrElse(1) { "" }), pad, room)
+            val want = pillBasePx * scale
+            // set after this pass, never inside it (a new text size asks for a layout)
+            if (kotlin.math.abs(battery.textSize - want) > 0.5f) ui.post { battery.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, want) }
+            val h = (pillPaint.fontSpacing * scale) * lines + battery.paddingTop + battery.paddingBottom.toFloat()
             val r = floatArrayOf(cx - w / 2, top, cx + w / 2, top + h)
             pillRect = r
             place(battery, r[0], r[1], r[2], r[3], m)

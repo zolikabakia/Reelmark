@@ -11,10 +11,10 @@ themselves; a separate review or the person checks the proof and moves it.
 
 | | Count |
 |---|---|
-| Open | 7 |
-| Fixed in part | 3 |
+| Open | 12 |
+| Fixed in part | 2 |
 | Fixed, not yet verified by a separate check | 66 |
-| Total here | 76 |
+| Total here | 80 |
 
 Review cycle 1 (2026-12-22, four medium-depth reviews of Reelmark's own code, its engine changes, tools and build; see [REVIEW.md](REVIEW.md)) added #27-#74: 4 High, 19 Medium, 25 Low.
 
@@ -253,6 +253,10 @@ Review cycle 22 (1.4.0 validation) (2026-12-25) verified 12 fixes (moved to FIXE
 
 Review cycle 23 (1.4.1 validation) (2026-12-25) verified 8 fixes (moved to FIXED.md), found 1 fixed only in part, and added #546-#550: 0 High, 0 Medium, 5 Low.
 
+1.4.2 (2026-12-25, the validation of 1.4.1): the whole list: #546 (the popover's form proved never set inside a layout pass, by an emulator run that turns the phone and switches layouts with popovers open: 0 '#543' lines, 28 with the fix reverted), so #543 is fixed again; #547 (the popovers' edge only along their rounded outline), #548 (messages on an opaque backing, the stabiliser one gone with its popover), #549 (the clock pill's words made smaller before they are cut) and #550 (the frame-rate ruler inset). #25, #502 and #542 need the test phone. Unit test: Release142Test (fails reverted, build/r44_revert.txt); emulator: build/r44_form_after.txt, build/r44_form_revert.txt; screenshots of every popover at 1080x2400 and of the pill at 540x1200 with large text. Counted by each row's latest status: 2 open (#25, #502), 3 fixed in part (#151, #157, #365), 71 fixed but not verified. Version 1.4.2 (code 36). **Test phone only:** #542 by eye in Media, #502.
+
+Review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test) (2026-12-26) verified 6 fixes (moved to FIXED.md), found 0 fixed only in part, and added #551-#560: 0 High, 5 Medium, 5 Low.
+
 ## Work list
 
 | # | Area | Finding | Status |
@@ -327,12 +331,16 @@ Review cycle 23 (1.4.1 validation) (2026-12-25) verified 8 fixes (moved to FIXED
 | 487 | Layout | In the column layout a toast lies over an open panel's top chips (Low). Found 2026-12-24, review cycle 20 (1.2.1 validation). | Fixed 2026-12-24 (1.2.2): in the column layout a message lies over the timecode while a panel is open (one line, cut short), above the panel, and under the timecode otherwise. To verify: Release122Test aMessageClearsAnOpenPanelInTheColumn (fails with the message under the timecode again, build/r35_revert.py, output in build/r35_revert.txt); emulator 2026-12-24 (build/r35_toast.py at 1080x2400 / 420 dpi turned once): over the timecode, clear of each open panel's chips, the app logging 378x91 px, one line (local sheet shots/r35/toast/). **Fixed in part, see #501** (cycle 20 (1.2.2 validation)). Fixed again 2026-12-25 by #501 (1.3.0; not yet verified). |
 | 502 | Layout | The camera screen can go black with the rotate button locked sideways the other way and the level on (Medium). Found 2026-12-24, review cycle 20 (1.2.2 validation). | Open (2026-12-25, needs the test phone): not reproduced on the emulator in 60 frames with the 1.3.0 build: rotate_to 3 with the level on, the phone in its four poses five times (build/r36_black.py, build/r36_black_before.txt: 0 black of 20) and the whole 1.2.2 Video orientation sheet again (build/r36_orient_check.txt: 0 black of 40), so the logs show no race to fix. The 1.2.2 frames were black over the whole display, the status-bar strip included (0.0), which an app's own window can't do: that points to the emulator's display or capture, and the same emulator session later lost its whole display (the home screen too). Left open until the test phone shows it or shows it doesn't. |
 | 542 | Recording | Check the direction lock's arrow against what the clip holds (Low). Found 2026-12-25, review cycle 22 (1.4.0 validation). | Fixed 2026-12-25 (1.4.1): checked on the emulator; no fix needed. With the system's auto-rotate off, takes were made held upright and each way sideways without the lock, then held upright locked each sideways way, and held sideways locked upright (build/r43_lock.py, output in build/r43_lock.txt; HEVC in MP4). Each locked take's still is the view the phone had, turned so that the arrow's direction is up: mean differences of 4.7, 1.6 and 2.2 (0-255), against 39.2, 38.9 and 67.7 turned the other way. The sizes are the ones the lock asks for (1280x720 locked sideways, 720x1280 locked upright). The app now logs where the arrow points ('lock mark (#542)'). **Test phone only:** the final check by eye, a take locked each way checked in Media. Cycle 23 (1.4.1 validation): not verified: emulator stills agree with the arrow (from the logged recLockUp); the take by eye in Media needs the test phone. |
-| 543 | Layout | Popover placement flips a panel's orientation inside a layout pass (Low). Found 2026-12-25, review cycle 22 (1.4.0 validation). | Fixed 2026-12-25 (1.4.1): the popover's form (a column or a strip) is worked out before the layout (LayoutRules.popoverColumn), applied when a popover opens, when the controls turn and after a pass that changed the sideways layout, never inside it. A debug build logs a form changed during a layout pass; there was none in the popover screenshots. To verify: Release141Test thePopoversFormIsKnownBeforeTheLayout (fails reverted, build/r43_revert.py, output in build/r43_revert.txt); the popover screenshots (build/r42_panels.py: every readout's and tool's popover upright and sideways; local shots/r42/panels; the app's log 'popover (#535)' gives each one's size and place, build/r43_panels.txt): the popovers as before, and logcat holds no 'popover (#543)' line. **Fixed in part, see #546** (cycle 23 (1.4.1 validation)). |
-| 546 | Layout | Prove the popover form is never set inside a layout pass (part of #543) (Low). Found 2026-12-25, review cycle 23 (1.4.1 validation). | Open |
-| 547 | Layout | Upright popovers show a stray 1 px straight line above their rounded top edge (Low). Found 2026-12-25, review cycle 23 (1.4.1 validation). | Open |
-| 548 | Layout | The stabiliser message toast has no backing over the readouts (Low). Found 2026-12-25, review cycle 23 (1.4.1 validation). | Open |
-| 549 | Layout | The clock pill's text is cut with an ellipsis when its room is narrow, though the docs say it shrinks (Low). Found 2026-12-25, review cycle 23 (1.4.1 validation). | Open |
-| 550 | Layout | The sideways frame-rate ruler's value box sits flush on the popover's left edge (Low). Found 2026-12-25, review cycle 23 (1.4.1 validation). | Open |
+| 551 | Sound | The level meter still lags: about 0.19 s sound to screen, and about a second after the stop (Medium). Found 2026-12-26, review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test). | Open |
+| 552 | Layout | Sideways, the clock and battery pill sits in the middle of the top edge over the picture (Medium). Found 2026-12-26, review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test). | Open |
+| 553 | Layout | Sideways, popovers cover the picture though there is free room, and the picture isn't centred (Medium). Found 2026-12-26, review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test). | Open |
+| 554 | Layout | Photo mode sideways: a big empty space right of the shutter (Low). Found 2026-12-26, review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test). | Open |
+| 555 | Layout | The pinch-zoom value is drawn over the top readouts (Low). Found 2026-12-26, review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test). | Open |
+| 556 | Controls | The torch is hard to find (Medium). Found 2026-12-26, review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test). | Open |
+| 557 | Photo | A held burst runs at about 3 a second though it is set to 10 (Medium). Found 2026-12-26, review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test). | Open |
+| 558 | Tests | phone-test.sh: the custom 2.39:1 frame leaks into later takes, and the skipped ffprobe checks aren't said (Low). Found 2026-12-26, review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test). | Open |
+| 559 | Layout | In the sideways FPS popover the amber value line pokes out 2 px left of the value box (Low). Found 2026-12-26, review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test). | Open |
+| 560 | Layout | At a small screen with large text, upright readout labels overlap and TINT is cut (Low). Found 2026-12-26, review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test). | Open |
 
 ## Reference folder
 
@@ -914,58 +922,96 @@ The 1.3.5 phone test's screenshots (local phone-results/orient-20261225-151823, 
 
 **Fix:** confirm on the test phone; fix the arrow or the rotation if they disagree. **Test:** a take with the lock on and the phone held each way, checked in Media and with ffprobe's rotation.
 
-### - [x] 543. Popover placement flips a panel's orientation inside a layout pass (Low)
-
-- **Status:** Fixed 2026-12-25 (1.4.1): the popover's form (a column or a strip) is worked out before the layout (LayoutRules.popoverColumn), applied when a popover opens, when the controls turn and after a pass that changed the sideways layout, never inside it. A debug build logs a form changed during a layout pass; there was none in the popover screenshots. To verify: Release141Test thePopoversFormIsKnownBeforeTheLayout (fails reverted, build/r43_revert.py, output in build/r43_revert.txt); the popover screenshots (build/r42_panels.py: every readout's and tool's popover upright and sideways; local shots/r42/panels; the app's log 'popover (#535)' gives each one's size and place, build/r43_panels.txt): the popovers as before, and logcat holds no 'popover (#543)' line.
-- **Found:** 2026-12-25, review cycle 22 (1.4.0 validation)
-
-`CineActivity.kt:4575`: placePopover calls panel.setLandscape during layout (column = !fromCell), which can ask for another layout from inside one.
-
-**Fix:** set the panel's orientation before layout (when the popover opens or the turn changes). **Test:** no requestLayout during layout (a debug check), popovers unchanged in screenshots.
-
 ## Review cycle 23 (1.4.1 validation) findings in full
 
-### - [ ] 546. Prove the popover form is never set inside a layout pass (part of #543) (Low)
+## Review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test) findings in full
+
+### - [ ] 551. The level meter still lags: about 0.19 s sound to screen, and about a second after the stop (Medium)
 
 - **Status:** Open
-- **Found:** 2026-12-25, review cycle 23 (1.4.1 validation)
+- **Found:** 2026-12-26, review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test)
 
-`build/r42_panels.py:38-40, CineActivity.kt:1054, 4462`: the code no longer calls setLandscape during layout, but the only test covers the pure popoverColumn function, the panel tour's log filter prints only '#535' lines so a '#543' warning would never show, and the tour never switches side/strips or turns the phone with a popover open.
+`CineActivity meter chain, rec/ sound read`: on the test phone (1.4.0): chain 182 ms MP4 and 191 ms VP9 on average (want <= 100), WebM read lag 167-178 ms (want the longest <= 100), longest meter poll 51.9 ms (want <= 50); by hand 'half a second lag, and a one second lag when stopping the recording'.
 
-**Fix:** let the tour log '#543' lines and add steps that turn the phone and switch layouts with a popover open. **Test:** build log of that tour with zero '#543' warnings; the revert makes them appear.
+**Fix:** find where the 160-170 ms between read and meter comes from (buffer size, read size, a queue) and cut it; let the meter fall straight to idle at the stop. **Test:** phone-test.sh meter-chain and webm-read-lag pass on the phone; a unit test of the read size and the queue depth.
 
-### - [ ] 547. Upright popovers show a stray 1 px straight line above their rounded top edge (Low)
-
-- **Status:** Open
-- **Found:** 2026-12-25, review cycle 23 (1.4.1 validation)
-
-`ControlPanel.kt`: upright, every popover has a straight 1 px line just above its rounded top, running past the corners (e.g. 12_stab near y=1650, 05_iso near y=430).
-
-**Fix:** draw the edge only along the rounded outline. **Test:** crops of each upright popover's top edge.
-
-### - [ ] 548. The stabiliser message toast has no backing over the readouts (Low)
+### - [ ] 552. Sideways, the clock and battery pill sits in the middle of the top edge over the picture (Medium)
 
 - **Status:** Open
-- **Found:** 2026-12-25, review cycle 23 (1.4.1 validation)
+- **Found:** 2026-12-26, review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test)
 
-`CineActivity.kt toast`: the 'why On is off' message is drawn with no backing over the readouts, upright and sideways, so the digits under it are hard to read; it still shows in the 13_zoom shots.
+`CineActivity placePill`: on the phone sideways (system turned, and Reelmark turning its controls) the pill '21:44 42%' lies over the picture's top middle or edge ('the horizontal have the charge in the middle').
 
-**Fix:** give the toast its backing in every placement and clear it when the popover closes. **Test:** screenshots upright and sideways with the message showing, and after closing.
+**Fix:** place it in a control column or a corner of the frame clear of the picture, in every sideways layout. **Test:** phone and emulator screenshots sideways both ways: the pill clear of the picture.
 
-### - [ ] 549. The clock pill's text is cut with an ellipsis when its room is narrow, though the docs say it shrinks (Low)
-
-- **Status:** Open
-- **Found:** 2026-12-25, review cycle 23 (1.4.1 validation)
-
-`CineActivity.kt:~945, LayoutRules.pillFit`: pillFit's doc says the words are made smaller to fit, never cut silently, but no code shrinks the text; when the room is narrower than the stacked width the TextView ellipsizes (not at 1080x2400).
-
-**Fix:** shrink the text to a minimum size before stacking or cutting, or correct the doc. **Test:** unit test of pillFit at a narrow width; screenshot at a narrow display size.
-
-### - [ ] 550. The sideways frame-rate ruler's value box sits flush on the popover's left edge (Low)
+### - [ ] 553. Sideways, popovers cover the picture though there is free room, and the picture isn't centred (Medium)
 
 - **Status:** Open
-- **Found:** 2026-12-25, review cycle 23 (1.4.1 validation)
+- **Found:** 2026-12-26, review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test)
 
-`ControlPanel.kt ruler`: the '24' value box touches the popover's left edge with no inset.
+`CineActivity layout, LayoutRules`: sideways on the phone, FPS, EV, tools and LUT popovers lie over the picture while a wide empty band sits beside it ('the ui overlays the image while the image have space to the right'); the picture sits off-centre between the left column and the right controls.
 
-**Fix:** inset it by the popover's padding. **Test:** screenshot of the sideways FPS popover.
+**Fix:** centre the picture in the room between the columns, and open popovers in the free band first, over the picture only when there is no room. **Test:** phone-size screenshots sideways of every popover.
+
+### - [ ] 554. Photo mode sideways: a big empty space right of the shutter (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-26, review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test)
+
+`CineActivity layout`: sideways in Photo the outer column holds only the mode icons, leaving a large empty area right of the shutter ('the photo mode has a big empty space on the right of the action button').
+
+**Fix:** balance the photo layout (move tools or the mode switch, or narrow the column). **Test:** screenshots of Photo sideways both ways.
+
+### - [ ] 555. The pinch-zoom value is drawn over the top readouts (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-26, review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test)
+
+`CineActivity zoom readout`: while pinching, the zoom value appears over the UI at the top, making both unreadable.
+
+**Fix:** show it over the picture near the pinch or centre, clear of the readouts, with a backing. **Test:** screenshot while pinching, upright and sideways.
+
+### - [ ] 556. The torch is hard to find (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-26, review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test)
+
+`ControlPanel EV popover`: the torch is only a chip inside the exposure popover; on the phone the person could not find it ('i cannot find where the mf torch is').
+
+**Fix:** give the torch a direct control (a tool button, also shown in Photo), and make manual focus easy to find too. **Test:** screenshot; a by-hand check on the phone.
+
+### - [ ] 557. A held burst runs at about 3 a second though it is set to 10 (Medium)
+
+- **Status:** Open
+- **Found:** 2026-12-26, review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test)
+
+`photo burst path`: on the phone a 2 s hold at hold_rate 10 gave 6 pictures; the person wants 10 a second or more.
+
+**Fix:** reach the set rate: capture repeating requests into a fast format, encode off the camera thread, save after; show the reached rate. **Test:** phone-test.sh burst-hold reaches at least 8 a second at rate 10; a unit test of the pacing.
+
+### - [ ] 558. phone-test.sh: the custom 2.39:1 frame leaks into later takes, and the skipped ffprobe checks aren't said (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-26, review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test)
+
+`tools/phone-test.sh BASE`: after ratio-239 the long take and the stills takes came out 804x1920 because BASE doesn't reset video_frame (or the photo aspect); on Windows without ffprobe the clip checks are skipped silently.
+
+**Fix:** reset video_frame, video_frame_custom and photo aspect in BASE; print a line when ffprobe is missing. **Test:** a dry run of the script's arguments; the next phone run's long take at 1080x1920.
+
+### - [ ] 559. In the sideways FPS popover the amber value line pokes out 2 px left of the value box (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-26, review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test)
+
+`ControlPanel ruler`: cosmetic: the line starts about 2 px left of the '24' box.
+
+**Fix:** start the line at the box's edge. **Test:** crop of the sideways FPS popover.
+
+### - [ ] 560. At a small screen with large text, upright readout labels overlap and TINT is cut (Low)
+
+- **Status:** Open
+- **Found:** 2026-12-26, review cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test)
+
+`CineActivity readouts`: at 540x1200 with font scale 2.0, 'SHUTTER' runs into 'FPS', IRIS/ISO/WB sit under their A badges and 'TINT' is cut to 'TIN' (shots/r44/narrow/photo_upright_fs2.0.png).
+
+**Fix:** scale the readout row to its room (or wrap to two rows) so nothing overlaps or cuts. **Test:** screenshots at 540x1200 font scale 1.0, 1.3 and 2.0.

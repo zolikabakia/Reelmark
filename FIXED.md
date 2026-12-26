@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(76).md](ISSUES(76).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(80).md](ISSUES(80).md); the rules for
 both lists are there.
 
 
@@ -481,3 +481,9 @@ both lists are there.
 | 541 | Readouts | Auto WB with no gains reported shows the manual value under the A badge (Low) | 2026-12-25 | 2026-12-25 | Cycle 23 (1.4.1 validation): WbEstimate.readout shows a dash until gains arrive; test calls it directly. |
 | 544 | Layout | The stabiliser popover's 'On' chip looks clipped (Low) | 2026-12-25 | 2026-12-25 | Cycle 23 (1.4.1 validation): the stabiliser chips sit on the solid backing and the popover says why On is off (seen in both 12_stab shots). |
 | 545 | Docs | 1.4.0 notes that don't match the code (Low) | 2026-12-25 | 2026-12-25 | Cycle 23 (1.4.1 validation): notes corrected, nextRotate doc back in place, upright rows from the UP_* constants shared with screenPicture. |
+| 543 | Layout | Popover placement flips a panel's orientation inside a layout pass (Low) | 2026-12-25 | 2026-12-26 | Cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test): completed by #546 (verified in cycle 24). |
+| 546 | Layout | Prove the popover form is never set inside a layout pass (part of #543) (Low) | 2026-12-25 | 2026-12-26 | Cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test): the tour turns the phone both ways and resizes with ISO and zoom popovers open: 0 '#543' lines (28 with the code taken back). |
+| 547 | Layout | Upright popovers show a stray 1 px straight line above their rounded top edge (Low) | 2026-12-25 | 2026-12-26 | Cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test): the straight top line is gone; only the rounded outline in all 13 upright shots. |
+| 548 | Layout | The stabiliser message toast has no backing over the readouts (Low) | 2026-12-25 | 2026-12-26 | Cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test): the message has an opaque backing with an edge and hides when the popover closes or switches. |
+| 549 | Layout | The clock pill's text is cut with an ellipsis when its room is narrow, though the docs say it shrinks (Low) | 2026-12-25 | 2026-12-26 | Cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test): pillFit returns a text scale down to 0.7, applied to the pill; the real text shrinking is not seen on screen at any tested size. |
+| 550 | Layout | The sideways frame-rate ruler's value box sits flush on the popover's left edge (Low) | 2026-12-25 | 2026-12-26 | Cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test): the sideways ruler's value box sits 8 dp clear of the popover edge. |

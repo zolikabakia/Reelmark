@@ -9,6 +9,20 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.4.2 (2026-12-25)
+
+Small fixes from the check of 1.4.1:
+
+- **Menus keep their shape when the screen changes under them** (`#546`). An open menu now gets its
+  shape before the screen is laid out, also when the window is resized. This was checked by turning
+  the phone and switching layouts with menus open.
+- **Menus upright** no longer show a stray straight line above their rounded top (`#547`).
+- **Messages always have a backing**, also over the readouts, and the stabilisation message goes when
+  its menu closes (`#548`).
+- **The clock and battery shrink to fit** before anything is cut, for example with large system text
+  on a narrow screen (`#549`).
+- **The frame rate's value box** no longer touches the menu's left edge (`#550`).
+
 ## 1.4.1 (2026-12-25)
 
 Fixes from the check of 1.4.0:

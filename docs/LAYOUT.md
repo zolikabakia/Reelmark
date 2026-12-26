@@ -61,7 +61,8 @@ and `ControlRules` and are unit-tested (`Release140Test`).
   dimmed disc, however long its shutter speed. The stop square is only for what a press ends: a take,
   a held burst, interval pictures or the Long exposure drive's stack.
 - **The clock and battery** (1.4.1): a pill at the top centre of the picture, upright and sideways, as
-  wide as its words; where one line doesn't fit, the battery goes under the clock.
+  wide as its words; where one line doesn't fit, the battery goes under the clock, and where even that
+  doesn't fit, the words get smaller (to 70 %) before anything is cut (1.4.2).
 
 ## Checking it
 

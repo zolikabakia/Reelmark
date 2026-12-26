@@ -186,6 +186,9 @@ class CineAppInterface internal constructor(private val activity: CineActivity, 
 
     override fun getBurstForNoiseReduction() = false
 
+    // a held burst's next capture waits while the photo thread has too many pictures to save (1.4.3, #557: memory)
+    override fun imageQueueWouldBlock(n_raw: Int, n_jpegs: Int) = activity.photo.holdQueueFull(n_jpegs)
+
     override fun onCaptureStarted() = activity.photo.onCaptureStarted()
 
     /** The engine closed the camera (#469): a press being taken in the Photo mode ends. */

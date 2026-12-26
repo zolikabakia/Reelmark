@@ -746,6 +746,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         intent.getStringExtra("layout_clip_shape")?.let { Prefs.put(Prefs.CLIP_SHAPE, ClipShape.Mode.of(it).key) }
         // any launch (1.3.1, #494): the video frame (16:9, 2.39, 1.85, 4:3, 1:1, custom), its custom ratio, the custom photo shape
         for (k in listOf(Prefs.VIDEO_FRAME, Prefs.VIDEO_FRAME_CUSTOM, Prefs.PHOTO_CUSTOM_RATIO)) intent.getStringExtra(k)?.let { Prefs.put(k, it) }
+        // the photo shape for any test, not only a photo test (1.4.3, #558: phone-test's baseline resets it)
+        intent.getStringExtra("photo_aspect")?.let { Prefs.put(Prefs.PHOTO_ASPECT, PhotoRules.Aspect.of(it).key) }
         // any launch (1.3.2, #505): what the volume keys do (off, system, shutter, zoom, exposure, iso, focus)
         intent.getStringExtra("volume_action")?.let { Prefs.put(Prefs.VOLUME_ACTION, ControlRules.Volume.of(it).key) }
         // any test: the long exposure's read-back fails (#344)
@@ -807,6 +809,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         if (BuildConfig.DEBUG && intent.hasExtra("zoom_to")) {
             testZoomWant = intent.getFloatExtra("zoom_to", 1f)
             testZoomLens = testLens
+            testZoomShowMs = intent.getLongExtra("zoom_show_ms", 900L).coerceIn(300L, 60_000L)
             if (testLens >= 0) ui.postDelayed({ lenses.all().getOrNull(testZoomLens)?.let { if (it !== currentLens) selectLens(it) } }, 3000)
         }
         // the main back lens, whatever its index on this phone (#240): resolved once the lenses are read
@@ -941,7 +944,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             setColor(Theme.EDGE_SCRIM)
             cornerRadius = Theme.dp(11f)
         }
-        battery.setPadding(Theme.dpi(9f), Theme.dpi(2f), Theme.dpi(9f), Theme.dpi(2f))
+        battery.setPadding(Theme.dpi(6f), Theme.dpi(2f), Theme.dpi(6f), Theme.dpi(2f))   // slimmer: it fits the tab strip (1.4.3, #552)
         // the clock over the battery when there is no room for one line (1.4.1, #538: one line in a fixed box lost the
         // battery); the clock itself never breaks (LayoutRules.statusLine)
         battery.isSingleLine = false
@@ -1150,14 +1153,24 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     /** The meter's own reader: the idle meter, and during an MP4 take where the phone lets it hear the
      *  microphone alongside the recorder (1.3.0, #499: MediaRecorder's peak came about half a second late). */
     private fun onMeterLevels(l: Float, r: Float) {
-        if (isRecording) {
-            if (l > -89.9f || r > -89.9f) tapHeardMs = SystemClock.uptimeMillis()
-            if (!tapShowing) return   // MediaRecorder's peak is shown instead
-            meters.set(l, r)
-            chainFrame(audio.newestCaptureNs(), -1L)
-            return
-        }
+        if (takeMeterOn && (l > -89.9f || r > -89.9f)) tapHeardMs = SystemClock.uptimeMillis()
+        // the reader's levels, but while a take's meter is on and the reader is silenced (1.4.3, #551: from the stop
+        // press on they show at once, not a second later when the clip is finished)
+        if (!MeterChain.readerShows(takeMeterOn, tapShowing)) return   // the recorder's own level is shown instead
         meters.set(l, r)
+        if (takeMeterOn) chainFrame(audio.newestCaptureNs(), -1L)
+    }
+
+    /** A take's meter is on (from the take's start to the stop press, 1.4.3, #551). */
+    @Volatile private var takeMeterOn = false
+
+    /** The stop is pressed (1.4.3, #551): the take's meter ends at once, so the meter falls straight to the live level
+     *  (the reader, which goes on as the idle meter) or to silence where there is no reader. */
+    private fun takeMeterToIdle() {
+        if (!takeMeterOn) return
+        takeMeterOn = false
+        takeMeterRun++
+        if (!tapStarted || !tapShowing) meters.set(-90f, -90f)
     }
 
     /** The meter was set to a reading captured at [capNs] and read at [readNs]: its time on screen is noted
@@ -1183,13 +1196,15 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         // decided from the take's kind, not by reading (and so draining) its levels (#463)
         val webm = recorder.takeIsWebm()
         val bal = AudioMeter.Ballistics(AudioMeter.takeVu(vuChosen, webm))
-        takeChain = MeterChain(if (webm) "VP9 take: its own reader" else "MP4 take")
+        takeChain = MeterChain(if (webm) "VP9 take" else "MP4 take")
+        takeMeterOn = true
         takeCapNs = -1L
         takeReadNs = -1L
         tapHeardMs = -1L
         takeStartMs = SystemClock.uptimeMillis()
-        // an MP4 take: the meter's own reader alongside the recorder, where the phone lets it hear (#499)
-        tapStarted = !webm && Prefs.bool(Prefs.SHOW_METERS) && Prefs.str(Prefs.AUDIO_SRC) != "none" &&
+        // the meter's own reader alongside the recorder, where the phone lets it hear (#499), a VP9 take too (1.4.3,
+        // #551: the VP9 recorder's own reader came ~165 ms after capture; the meter's has a low-latency source)
+        tapStarted = Prefs.bool(Prefs.SHOW_METERS) && Prefs.str(Prefs.AUDIO_SRC) != "none" &&
                 checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         tapShowing = tapStarted
         if (tapStarted) audio.start(if (Prefs.str(Prefs.CHANNELS) == "mono") 1 else 2, vuChosen, audioSource(), Microphones.chosen(this))
@@ -1218,9 +1233,9 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                     if (live != tapShowing || (!said && SystemClock.uptimeMillis() - takeStartMs > 1500)) {
                         tapShowing = live
                         said = true
-                        Log.i(TAG, if (live) "meter during the MP4 take: the microphone read alongside the recorder (#499)"
-                        else "meter during the MP4 take: the phone silences a second reader during a take, so MediaRecorder's peak is shown; " +
-                                "it carries no capture time, so its delay can't be measured here (about half a second on the test phone) (#499)")
+                        Log.i(TAG, if (live) "meter during the ${if (webm) "VP9" else "MP4"} take: the microphone read alongside the recorder (#499, #551)"
+                        else "meter during the ${if (webm) "VP9" else "MP4"} take: the phone silences a second reader during a take, so the recorder's own " +
+                                "level is shown (#499)")
                     }
                 }
                 // a WebM poll with no new sound is skipped, not shown as silence (#472)
@@ -1246,14 +1261,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
     }
 
     private fun stopTakeMeter() {
-        takeMeterRun++
+        takeMeterToIdle()
         takeChain?.let { c -> if (BuildConfig.DEBUG) Log.i(TAG, c.summary() + " at the take's end") }
         takeChain = null
-        if (tapStarted) {
-            tapStarted = false
-            tapShowing = false
-            audio.stop()   // the idle meter starts again with the camera screen
-        }
+        // the meter's own reader goes on as the idle meter (1.4.3, #551: 1.4.2 stopped it and started another)
+        tapStarted = false
+        tapShowing = false
     }
 
     // ---- labels and icons turned in place with the phone (1.1.2, #413) ----
@@ -1631,12 +1644,12 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                     val z = (preview.cameraController.zoom + dir).coerceIn(0, preview.maxZoom)
                     Prefs.put(Prefs.ZOOM, z)
                     preview.zoomTo(z, false, false)
-                    showToast(String.format(Locale.US, "Zoom %.1fx", preview.getZoomRatio(z)))
+                    showZoomValue(preview.getZoomRatio(z))
                 }
                 DigitalZoom.Way.CROP -> {
                     setDigitalZoom(DigitalZoom.keyStep(DigitalZoom.factor, dir))
                     panel.refresh()
-                    showToast(String.format(Locale.US, "Zoom %.1fx", DigitalZoom.factor))
+                    showZoomValue(DigitalZoom.factor)
                 }
                 DigitalZoom.Way.NONE -> showToast(ControlRules.NO_ZOOM_SLOWMO)   // said, not silently ignored (#498, #508)
             }
@@ -1771,6 +1784,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             stills.shoot()
             return
         }
+        if (tool == T_TORCH) {
+            toggleTorch()
+            return
+        }
         if (tool != T_SLATE) {
             panel.toggleTool(tool)
             return
@@ -1784,6 +1801,21 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         s.show()
     }
 
+    /** The torch on or off, from its own tool (1.4.3, #556); a lens with no flash says so. */
+    private fun toggleTorch() {
+        if (currentLens?.caps?.flash != true) {
+            showToast("This lens has no torch")
+            Log.i(TAG, "torch: this lens has none (#556)")
+            return
+        }
+        val on = !Prefs.bool(Prefs.TORCH)
+        Prefs.put(Prefs.TORCH, on)
+        applyRequestKeys()
+        Log.i(TAG, "torch ${if (on) "on" else "off"} (#556)")
+        refreshTools()
+        if (::panel.isInitialized) panel.refresh()
+    }
+
     internal fun refreshTools() {
         if (!::tools.isInitialized || !::panel.isInitialized)
             return
@@ -1791,7 +1823,11 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         order.forEachIndexed { i, t ->
             if (t < 0) return@forEachIndexed
             val sel = panel.openTool() == t || (t == T_TOOLS && anyMonitorToolOn()) || (t == T_LUT && colour.plan.active) ||
-                    (t == T_TIMER && Prefs.integer(Prefs.PHOTO_TIMER) > 0) || (t == T_DRIVE && photo.drive() != PhotoRules.Drive.SINGLE)
+                    (t == T_TIMER && Prefs.integer(Prefs.PHOTO_TIMER) > 0) || (t == T_DRIVE && photo.drive() != PhotoRules.Drive.SINGLE) ||
+                    (t == T_TORCH && Prefs.bool(Prefs.TORCH))
+            // focus says AF or MF on its icon, so manual focus is easy to find (1.4.3, #556)
+            tools.setBadge(i, if (t == T_FOCUS) ControlRules.focusBadge(Prefs.bool(Prefs.FOCUS_AUTO)) else null)
+            // the torch stays tappable on a lens with none: the tap says so, as stabilisation's does
             val auto = when (t) {
                 T_EV -> autoExposure()
                 T_FOCUS -> Prefs.bool(Prefs.FOCUS_AUTO)
@@ -2038,7 +2074,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         val open = if (::panel.isInitialized) panel.openCell() else -1
         cells.forEachIndexed { i, c -> c.selected = i == open }
         // one strip for all seven, sideways too: a grid in the left column or a row above the picture (#479)
-        readouts.setCells(cells, shownWeights(floatArrayOf(1.15f, 0.8f, 1.35f, 1.05f, 0.95f, 1.35f, 0.85f), 0))
+        // (1.4.3, #560: TINT, which carries a badge, a little wider and LENS, which carries none, a little narrower)
+        readouts.setCells(cells, shownWeights(floatArrayOf(1.0f, 0.8f, 1.35f, 1.05f, 0.95f, 1.35f, 1.0f), 0))
         // only a changed text is set: TextView.setText asks for a new layout of the whole screen
         // even for the same text, once a second from the ticker (#275)
         if (cc != null)
@@ -2241,6 +2278,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
 
     private fun setRecState(s: RecState) {
         recState = s
+        if (s == RecState.STOPPING) takeMeterToIdle()   // the meter falls to the live level at the stop press (1.4.3, #551)
         record.set(s == RecState.STARTING || s == RecState.RECORDING, warnDrop && s == RecState.RECORDING)
         record.alpha = if (s == RecState.STOPPING) 0.5f else 1f
     }
@@ -2379,7 +2417,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 f = (f * d.scaleFactor).coerceIn(1f, DigitalZoom.MAX)
                 setDigitalZoom(f)
                 panel.refresh()
-                showToast(String.format(Locale.US, "Zoom %.1fx", DigitalZoom.factor))
+                showZoomValue(DigitalZoom.factor)
                 return true
             }
         })
@@ -3931,12 +3969,14 @@ class CineActivity : Activity(), CineAppInterface.Listener {
             Log.i(TAG, "zoom test: ${currentLens?.describe()} can't zoom itself: Reelmark's zoom (#498)")
             setDigitalZoom(want)
             panel.refresh()
+            showZoomValue(DigitalZoom.factor)   // shown as a pinch shows it (1.4.3, #555)
         } else {
             val z = (0..preview.maxZoom).minByOrNull { kotlin.math.abs(preview.getZoomRatio(it) - want) } ?: 0
             Prefs.put(Prefs.ZOOM, z)
             preview.zoomTo(z, false, false)
             Log.i(TAG, String.format(Locale.US, "zoom test: ${currentLens?.describe()} to %.2fx of %.2fx at most (#498)",
                     preview.getZoomRatio(z), preview.getZoomRatio(preview.maxZoom)))
+            showZoomValue(preview.getZoomRatio(z))
         }
     }
 
@@ -3949,11 +3989,26 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         Prefs.put(Prefs.ZOOM, zoom)
         panel.refresh()
         // the ratio while pinching (1.3.0, #498)
-        showToast(String.format(Locale.US, "Zoom %.1fx", preview.getZoomRatio(zoom)))
+        showZoomValue(preview.getZoomRatio(zoom))
     }
 
     // ------------------------------------------------------------------------------------------
     // messages
+
+    /** The zoom while it changes, over the picture's middle on a dark pill (1.4.3, #555: as a message it lay over the
+     *  readouts at the top). */
+    internal fun showZoomValue(ratio: Float) {
+        overlay.showZoom(String.format(Locale.US, "%.1fx", ratio), testZoomShowMs)
+        if (::preview.isInitialized) preview.view?.invalidate()
+        Log.i(TAG, String.format(Locale.US, "zoom %.1fx shown over the picture (#555)", ratio))
+        ui.removeCallbacks(zoomGone)
+        ui.postDelayed(zoomGone, testZoomShowMs + 100)   // drawn once more after it has faded
+    }
+
+    private val zoomGone = Runnable { if (::preview.isInitialized) preview.view?.invalidate() }
+
+    /** How long the zoom stays shown (debug, --el zoom_show_ms: long enough for a screenshot of the zoom_to test). */
+    private var testZoomShowMs = 900L
 
     private val hideToast = Runnable {
         toast.visibility = View.GONE
@@ -4323,6 +4378,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         private val pillBasePx = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics)
         private val pillPaint = android.text.TextPaint()
 
+        /** Sideways: the picture and the free bands beside it, for the popovers (1.4.3, #553); null / empty upright. */
+        private var bandPic: FloatArray? = null
+        private var bands: List<FloatArray> = emptyList()
+
         /** Where the clock and battery pill is in the person's frame (null: not shown), for the popovers to keep clear of. */
         private var pillRect: FloatArray? = null
 
@@ -4352,6 +4411,8 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         }
 
         private fun layoutAll(sw: Int, sh: Int, m: Boolean) {
+            bandPic = null   // set again by the sideways layout (1.4.3, #553)
+            bands = emptyList()
             // the person's frame (1.2.2): with the controls turned a quarter the screen is laid out for
             // the other shape, and each view turned onto the screen as it is placed (put)
             turnNow = Math.round(glyphTarget)
@@ -4479,14 +4540,24 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 val land = ControlRules.landscapeLayout(layoutMode, left, top, right, bottom, shape, d)
                 // the tabs at the far edge, through the inset (#363); the screens beside them
                 val tr = ControlRules.tabsRect(right, ControlRules.LAND_TABS_DP * d, w)
-                place(tabs, tr[0], 0f, tr[1], h, m)
+                val midY0 = (top + bottom) / 2
+                // the clock and battery pill at the top of the tab strip, clear of the picture in every sideways layout
+                // (1.4.3, #552: over the picture's top middle it covered it), the battery under the clock where it must be
+                placePill((tr[0] + tr[1]) / 2, top + 4 * d, tr[1] - tr[0] - 4 * d, m)
+                val tabsTop = (pillRect?.get(3) ?: 0f) + 4 * d
+                if (photo.on) {
+                    // Photo: the tabs a compact group beside the shutter (1.4.3, #554: spread over the column, they left a
+                    // wide gap right of it, where Video's pause button goes during a take)
+                    val g = LayoutRules.tabGroup(midY0, 4, 76 * d, tabsTop, h)
+                    place(tabs, tr[0], g[0], tr[1], g[1], m)
+                } else place(tabs, tr[0], tabsTop, tr[1], h, m)
                 place(tabInset, tr[2], 0f, tr[3], h, m)
                 for (v in screens())
                     place(v, left, top, tr[0], bottom, m)
                 // the control column on the tab strip's own dark backing: one panel, not two
                 val col = land.ctrl
                 ctrlBack.set(if (turnedNow()) Theme.EDGE_SCRIM else Theme.DEEP, 0f)
-                place(ctrlBack, col[0], 0f, col[2], h, m)
+                place(ctrlBack, col[0], 0f, tr[1], h, m)   // the tab strip too, which no longer spans the whole column
                 place(tools, col[0], top + 8 * d, col[2], bottom - 8 * d, m)
                 // the record button in the two middle slots, under the right thumb
                 val rb = landscapeRecordSize(bottom - top - 16 * d, d)
@@ -4510,10 +4581,13 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                     lastLandSide = land.side
                     ui.post { applyPanelForm() }   // after this pass, never inside it (1.4.1, #543)
                 }
-                // the clock and battery: a slim pill at the top centre of the picture (1.4.0, #527), placed first so the
-                // popovers keep clear of it (1.4.1, #539); under the top strip in fill
-                placePill((land.pic[0] + land.pic[2]) / 2, (if (land.side) land.pic[1] else maxOf(land.pic[1], land.info[3])) + 6 * d,
-                        land.pic[2] - land.pic[0] - 24 * d, m)
+                // the free bands beside the picture, for the popovers (1.4.3, #553); unturned only (turned, the picture is
+                // the screen's own box)
+                bandPic = if (turnNow == 0 && !fill) land.pic else null
+                // (the strips' layout: between the strip above the picture and the one below it, not over them)
+                bands = if (turnNow == 0 && !fill) LayoutRules.freeBands(land.pic, safe,
+                        if (land.side) land.info[2] - ControlRules.LAND_INSET_DP * d else left, col[0],
+                        if (land.side) safe[1] else land.info[3], if (land.side) safe[3] else land.info2[1]) else emptyList()
                 if (land.side) layoutLandSide(land, backC, d, m, toolR, safe) else layoutLandStrips(land, backC, d, m, toolR, safe)
             }
             // only the controls turn (1.4.0, #537): with them turned, the picture keeps the box the screen's own layout
@@ -4574,13 +4648,23 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 ui.post { applyPanelForm() }
             }
             val size = panel.popoverSize(panel.isColumn, if (panel.isColumn) safe[3] - safe[1] else safe[2] - safe[0])
-            val r0 = LayoutRules.popover(opener ?: fallback, size[0], size[1], safe, side, 6 * d)
+            val beside = LayoutRules.popover(opener ?: fallback, size[0], size[1], safe, side, 6 * d)
+            // in a free band beside the picture where one holds it, over the picture only where none does (1.4.3, #553)
+            val r0 = bandPic?.let { LayoutRules.popoverInBand(beside, opener ?: fallback, it, bands, 6 * d) } ?: beside
             // clear of the clock and battery pill (1.4.1, #539); where it can't be, the pill steps aside meanwhile
             val r = LayoutRules.clearOf(r0, pillRect, safe, 6 * d) ?: r0.also { place(battery, 0f, 0f, 0f, 0f, m) }
             if (BuildConfig.DEBUG && !m && r.contentEquals(lastPopover).not()) {
                 lastPopover = r
                 Log.i(TAG, String.format(Locale.US, "popover (#535): %.0f x %.0f at %.0f,%.0f, %s of %s", r[2] - r[0], r[3] - r[1], r[0], r[1],
-                        side.name.lowercase(Locale.US), if (opener == null) "its row" else if (panel.openCell() >= 0) "readout ${panel.openCell()}" else "tool ${panel.openTool()}"))
+                        side.name.lowercase(Locale.US), if (opener == null) "its row" else if (panel.openCell() >= 0) "readout ${panel.openCell()}" else "tool ${panel.openTool()}") +
+                        bandPic.let { bp ->
+                            when {
+                                bp == null -> ""
+                                r0 !== beside -> ", moved into the free band beside the picture (#553)"
+                                LayoutRules.overlaps(r0, bp) -> ", over the picture: no band holds it (#553)"
+                                else -> ", beside the picture (#553)"
+                            }
+                        })
             }
             place(panel.view(), r[0], r[1], r[2], r[3], m)
         }
@@ -4626,7 +4710,10 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                     if (fromCell) floatArrayOf(i[0], rows[2], i[2], rows[3]) else toolR,
                     if (fromCell) LayoutRules.Side.RIGHT else LayoutRules.Side.LEFT, safe, true, d, m)
             place(readouts, readR[0], readR[1], readR[2], readR[3], m)
-            place(histogram, x0, rows[4], x1, rows[5], m)
+            // Photo has no meters or storage: the histogram takes their room, up to 200 dp (1.4.3, #554: the column was half
+            // empty beside the picture)
+            val photoRoom = meters.visibility != View.VISIBLE && storage.visibility != View.VISIBLE
+            place(histogram, x0, rows[4], x1, if (photoRoom) minOf(rows[9], rows[4] + 200 * d) else rows[5], m)
             place(meters, x0, rows[6], x1, rows[7], m)
             // the storage chip the row's whole width: the clock and battery are a pill over the picture's top (1.4.0, #527)
             place(storage, x0, rows[8], x1, rows[9], m)
@@ -4758,7 +4845,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
                 minOf(70 * dp, railH / TOOL_ORDER_LANDSCAPE.size * 2 * 0.92f)
 
         /** How many slots of the landscape rail are kept for the record button. */
-        fun landscapeRecordSlots() = TOOL_ORDER_LANDSCAPE.count { it < 0 }
+        fun landscapeRecordSlots() = TOOL_ORDER_LANDSCAPE.count { it == -1 }   // -2 is an empty slot (1.4.3)
 
         const val T_SLATE = 0
         const val T_ZOOM = 1
@@ -4772,14 +4859,17 @@ class CineActivity : Activity(), CineAppInterface.Listener {
         const val T_DRIVE = 8
         const val T_FORMAT = 9
         const val T_TIMER = 10
+        /** The torch, a tool of its own (1.4.3, #556: it was only a chip inside the exposure popover). */
+        const val T_TORCH = 11
         private val TOOL_ICONS = intArrayOf(Icons.SLATE, Icons.ZOOM, Icons.STAB, Icons.EXPOSURE, Icons.FOCUS, Icons.TOOLS, Icons.LUT, Icons.STILL,
-                Icons.DRIVE, Icons.FORMAT, Icons.TIMER)
+                Icons.DRIVE, Icons.FORMAT, Icons.TIMER, Icons.TORCH)
         private val TOOL_NAMES = arrayOf("Slate", "Zoom", "Stabilisation", "Exposure", "Focus", "Monitoring tools", "LUT", "Still",
-                "Drive", "Format and shape", "Self-timer")
-        private val TOOL_ORDER = intArrayOf(T_SLATE, T_ZOOM, T_STAB, T_EV, T_FOCUS, T_TOOLS, T_LUT, T_STILL)
-        private val TOOL_ORDER_PHOTO = intArrayOf(T_DRIVE, T_TIMER, T_FORMAT, T_ZOOM, T_EV, T_FOCUS, T_TOOLS)
+                "Drive", "Format and shape", "Self-timer", "Torch")
+        // the torch beside focus in every mode and orientation (1.4.3, #556)
+        private val TOOL_ORDER = intArrayOf(T_SLATE, T_ZOOM, T_STAB, T_EV, T_FOCUS, T_TORCH, T_TOOLS, T_LUT, T_STILL)
+        private val TOOL_ORDER_PHOTO = intArrayOf(T_DRIVE, T_TIMER, T_FORMAT, T_ZOOM, T_EV, T_FOCUS, T_TORCH, T_TOOLS)
         /** Landscape Photo: as Video's rail, the shutter in the two middle slots; -2 is an empty slot. */
-        private val TOOL_ORDER_LANDSCAPE_PHOTO = intArrayOf(T_TOOLS, T_FOCUS, T_EV, T_DRIVE, -1, -1, T_FORMAT, T_TIMER, T_ZOOM, -2)
+        private val TOOL_ORDER_LANDSCAPE_PHOTO = intArrayOf(T_TOOLS, T_FOCUS, T_TORCH, T_EV, T_DRIVE, -1, -1, T_FORMAT, T_TIMER, T_ZOOM, -2, -2)
 
         /** The tools shown for a mode and orientation. Pure; unit-tested. */
         fun toolOrderFor(photo: Boolean, landscape: Boolean): IntArray = when {
@@ -4792,7 +4882,7 @@ class CineActivity : Activity(), CineAppInterface.Listener {
          *  (slot 3 is left empty for it; -1). */
         // the record button takes the two middle slots, so it never covers the tools beside it
         // (the real-phone run: they overlapped on a 1080x2340 screen)
-        private val TOOL_ORDER_LANDSCAPE = intArrayOf(T_TOOLS, T_FOCUS, T_EV, T_LUT, -1, -1, T_STILL, T_STAB, T_ZOOM, T_SLATE)
+        private val TOOL_ORDER_LANDSCAPE = intArrayOf(T_TOOLS, T_FOCUS, T_TORCH, T_EV, T_LUT, -1, -1, T_STILL, T_STAB, T_ZOOM, T_SLATE, -2)
 
         /** A test hook's file name: letters, digits, dot, dash and underscore only (no folders),
          *  so the file can only land in the app's own files folder (#68). Else null. */

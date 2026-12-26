@@ -809,7 +809,19 @@ object Hud {
             return width * before / total
         }
 
+        /** Whether the cell [i] (its box in [box]) would need its caption below [ControlRules.BOX_BADGE_MIN] beside a boxed A. */
+        private fun needsDot(i: Int, cell: Cell): Boolean {
+            if (!cell.auto || cell.locked) return false
+            val h = box.height()
+            lab.textSize = if (columns > 0) minOf(Theme.dp(12f), h * 0.28f) else minOf(Theme.dp(12f), h * 0.22f)
+            val pad = (box.width() * 0.08f).coerceIn(Theme.dp(3f), Theme.dp(6f))
+            return app.reelmark.camera.ControlRules.labelScale(lab.measureText(cell.label), Theme.dp(4f) + lab.textSize * 1.05f,
+                    box.width() - pad * 1.5f) < app.reelmark.camera.ControlRules.BOX_BADGE_MIN
+        }
+
         override fun onDraw(c: Canvas) {
+            // the auto badge the same in every cell: dots for all where one cell has no room for the boxed A (#560)
+            val dots = cells.withIndex().any { (i, cell) -> cellBox(i, box) && needsDot(i, cell) }
             for ((i, cell) in cells.withIndex()) {
                 if (!cellBox(i, box)) continue   // hidden (Settings > Readouts shown)
                 val x0 = box.left
@@ -821,7 +833,8 @@ object Hud {
                 lab.textSize = if (columns > 0) minOf(Theme.dp(12f), h * 0.28f) else minOf(Theme.dp(12f), h * 0.22f)
                 c.save()
                 c.translate(0f, box.top)
-                val pad = Theme.dp(6f)
+                // a narrow cell's padding smaller too (1.4.3, #560: at 540 px wide 6 dp took half a cell)
+                val pad = ((x1 - x0) * 0.08f).coerceIn(Theme.dp(3f), Theme.dp(6f))
                 if (cell.selected) {
                     r.set(x0 + Theme.dp(2f), Theme.dp(2f), x1 - Theme.dp(2f), h - Theme.dp(2f))
                     c.drawRoundRect(r, Theme.dp(6f), Theme.dp(6f), sel)
@@ -843,19 +856,51 @@ object Hud {
                 }
                 val lx = x0 + pad
                 val ly = h * 0.36f
-                c.drawText(cell.label, lx, ly, lab)
-                val bx = lx + lab.measureText(cell.label) + Theme.dp(4f)
+                // the caption and its badge made smaller to fit the cell, and shortened below the smallest size (1.4.3,
+                // #560: at 540 px wide with large text the captions ran into each other and TINT was cut)
+                val room = x1 - x0 - pad * 1.5f
+                val gap = Theme.dp(4f)
+                // auto: the boxed A where the caption fits beside it at 85 % of its size or more, else a dot in the accent
+                val dot = cell.auto && !cell.locked && dots
+                // the lock and the dot keep their size and take their room first; the boxed A shrinks with the words
+                val fixedW = when {
+                    cell.locked -> gap + Theme.dp(12f)
+                    dot -> Theme.dp(2f) + Theme.dp(4.5f)
+                    else -> 0f
+                }
+                val boxW = if (cell.auto && !cell.locked && !dot) gap + lab.textSize * 1.05f else 0f
+                val wordsRoom = room - fixedW
+                // the short form where the whole caption won't fit even at the smallest size (SHUTTER: SHTR)
+                val label = if ((lab.measureText(cell.label) + boxW) * app.reelmark.camera.ControlRules.LABEL_MIN > wordsRoom)
+                    app.reelmark.camera.ControlRules.shortLabel(cell.label) else cell.label
+                val ls = app.reelmark.camera.ControlRules.labelScale(lab.measureText(label), boxW, wordsRoom)
+                if (ls < 1f) lab.textSize *= ls
+                // (a pixel to spare: the scaled words measure a fraction wider than the scale says)
+                val keep = app.reelmark.camera.ControlRules.labelKeep(label.length, wordsRoom - boxW * ls + 1f, lab.measureText(label)) {
+                    lab.measureText(label, 0, it) + lab.measureText("\u2026")
+                }
+                val shown = if (keep >= label.length) label else label.substring(0, keep) + "\u2026"
+                c.drawText(shown, lx, ly, lab)
+                val bx = lx + lab.measureText(shown) + if (dot) Theme.dp(2f) else if (fixedW > 0f) gap else gap * ls
+                val bRoom = x1 - pad * 0.5f - bx   // the badge never past the cell's edge
                 if (cell.locked) {
                     lockP.color = if (cell.selected) Theme.ACCENT_INK else Theme.TEXT
-                    Icons.draw(c, Icons.LOCK, bx + Theme.dp(6f), ly - lab.textSize * 0.35f, Theme.dp(12f), lockP, turn = false)
+                    val ks = minOf(Theme.dp(12f), bRoom)
+                    if (ks >= Theme.dp(6f)) Icons.draw(c, Icons.LOCK, bx + ks / 2, ly - lab.textSize * 0.35f, ks, lockP, turn = false)
                 } else if (cell.auto) {
                     val bs = lab.textSize * 1.05f
-                    r.set(bx, ly - bs * 0.92f, bx + bs, ly + bs * 0.08f)
                     badge.color = if (cell.selected) Theme.ACCENT_INK else Theme.ACCENT
-                    badgeTxt.color = if (cell.selected) Theme.ACCENT else Theme.ACCENT_INK
-                    badgeTxt.textSize = bs * 0.8f
-                    c.drawRoundRect(r, Theme.dp(2f), Theme.dp(2f), badge)
-                    c.drawText("A", r.centerX(), baseline(badgeTxt, r.centerY()), badgeTxt)
+                    if (!dot && bs <= bRoom) {
+                        r.set(bx, ly - bs * 0.92f, bx + bs, ly + bs * 0.08f)
+                        badgeTxt.color = if (cell.selected) Theme.ACCENT else Theme.ACCENT_INK
+                        badgeTxt.textSize = bs * 0.8f
+                        c.drawRoundRect(r, Theme.dp(2f), Theme.dp(2f), badge)
+                        c.drawText("A", r.centerX(), baseline(badgeTxt, r.centerY()), badgeTxt)
+                    } else if (bRoom >= Theme.dp(3f)) {
+                        // no room for the A: a dot in the accent says auto
+                        val rad = minOf(Theme.dp(2.25f), bRoom / 2)
+                        c.drawCircle(bx + rad, ly - lab.textSize * 0.35f, rad, badge)
+                    }
                 }
                 val maxW = x1 - x0 - pad * 1.5f
                 val vw = v.measureText(cell.value)
@@ -893,6 +938,16 @@ object Hud {
         private var icons = IntArray(0)
         private var selected = BooleanArray(0)
         private var auto = BooleanArray(0)
+        /** A word shown on an icon instead of the auto badge's A (1.4.3, #556: AF / MF on the focus tool). */
+        private var badges = arrayOfNulls<String>(0)
+
+        fun setBadge(i: Int, text: String?) {
+            if (badges.size != icons.size) badges = arrayOfNulls(icons.size)
+            if (i in badges.indices && badges[i] != text) {
+                badges[i] = text
+                invalidate()
+            }
+        }
         private var enabled = BooleanArray(0)
         private var descriptions = emptyArray<String>()
         private var vertical = false
@@ -1002,8 +1057,13 @@ object Hud {
                 // the icon and its A badge turn together with the phone (#429)
                 c.save()
                 if (GlyphTurn.deg != 0f) c.rotate(GlyphTurn.deg, cx, cy)
-                Icons.draw(c, icons[i], cx - if (auto[i]) size * 0.22f else 0f, cy, size, icon, turn = false)
-                if (auto[i]) {
+                val word = badges.getOrNull(i)
+                Icons.draw(c, icons[i], cx - if (auto[i] || word != null) size * 0.22f else 0f, cy, size, icon, turn = false)
+                if (word != null) {
+                    a.color = col
+                    a.textSize = size * 0.34f
+                    c.drawText(word, cx + size * 0.34f, cy + size * 0.13f, a)
+                } else if (auto[i]) {
                     a.color = col
                     a.textSize = size * 0.42f
                     c.drawText("A", cx + size * 0.38f, cy + size * 0.16f, a)

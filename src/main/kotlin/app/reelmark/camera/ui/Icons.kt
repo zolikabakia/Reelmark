@@ -59,6 +59,7 @@ object Icons {
     const val PAUSE = 43
     const val RESUME = 44
     const val LEVEL = 45
+    const val TORCH = 46
 
     private val P = Path()
     private val R = RectF()
@@ -143,6 +144,20 @@ object Icons {
                 c.drawLine(15f, 6f, 15f, 18f, stroke)
             }
             RESUME -> path(c, stroke) { moveTo(8f, 5.5f); lineTo(18.5f, 12f); lineTo(8f, 18.5f); close() }
+            TORCH -> {
+                // a hand torch: the head, the body and its light (1.4.3, #556)
+                P.reset()
+                P.moveTo(7f, 5f)
+                P.lineTo(17f, 5f)
+                P.lineTo(15f, 10f)
+                P.lineTo(9f, 10f)
+                P.close()
+                c.drawPath(P, stroke)
+                c.drawLine(9.5f, 10f, 9.5f, 20f, stroke)
+                c.drawLine(14.5f, 10f, 14.5f, 20f, stroke)
+                c.drawLine(9.5f, 20f, 14.5f, 20f, stroke)
+                c.drawLine(12f, 13f, 12f, 15.5f, stroke)
+            }
             LEVEL -> {
                 c.drawLine(3f, 12f, 9f, 12f, stroke)
                 c.drawLine(15f, 12f, 21f, 12f, stroke)

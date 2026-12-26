@@ -28,8 +28,10 @@ and `ControlRules` and are unit-tested (`Release140Test`).
    is sized to what it holds (its ruler, as long as its steps need, its chips, AUTO and lock), kept
    inside the safe area and clear of the clock pill, and moves nothing else. It sits on a nearly opaque
    backing with an edge, so it shows over the black margin too. The readouts it belongs to stay in view.
-   Its form (a column or a strip) is decided before the layout. (`LayoutRules.popover`, `popoverSize`,
-   `clearOf`, `popoverColumn`)
+   Its form (a column or a strip) is decided before the layout. Sideways (1.4.3), where the popover would
+   cover the picture but fits in a free band beside it (left, right, above or below, between the strips),
+   it opens there, nearest its control; otherwise it opens over the picture. (`LayoutRules.popover`,
+   `popoverSize`, `clearOf`, `popoverColumn`, `freeBands`, `popoverInBand`)
 5. **Only the controls turn.** With the system's auto-rotate off (or the screen kept still), Reelmark
    turns its controls to face the person. The picture keeps the box the screen's own layout gives a
    picture of its shape on the screen, so it neither shrinks nor moves through the turn. The clip's
@@ -52,15 +54,23 @@ and `ControlRules` and are unit-tested (`Release140Test`).
 
 - **Sideways:** the timecode, the readouts' grid, the histogram, the meters and the storage chip in the
   left column, with the rotate and hide buttons at its foot. The tools and the record button are in the
-  right rail, with the modes at the far edge. The clock and battery pill sits at the top centre of the
-  picture.
+  right rail, with the modes at the far edge. The clock and battery pill sits at the top of the mode
+  strip, clear of the picture (1.4.3). The picture is centred between the left column's backing and the
+  control column. In Photo the mode buttons sit as a group around the shutter, and the histogram fills
+  the left column.
+- **Tools** (1.4.3): the torch has its own button beside focus in Video and Photo, upright and sideways.
+  The focus button says AF or MF.
+- **The zoom** (1.4.3): while it changes, its value shows above the middle of the picture on a dark pill,
+  turned to face the person.
+- **The readouts upright** (1.4.3): on a narrow screen the captions get smaller (to 55 %), SHUTTER
+  becomes SHTR, and every auto mark turns into a dot, so nothing overlaps or is cut.
 - **Upright:** the storage chip, the clock and battery, the timecode and the round buttons in the top
   bar, with the readouts under it. Then the picture, then the tools, the histogram, the record button
   and the meters, and the modes at the foot.
 - **The shutter:** a white disc in Photo. While a still is taken or saved, a ring runs around the
   dimmed disc, however long its shutter speed. The stop square is only for what a press ends: a take,
   a held burst, interval pictures or the Long exposure drive's stack.
-- **The clock and battery** (1.4.1): a pill at the top centre of the picture, upright and sideways, as
+- **The clock and battery** (1.4.1): a pill at the top centre of the picture (upright; sideways see above), as
   wide as its words; where one line doesn't fit, the battery goes under the clock, and where even that
   doesn't fit, the words get smaller (to 70 %) before anything is cut (1.4.2).
 

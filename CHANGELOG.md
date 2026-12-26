@@ -9,6 +9,33 @@ whose heading starts with the version). Two downloads come with every version:
   hooks that `tools/phone-test.sh` drives (see docs/PHONE-TESTING.md); not optimised, and it
   starts slower. Both carry the same signature, so either installs over the other.
 
+## 1.4.3 (2026-12-26)
+
+Fixes from the heavy phone test of 1.4.0:
+
+- **The sound meter follows the sound sooner** (`#551`). The delay came from the microphone source the
+  recording uses, which buffers its input. The meter now reads through a low-latency source with the
+  smallest buffer, also during VP9 takes, and drops straight to the idle level when you press stop.
+- **Sideways, the clock and battery sit in the corner** at the top of the mode strip, clear of the
+  picture (`#552`).
+- **Sideways, the picture is centred** between the two columns, and a menu opens in the free space
+  beside the picture when it fits there. It covers the picture only when there is no room
+  (`#553`).
+- **Photo sideways is balanced** (`#554`). The mode buttons sit around the shutter, and the histogram
+  fills the left column.
+- **The zoom shows over the middle of the picture** on a dark pill while you pinch or zoom, no longer
+  over the readouts (`#555`).
+- **The torch has its own tool button** in Video and Photo, and the focus tool says AF or MF
+  (`#556`). A lens without a torch says so when you tap the button.
+- **A held burst reaches its rate** (`#557`). It now uses the camera's continuous burst at the rate
+  you set; each picture is saved in the background as it arrives. When the burst ends, Reelmark shows
+  how many pictures it took and the rate it reached.
+- **The frame rate menu's value line** no longer pokes out to the left of its box (`#559`).
+- **On a narrow screen the readout labels fit** (`#560`). They get smaller, SHUTTER becomes SHTR and
+  the auto mark becomes a dot, so nothing overlaps or is cut.
+- **Phone test script** (`#558`): every take starts from the 16:9 frame and the 4:3 photo shape, and
+  the script says when ffprobe is missing.
+
 ## 1.4.2 (2026-12-25)
 
 Small fixes from the check of 1.4.1:

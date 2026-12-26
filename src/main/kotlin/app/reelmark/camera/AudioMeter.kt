@@ -217,12 +217,29 @@ internal class AudioMeter(
             val min = AudioRecord.getMinBufferSize(RATE, cfg, AudioFormat.ENCODING_PCM_16BIT)
             if (min <= 0)
                 return null
-            // a small buffer (#410): the meter shows the sound now, not a backlog
-            val rec = AudioRecord(source, RATE, cfg, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE / 25 * channels * 2))
-            if (rec.state != AudioRecord.STATE_INITIALIZED) {
-                rec.release()
-                return null
+            // 1.4.3 (#551): the meter's own reader through a low-latency source, with the smallest buffer the phone
+            // allows (MeterChain.meterSources, meterBufferBytes). On the test phone the recording's source (the tuned
+            // camera microphone) handed its sound over ~165 ms after it was captured, which was most of the meter's
+            // ~190 ms chain; the recording itself keeps the source chosen
+            var found: AudioRecord? = null
+            for (s in MeterChain.meterSources(source, android.os.Build.VERSION.SDK_INT)) {
+                val r = try {
+                    AudioRecord(s, RATE, cfg, AudioFormat.ENCODING_PCM_16BIT, MeterChain.meterBufferBytes(min))
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+                if (r.state == AudioRecord.STATE_INITIALIZED) {
+                    found = r
+                    try {
+                        Log.i("AudioMeter", "meter reader (#551): source $s (the recording's $source), buffer $min bytes")
+                    } catch (_: RuntimeException) {
+                        // no Android log (unit tests)
+                    }
+                    break
+                }
+                r.release()
             }
+            val rec = found ?: return null
             if (device != null)
                 rec.setPreferredDevice(device)
             return object : Mic {

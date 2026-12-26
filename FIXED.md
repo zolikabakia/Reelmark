@@ -1,7 +1,7 @@
 # Reelmark: fixed and verified
 
 Every finding whose fix is in and has been shown to work, with how it was shown. Open findings,
-and fixes not yet verified by a separate check, are in [ISSUES(80).md](ISSUES(80).md); the rules for
+and fixes not yet verified by a separate check, are in [ISSUES(85).md](ISSUES(85).md); the rules for
 both lists are there.
 
 
@@ -487,3 +487,11 @@ both lists are there.
 | 548 | Layout | The stabiliser message toast has no backing over the readouts (Low) | 2026-12-25 | 2026-12-26 | Cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test): the message has an opaque backing with an edge and hides when the popover closes or switches. |
 | 549 | Layout | The clock pill's text is cut with an ellipsis when its room is narrow, though the docs say it shrinks (Low) | 2026-12-25 | 2026-12-26 | Cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test): pillFit returns a text scale down to 0.7, applied to the pill; the real text shrinking is not seen on screen at any tested size. |
 | 550 | Layout | The sideways frame-rate ruler's value box sits flush on the popover's left edge (Low) | 2026-12-25 | 2026-12-26 | Cycle 24 (1.4.2 validation and the 1.4.0 heavy phone test): the sideways ruler's value box sits 8 dp clear of the popover edge. |
+| 551 | Sound | The level meter still lags: about 0.19 s sound to screen, and about a second after the stop (Medium) | 2026-12-26 | 2026-12-26 | Cycle 25 (1.4.3 validation): the meter reads a low-latency source (10, then 9, 6, the recording's own) with the smallest buffer, also in VP9 takes, and drops to idle at STOPPING; emulator chain 32 ms; the phone's <= 100 ms is still to measure. |
+| 552 | Layout | Sideways, the clock and battery pill sits in the middle of the top edge over the picture (Medium) | 2026-12-26 | 2026-12-26 | Cycle 25 (1.4.3 validation): sideways the pill sits at the top of the mode strip in every pose, Video and Photo, never over the picture. |
+| 555 | Layout | The pinch-zoom value is drawn over the top readouts (Low) | 2026-12-26 | 2026-12-26 | Cycle 25 (1.4.3 validation): every zoom path shows a turned '2.0x' pill above the picture's middle, clear of the readouts and the clock pill (its drawn size is a new item); a real pinch is for the phone. |
+| 556 | Controls | The torch is hard to find (Medium) | 2026-12-26 | 2026-12-26 | Cycle 25 (1.4.3 validation): the torch is a tool beside focus in all four tool orders, toggles Prefs.TORCH, shows selected while on, says when the lens has none; focus shows AF / MF; the real torch is for the phone. |
+| 557 | Photo | A held burst runs at about 3 a second though it is set to 10 (Medium) | 2026-12-26 | 2026-12-26 | Cycle 25 (1.4.3 validation): the held burst runs as the engine's continuous burst at the set interval on a steady clock, with the 12-picture save limit, ending on release, the most, error or close; RAW keeps its pace; emulator 8.8 a second at 10 (2.0 before). |
+| 558 | Tests | phone-test.sh: the custom 2.39:1 frame leaks into later takes, and the skipped ffprobe checks aren't said (Low) | 2026-12-26 | 2026-12-26 | Cycle 25 (1.4.3 validation): BASE resets video_frame, video_frame_custom and photo_aspect; photo_aspect read on any launch; the ffprobe message once; bash -n passes. |
+| 559 | Layout | In the sideways FPS popover the amber value line pokes out 2 px left of the value box (Low) | 2026-12-26 | 2026-12-26 | Cycle 25 (1.4.3 validation): the line starts at the box's right edge and the box is drawn over it; no amber left of the box in the crop. |
+| 560 | Layout | At a small screen with large text, upright readout labels overlap and TINT is cut (Low) | 2026-12-26 | 2026-12-26 | Cycle 25 (1.4.3 validation): captions shrink, then SHTR, then ellipsis; uniform dots; at 540x1200 every caption whole at font scale 1.0-2.0. |

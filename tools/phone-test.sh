@@ -250,6 +250,9 @@ adb shell am start -n $PKG/.CineActivity --es self_test "$st.json" --ez exposure
 run_wait "$st" 300 && mv "$OUT/$st.json" "$OUT/selftest.json"
 
 # ---- 5. record tests ----------------------------------------------------------------------------
+# ffprobe describes the clips; said once when it is missing (1.4.3, #558: the clip checks were skipped silently)
+command -v ffprobe >/dev/null || echo "   (ffprobe not found: the clips are not described and their checks are skipped; dnf install ffmpeg-free)" | tee -a "$LOG"
+
 pull_clip() {  # name: copy the clip a record test made and describe it with ffprobe
   local name=$1 uri path
   uri=$(grep -o '"clip": *"[^"]*"' "$OUT/$name.json" 2>/dev/null | sed 's/.*"\(content[^"]*\)"/\1/; s#\\/#/#g')
@@ -294,7 +297,9 @@ pull_proxy() {  # name: copy the proxy of the take rec-<name> made (Movies/Reelm
 BASE=(--es codec hevc --es colour_mode none --es lut b:rm709 --ez proxy false --ez look_in_proxy true
       --ez vertical false --es clip_shape auto --es resolution 1080 --ei fps 24 --es still_format jpeg
       --es capture_mode video --es lapse_s 0 --ez exposure_auto true
-      --ez fractional false --ez track false)   # 1.1.0 (#299, #297); older APKs ignore them
+      --ez fractional false --ez track false   # 1.1.0 (#299, #297); older APKs ignore them
+      --es video_frame 16:9 --es video_frame_custom 2.39:1 --es photo_aspect 4:3)   # 1.4.3 (#558): a frame or photo
+      # shape a test set stayed for the takes after it
 
 rec() {  # name lens hold_ms [extras...]: one take with the given settings
   local name=$1 lens=$2 hold=$3; shift 3

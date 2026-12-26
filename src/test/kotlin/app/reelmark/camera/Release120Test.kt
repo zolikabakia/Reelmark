@@ -30,9 +30,11 @@ class Release120Test {
         val p = l.pic
         assertEquals("the clip's shape", wide, (p[2] - p[0]) / (p[3] - p[1]), 0.01f)
         val gap = ControlRules.LAND_GAP_DP * pd
-        assertTrue("clear of the column", p[0] >= l.info[2] + gap - 0.5f)
+        // 1.4.3 (#553): measured from the left column's backing, LAND_INSET_DP inside its box
+        val colEdge = l.info[2] - ControlRules.LAND_INSET_DP * pd
+        assertTrue("clear of the column", p[0] >= colEdge + gap - 0.5f)
         assertTrue("clear of the controls", p[2] <= l.ctrl[0] - gap + 0.5f)
-        assertEquals("centred across", p[0] - (l.info[2] + gap), (l.ctrl[0] - gap) - p[2], 0.5f)
+        assertEquals("centred across", p[0] - (colEdge + gap), (l.ctrl[0] - gap) - p[2], 0.5f)
         assertEquals("centred down", p[1], 1080f - p[3], 0.5f)
     }
 

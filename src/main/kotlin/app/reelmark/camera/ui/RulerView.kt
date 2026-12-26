@@ -227,9 +227,10 @@ class RulerView(c: Context) : View(c) {
                 lastTop = y - th / 2
             }
         }
-        c.drawLine(Theme.dp(2f), cy, tickRight, cy, marker)
         val tw = maxOf(bubbleText.measureText(v) + Theme.dp(18f), Theme.dp(56f))
         rect.set(Theme.dp(2f), cy - bubbleH / 2, Theme.dp(2f) + tw, cy + bubbleH / 2)
+        // the value line from the box's edge, not from under it (1.4.3, #559: its round end showed 2 px left of the box)
+        c.drawLine(rect.right, cy, tickRight, cy, marker)
         drawBubble(c, v)
     }
 

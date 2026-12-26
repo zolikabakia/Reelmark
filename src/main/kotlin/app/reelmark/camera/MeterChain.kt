@@ -57,5 +57,26 @@ class MeterChain(private val what: String, private val everyNs: Long = 5_000_000
          *  is still in its first [graceMs]. Pure; unit-tested. */
         fun tapLive(nowMs: Long, lastHeardMs: Long, startedMs: Long, liveMs: Long = 1500, graceMs: Long = 800): Boolean =
                 nowMs - startedMs < graceMs || (lastHeardMs >= 0 && nowMs - lastHeardMs <= liveMs)
+
+        /** MediaRecorder.AudioSource's low-latency sources (Android's own values). */
+        const val VOICE_PERFORMANCE = 10
+        const val UNPROCESSED = 9
+        const val VOICE_RECOGNITION = 6
+
+        /** The sources the meter's own reader tries in turn (1.4.3, #551): live performance (Android 10+: the capture
+         *  path that keeps the delay least), unprocessed, voice recognition (no noise or echo processing), then the
+         *  recording's own ([recording]). The tuned camera microphone the recording uses by default handed its sound
+         *  over ~165 ms after capture on the test phone. Pure; unit-tested. */
+        fun meterSources(recording: Int, sdk: Int): IntArray =
+                (listOfNotNull(if (sdk >= 29) VOICE_PERFORMANCE else null, UNPROCESSED, VOICE_RECOGNITION) + recording).distinct().toIntArray()
+
+        /** The meter reader's buffer (1.4.3, #551): the smallest the phone allows ([min]), so no backlog can build in it
+         *  (1.4.2 asked for at least 40 ms). Pure; unit-tested. */
+        fun meterBufferBytes(min: Int): Int = min
+
+        /** Whether the meter shows its own reader's levels (1.4.3, #551): always but while a take's meter is on and the
+         *  reader is silenced; so at the stop press it falls straight to the live, idle level (1.4.2 waited for the clip
+         *  to be finished, about a second, holding the take's last level). Pure; unit-tested. */
+        fun readerShows(takeMeterOn: Boolean, readerHeard: Boolean): Boolean = !takeMeterOn || readerHeard
     }
 }

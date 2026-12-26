@@ -23,8 +23,8 @@ android {
         // throughout (#27); Android 8-10 would need a second code path for each.
         minSdk 30
         targetSdk 35
-        versionCode 36
-        versionName '1.4.2'   // the 1.4.1 validation: the popover form proved (#546), edges, message backing, pill shrinking, ruler inset
+        versionCode 37
+        versionName '1.4.3'   // the 1.4.0 heavy phone test: meter reader, sideways pill and popovers, torch tool, held burst rate, narrow readouts
         // JPEG XL stills: libjxl (vendored in third_party/libjxl) built by ndk-build for phones
         // (arm64, 32-bit armeabi-v7a) and the emulator (x86_64); no CMake and no download needed
         externalNativeBuild {

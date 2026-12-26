@@ -102,7 +102,29 @@ object PhotoRules {
     }
 
     /** A held burst's rate (pictures a second, at most) and length (pictures, at most). */
-    val HOLD_RATES = intArrayOf(2, 3, 5, 10)
+    val HOLD_RATES = intArrayOf(2, 3, 5, 10, 15)
+
+    /** A held burst's capture interval for [rate] pictures a second (1.4.3, #557: the camera's continuous burst repeats a
+     *  capture this often), 50-1000 ms. Pure; unit-tested. */
+    fun burstIntervalMs(rate: Int): Int = (1000 / rate.coerceAtLeast(1)).coerceIn(50, 1000)
+
+    /** The rate a held burst reached: [n] pictures in [ms]. */
+    fun burstRate(n: Int, ms: Long): Double = if (ms <= 0) 0.0 else n * 1000.0 / ms
+
+    /** Whether a held burst uses the camera's continuous burst (1.4.3, #557: one press after another reached about 3 a
+     *  second on the test phone): processed pictures only, the RAW rules pace a RAW burst. Pure; unit-tested. */
+    fun continuousBurst(raw: Boolean, single: Boolean): Boolean = single && !raw
+
+    /** The most pictures of a held burst waiting to be saved (1.4.3, #557): the camera's next capture waits above it,
+     *  so a slow save (a crop or HEIC) lowers the rate instead of filling the memory. */
+    const val HOLD_QUEUE_MAX = 12
+
+    /** Whether [more] pictures may join [pending] ones waiting to be saved. Pure; unit-tested. */
+    fun holdQueueAccepts(pending: Int, more: Int): Boolean = pending + more <= HOLD_QUEUE_MAX
+
+    /** The rate a continuous burst reached (1.4.3, #557): [arrived] pictures, the first at [firstMs] and the last at
+     *  [lastMs] (pictures a second between them; 0 for fewer than 2). Pure; unit-tested. */
+    fun reachedRate(arrived: Int, firstMs: Long, lastMs: Long): Double = if (arrived < 2) 0.0 else burstRate(arrived - 1, lastMs - firstMs)
     val HOLD_MAXES = intArrayOf(10, 20, 50, 100)
 
     /** How long the shutter is held before a press becomes a hold (ms). */

@@ -104,6 +104,57 @@ object LayoutRules {
 
     // ---- popovers (1.4.1, #539, #543) ----
 
+    /** The free bands beside the picture [pic] inside [safe], between the columns' edges [left] and [right] and, where
+     *  strips lie above and below the picture, between [top] and [bottom] (1.4.3, #553): left of it, right of it, above
+     *  it and below it (left, top, right, bottom each). */
+    fun freeBands(pic: FloatArray, safe: FloatArray, left: Float, right: Float, top: Float = safe[1], bottom: Float = safe[3]): List<FloatArray> {
+        val t = maxOf(top, safe[1])
+        val b = minOf(bottom, safe[3])
+        return listOf(
+                floatArrayOf(left, t, pic[0], b),
+                floatArrayOf(pic[2], t, right, b),
+                floatArrayOf(maxOf(left, pic[0]), t, minOf(right, pic[2]), pic[1]),
+                floatArrayOf(maxOf(left, pic[0]), pic[3], minOf(right, pic[2]), b))
+    }
+
+    /** Whether boxes [a] and [b] (left, top, right, bottom) overlap. Pure. */
+    fun overlaps(a: FloatArray, b: FloatArray): Boolean = a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]
+
+    /** The popover [r0] (placed beside its opener [anchor]) moved into a free band beside the picture [pic] where one holds
+     *  it, the band nearest the opener, centred on the opener along the band and kept inside it; else [r0], over the
+     *  picture, as before (1.4.3, #553: popovers lay over the picture while there was room beside it). Pure; unit-tested. */
+    fun popoverInBand(r0: FloatArray, anchor: FloatArray, pic: FloatArray, bands: List<FloatArray>, gap: Float): FloatArray {
+        if (!overlaps(r0, pic)) return r0
+        val w = r0[2] - r0[0]
+        val h = r0[3] - r0[1]
+        val ax = (anchor[0] + anchor[2]) / 2
+        val ay = (anchor[1] + anchor[3]) / 2
+        var best: FloatArray? = null
+        var bestD = Float.MAX_VALUE
+        for (b in bands) {
+            if (b[2] - b[0] < w + 2 * gap || b[3] - b[1] < h + 2 * gap) continue
+            val l = (ax - w / 2).coerceIn(b[0] + gap, b[2] - gap - w)
+            val t = (ay - h / 2).coerceIn(b[1] + gap, b[3] - gap - h)
+            val dx = l + w / 2 - ax
+            val dy = t + h / 2 - ay
+            val dd = dx * dx + dy * dy
+            if (dd < bestD) {
+                bestD = dd
+                best = floatArrayOf(l, t, l + w, t + h)
+            }
+        }
+        return best ?: r0
+    }
+
+    /** The mode tabs sideways in Photo (1.4.3, #554): a compact group of [n] tabs [slot] tall each, centred on the shutter
+     *  at [midY] and kept within [top]..[bottom] (in Video they spread over the column, the pause button between them);
+     *  returns top, bottom. Pure; unit-tested. */
+    fun tabGroup(midY: Float, n: Int, slot: Float, top: Float, bottom: Float): FloatArray {
+        val h = minOf(n * slot, bottom - top)
+        val t = (midY - h / 2).coerceIn(top, bottom - h)
+        return floatArrayOf(t, t + h)
+    }
+
     /** [r] moved clear of [obstacle] (left, top, right, bottom; null: none) inside [safe], [gap] from it (1.4.1, #539: the
      *  clock pill lay over the frame-rate popover's corner): below it or above it, whichever moves it less and fits;
      *  null when they overlap and neither fits (the obstacle then steps aside). */

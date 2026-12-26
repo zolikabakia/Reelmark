@@ -227,6 +227,9 @@ object ControlRules {
             /** The strip below the picture (strips only; else empty). */
             val info2: FloatArray)
 
+    /** The left column's backing inside its box, dp (CineActivity.layoutLandSide's infoBack). */
+    const val LAND_INSET_DP = 4f
+
     const val LAND_COL_DP = 76f
     const val LAND_TABS_DP = 52f
     const val LAND_TOP_DP = 46f
@@ -275,7 +278,9 @@ object ControlRules {
             val y = y0 + (ah - h) / 2
             return floatArrayOf(x, y, x + w, y + h)
         }
-        val sideBox = fit(l + infoW + gap, t, areaR - gap, b)
+        // centred between the columns as they are drawn (1.4.3, #553): the left column's backing sits LAND_INSET_DP
+        // inside its box, so 1.4.2's picture had 4 dp more room on its left than on its right
+        val sideBox = fit(l + infoW - LAND_INSET_DP * d + gap, t, areaR - gap, b)
         // the strips: the picture right under the top strip, and under it room for an open panel
         // (1.2.1, #481: the panel lay over the picture) as well as the bottom strip's own
         val stripRoom = maxOf(botH, LAND_STRIP_PANEL_DP * d)
@@ -306,6 +311,40 @@ object ControlRules {
         val b = land.info2
         return if (land.side) floatArrayOf(i[0] + 4 * d, tcBottom + 6 * d, i[2] - 4 * d, i[3] - 4 * d)
         else floatArrayOf(b[0], b[1] + 4 * d, b[2], b[3] - 4 * d)
+    }
+
+    /** The focus tool's badge (1.4.3, #556): AF on auto, MF on manual, so manual focus is easy to find. Pure. */
+    fun focusBadge(auto: Boolean): String = if (auto) "AF" else "MF"
+
+    /** A readout's label and badge made smaller to fit its cell (1.4.3, #560: at 540x1200 with large text the labels ran
+     *  into each other and TINT was cut): the scale for a label [labelW] wide with a badge [badgeW] in [room], at least
+     *  [min] (below it the label is shortened with an ellipsis). Pure; unit-tested. */
+    fun labelScale(labelW: Float, badgeW: Float, room: Float, min: Float = LABEL_MIN): Float {
+        val need = labelW + badgeW
+        return if (need <= room || need <= 0f) 1f else (room / need).coerceIn(min, 1f)
+    }
+
+    /** The smallest a readout's caption is made (1.4.3, #560). */
+    const val LABEL_MIN = 0.55f
+
+    /** Below this caption scale the auto badge's boxed A gives way to a dot (1.4.3, #560). */
+    const val BOX_BADGE_MIN = 0.85f
+
+    /** A caption's short form, used where the whole caption won't fit even at [LABEL_MIN] (1.4.3, #560: at 540 px wide
+     *  SHUTTER came out as "SH..."). Pure; unit-tested. */
+    fun shortLabel(label: String): String = when (label.uppercase(java.util.Locale.US)) {
+        "SHUTTER" -> "SHTR"
+        else -> label
+    }
+
+    /** How many of a label's [n] letters fit with an ellipsis, given each prefix's width [widthOf] (with the ellipsis)
+     *  and [room] (1.4.3, #560: below the smallest scale the label is shortened, not cut). All [n] when the whole label
+     *  fits; at least 1. Pure; unit-tested. */
+    fun labelKeep(n: Int, room: Float, whole: Float, widthOf: (Int) -> Float): Int {
+        if (whole <= room) return n
+        var k = n - 1
+        while (k > 1 && widthOf(k) > room) k--
+        return maxOf(1, k)
     }
 
     /** The text size that fits words [width] wide (at [base]) into [max] (1.2.1, #485): a little under

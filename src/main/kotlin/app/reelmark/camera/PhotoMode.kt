@@ -218,7 +218,7 @@ internal class PhotoMode(private val a: CineActivity) {
         a.refreshShutter()
     }
 
-    private fun takeOne() {
+    private fun takeOne(continuous: Boolean = false) {
         if (a.preview.cameraController == null) {
             state = State.IDLE
             return
@@ -240,7 +240,7 @@ internal class PhotoMode(private val a: CineActivity) {
         presses.press(sh)
         Log.i(TAG, "photo: ${sh.drive.title}, ${eff.format.title}" + (if (eff.format != chosenFormat()) " (${chosenFormat().title} chosen)" else "") +
                 ", ${sh.aspect.title}" + (if (sh.zoom > 1.001f) String.format(java.util.Locale.US, ", zoom %.1fx", sh.zoom) else ""))
-        a.preview.takePicturePressed(false, false)
+        a.preview.takePicturePressed(false, continuous)
     }
 
     /** The press whose pictures are coming: its zoom, aspect, format and drive (1.3.3, #515; 1.3.4, #520). */
@@ -271,9 +271,25 @@ internal class PhotoMode(private val a: CineActivity) {
     fun onJpeg(data: ByteArray) {
         gotPicture()
         val sh = shapeNow()
+        var burstName: String? = null
+        if (holdBurstOn) {
+            // the continuous burst's pictures counted and named as they come (1.4.3, #557)
+            val max = Prefs.integer(Prefs.HOLD_MAX).coerceAtLeast(1)
+            if (holdTaken >= max) {
+                Log.i(TAG, "burst held: a picture over the most ($max) not kept (#557)")
+                stopHoldBurst()
+                return
+            }
+            holdTaken++
+            val now = SystemClock.uptimeMillis()
+            if (holdArrived++ == 0) holdFirstMs = now
+            holdArriveMs = now
+            burstName = hold.next(holdBase, holdTaken)
+            if (holdTaken >= max) stopHoldBurst()
+        }
         val f = PhotoRules.jpegFormat(sh, hold.burstPicture, holdFmt)
         if (!f.processed) return   // RAW only: the engine's JPEG is not kept
-        val n = nameNow()
+        val n = burstName ?: nameNow()
         save("${f.title}") { PhotoSaver.saveProcessed(a, data, n, f, sh.aspect, quality(), sh.zoom) }
     }
 
@@ -369,8 +385,31 @@ internal class PhotoMode(private val a: CineActivity) {
         }
         hold.pictureDone()   // a released burst's last picture is in (#509)
         presses.done()   // the press's pictures are all in (1.3.4, #520)
+        if (holdBurstOn) {
+            holdBurstOn = false
+            reportHoldBurst()
+        }
         a.refreshShutter()
     }
+
+    /** The continuous burst's pictures are all in: how many and the rate reached (1.4.3, #557). */
+    private fun reportHoldBurst() {
+        lastHoldRate = PhotoRules.reachedRate(holdArrived, holdFirstMs, holdArriveMs)
+        val set = Prefs.integer(Prefs.HOLD_RATE)
+        Log.i(TAG, String.format(java.util.Locale.US, "burst held: %d pictures; the camera's burst %d at %.1f a second (set %d) (#557)",
+                holdTaken, holdArrived, lastHoldRate, set))
+        a.showToast(if (lastHoldRate > 0) String.format(java.util.Locale.US, "Burst: %d pictures, %.1f a second", holdTaken, lastHoldRate)
+                    else "Burst: $holdTaken pictures")
+    }
+
+    /** Ends the camera's continuous burst (its last capture still comes), and the hold with it. */
+    private fun stopHoldBurst() {
+        a.preview.cameraController?.stopContinuousBurst()
+        if (hold.active) a.ui.post { holdStop() }
+    }
+
+    /** Whether the photo thread has too many held-burst pictures to save for [more] (#557). */
+    fun holdQueueFull(more: Int) = holdBurstOn && !PhotoRules.holdQueueAccepts(pending.get(), more)
 
     /** A drive's picture [i] of the press named [n]: a burst's as one tile in Media (#496), a bracket's as before. */
     private fun frameName(n: String, i: Int, drive: PhotoRules.Drive): String = if (drive == PhotoRules.Drive.BURST) PhotoRules.burstName(n, i) else "${n}_$i"
@@ -388,6 +427,17 @@ internal class PhotoMode(private val a: CineActivity) {
 
     /** The held burst's format, taken when it began (1.3.4, #520). */
     @Volatile private var holdFmt = PhotoRules.Format.JPEG
+
+    /** The held burst runs as the camera's continuous burst (1.4.3, #557: one press after another reached about 3 a
+     *  second): chosen when the hold begins; on while the burst runs, until its last picture is in. */
+    @Volatile private var holdContinuous = false
+    @Volatile private var holdBurstOn = false
+    @Volatile private var holdArrived = 0
+    @Volatile private var holdFirstMs = 0L
+    @Volatile private var holdArriveMs = 0L
+    /** The rate the last continuous burst reached, pictures a second (the photo test reports it). */
+    @Volatile var lastHoldRate = 0.0
+        private set
 
     /** Debug (1.3.1, #496): the photo test holds the shutter this long (0: a press). */
     var testHoldBurstMs = 0L
@@ -417,6 +467,9 @@ internal class PhotoMode(private val a: CineActivity) {
         holdTaken = 1   // the press's own picture is the burst's first
         holdStartMs = pressUptime
         holdLastMs = pressUptime
+        holdContinuous = PhotoRules.continuousBurst(holdFmt.raw || format().raw, drive() == PhotoRules.Drive.SINGLE)
+        holdArrived = 0
+        lastHoldRate = 0.0
         Log.i(TAG, "burst held: up to ${Prefs.integer(Prefs.HOLD_MAX)} pictures at up to ${Prefs.integer(Prefs.HOLD_RATE)} a second, " +
                 "${holdFmt.title} (#496)")
         a.refreshShutter()
@@ -426,12 +479,17 @@ internal class PhotoMode(private val a: CineActivity) {
     /** The shutter is released: the burst ends. */
     fun holdStop() {
         if (!holdActive) return
+        if (holdBurstOn) a.preview.cameraController?.stopContinuousBurst()   // its last capture still comes (#557)
         hold.release(inFlight = state != State.IDLE)   // a picture being taken stays the burst's (#509)
         a.ui.removeCallbacks(holdTick)
         val ms = SystemClock.uptimeMillis() - holdStartMs
-        Log.i(TAG, String.format(java.util.Locale.US, "burst held: %d pictures in %d ms (%.1f a second) (#496)",
-                holdTaken, ms, holdTaken * 1000.0 / maxOf(1L, ms)))
-        a.showToast("Burst: $holdTaken pictures")
+        val rate = PhotoRules.burstRate(holdTaken, ms)
+        Log.i(TAG, String.format(java.util.Locale.US, "burst held: %d pictures in %d ms (%.1f a second) (#496)", holdTaken, ms, rate))
+        // a continuous burst says its count and rate when its last picture is in (#557)
+        if (!holdBurstOn) {
+            lastHoldRate = rate
+            a.showToast(String.format(java.util.Locale.US, "Burst: %d pictures, %.1f a second", holdTaken, rate))
+        }
         a.refreshShutter()
     }
 
@@ -441,6 +499,12 @@ internal class PhotoMode(private val a: CineActivity) {
             val max = Prefs.integer(Prefs.HOLD_MAX).coerceAtLeast(1)
             if (holdTaken >= max) {
                 holdStop()
+                return
+            }
+            if (holdContinuous) {
+                // the camera's continuous burst, once the press's own picture is in (1.4.3, #557)
+                if (!holdBurstOn && state == State.IDLE && Stills.queueAccepts(pending.get())) startHoldBurst()
+                if (!holdBurstOn) a.ui.postDelayed(this, 10)
                 return
             }
             val now = SystemClock.uptimeMillis()
@@ -457,6 +521,19 @@ internal class PhotoMode(private val a: CineActivity) {
             }
             a.ui.postDelayed(this, 10)
         }
+    }
+
+    /** Starts the camera's continuous burst at the held burst's rate (1.4.3, #557): the camera repeats its capture every
+     *  1/rate s into the JPEG reader; each picture is saved on the photo thread as it comes. */
+    private fun startHoldBurst() {
+        val ms = PhotoRules.burstIntervalMs(Prefs.integer(Prefs.HOLD_RATE))
+        net.sourceforge.opencamera.cameracontroller.CameraController2.reelmark_continuous_burst_ms = ms
+        holdBurstOn = true
+        hold.next(holdBase, holdTaken + 1)
+        state = State.CAPTURING
+        Log.i(TAG, "burst held: the camera's continuous burst, a capture every $ms ms (#557)")
+        takeOne(continuous = true)
+        a.refreshShutter()
     }
 
     /** The shutter takes a press again (1.3.1, #495): when, after the press. */
@@ -512,6 +589,10 @@ internal class PhotoMode(private val a: CineActivity) {
     /** A held burst ends on an error or the camera closing (1.3.3, #514): the next press is an ordinary one, and the
      *  shutter is redrawn on every path (1.3.4, #519). */
     private fun endHold(why: String) {
+        if (holdBurstOn) {
+            holdBurstOn = false
+            a.preview.cameraController?.stopContinuousBurst()
+        }
         if (PhotoRules.endHold(hold, { a.ui.removeCallbacks(holdTick) }, { a.refreshShutter() }))
             Log.i(TAG, "burst held: ended after $holdTaken pictures: $why (#514)")
     }
@@ -712,6 +793,9 @@ internal class PhotoMode(private val a: CineActivity) {
             if (testHoldBurstMs > 0) {
                 o.put("hold_ms", testHoldBurstMs)
                 o.put("burst_taken", holdTaken)
+                o.put("burst_rate", lastHoldRate)   // the rate reached (#557)
+                o.put("burst_set_rate", Prefs.integer(Prefs.HOLD_RATE))
+                o.put("burst_continuous", holdContinuous)
             }
             o.put("picture_size", a.preview.currentPictureSize?.let { "${it.width}x${it.height}" } ?: "")
             o.put("lens", a.currentLens?.describe() ?: "")
